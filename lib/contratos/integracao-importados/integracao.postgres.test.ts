@@ -720,7 +720,7 @@ test("061: integração real — formalização em papel, festa, agenda, recebí
         // Sem modelo (072 aplicada, empresa que não é a Kidmais): recusa com orientação, nada guardado.
         const semModelo = await h.abrirRevisao("Mais convidados, mesmo horário");
         await semModelo.editar({ convidados: 60, comercial: { confirmarAprovacao: true, forma: "PIX_PARCELADO", baseNegociada: 6000, condicaoPix: { quantidadeParcelas: 2 } } });
-        await assert.rejects(congelarEAssinarKidmais(a, operarContratoDaSuite(), semModelo.v2, h.c.empresa, h.c.token, h.nativo.tokenRepresentante), /ainda não tem modelo de contrato/);
+        await assert.rejects(congelarEAssinarKidmais(a, operarContratoDaSuite(), semModelo.v2, h.c.empresa, h.c.token, h.nativo.tokenRepresentante), /ainda não tem contrato próprio/);
         await a.query(`INSERT INTO modelos_contrato_empresa (empresa_id, versao, conteudo, conteudo_sha256, aprovado_por) VALUES ($1::uuid, 1, $2::jsonb, $3, $4::uuid)`,
           [h.c.empresa, JSON.stringify(conteudo), "a".repeat(64), h.c.usuario]);
         await congelarEAssinarKidmais(a, operarContratoDaSuite(), semModelo.v2, h.c.empresa, h.c.token, h.nativo.tokenRepresentante);

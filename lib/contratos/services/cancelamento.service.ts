@@ -5,6 +5,7 @@ import {registrarEventoHistorico} from '../../clientes/repositories/historico.re
 import {registrarAuditoria} from '../../clientes/repositories/auditoria.repository';
 import {exigir} from '../../festas/domain';
 import {cancelarFinanceiroDaContratacao} from '../../pagamentos/services/cancelamento.service';
+import {encerrarEquipeDoContrato} from './equipe-cancelamento.service';
 /** Comando contratual interno: chamado com contrato, sessão e Festa bloqueados na mesma transação. */
 /** 056: `autoridade` é a membership comprovada (capacidade e papel NESTA empresa), nunca a identidade global. */
 export async function cancelarContratacaoDaFesta(tx:DbExecutor,id:string,s:SessaoAdmin,motivo:string,chave:string,ctx:{requestId:string;userAgent:string|null},autoridade:{membershipId:string;empresaId:string;papel:string}){
@@ -25,6 +26,8 @@ export async function cancelarContratacaoDaFesta(tx:DbExecutor,id:string,s:Sessa
  await cancelarFinanceiroDaContratacao(tx,id,c.cliente_id,s,motivo,chave,ctx);
  const cancelado=(await tx.query<{cancelado_em:string}>("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1 RETURNING cancelado_em::text",[id])).rows[0];
  await reverterCreditoSemBaixa(tx, autoridade.empresaId, id, s.usuario_id);
+ // M02-F1: encerra as designações abertas e as vagas da equipe (histórico preservado); no-op sem a 167.
+ await encerrarEquipeDoContrato(tx, autoridade.empresaId, id, s.usuario_id, motivo);
  const detail={contratoId:id,motivo,usuarioId:s.usuario_id,nome:s.nome,papel:autoridade.papel,canceladoEm:cancelado.cancelado_em,chave};
  await registrarEventoHistorico({clienteId:c.cliente_id,tipoEvento:'CONTRATO_CANCELADO',origem:'CONTRATO_ADMIN',entidadeTipo:'CONTRATO',entidadeId:id,usuarioId:s.usuario_id,detalhe:motivo,metadata:detail,critico:true},tx);
  await registrarAuditoria({clienteId:c.cliente_id,atorTipo:'USUARIO',usuarioId:s.usuario_id,acao:'CONTRATO_CANCELADO',origem:'CONTRATO_ADMIN',entidadeTipo:'CONTRATO',entidadeId:id,dadosAntes:{status:c.status,canceladoEm:c.cancelado_em},dadosDepois:detail,justificativa:motivo,requestId:ctx.requestId,userAgent:ctx.userAgent},tx);

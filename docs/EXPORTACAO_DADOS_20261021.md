@@ -565,6 +565,89 @@ Logs: `ambientes-locais/mutacoes-exportacao-r2/logs/`. Na M10, o teste da vaga f
 4. Meça a memória com `ambientes-locais/memoria-exportacao-20261021/memoria-depois.mts <linhas> <bytes>`.
 5. Rode as mutações com `ambientes-locais/mutacoes-exportacao-r2/mutacoes-r2.cjs`.
 
+## Equipe da festa (167, M02-F1) e a chave EQUIPE_ENABLED
+
+Definição registrada em 18/12/2026 (correção da rodada 1):
+- **Com a 167 no banco**, as 4 entidades da equipe (`prestadores`, `festa_vagas`, `festa_designacoes`,
+  `festa_equipe_eventos`) entram no pacote da Gestão **mesmo com a chave desligada**: são dados da empresa já gravados.
+  Com a chave desligada a exportação não consulta nada da equipe fora da leitura do próprio pacote; a contratação
+  cancelada na pausa aparece no CSV de contratos e as vagas ficam como estavam gravadas.
+- **Com a chave ligada**, antes da fotografia (transação B) a exportação roda a retomada da equipe em transação própria:
+  vaga aberta de festa removida ou de contratação cancelada enquanto a chave estava desligada, em qualquer festa da
+  empresa, é encerrada, com evento `retomada: true` e `origem: RECONCILIACAO_AUTOMATICA` (`provocadaPor: EXPORTACAO`,
+  `fatoEm` com a hora do cancelamento ou da remoção; a designação fica sem `encerrada_por`). O pacote nunca mostra como
+  vigente a designação de festa removida ou cancelada. A leitura da equipe de uma festa reconcilia só aquela festa; os
+  comandos da equipe não reconciliam. Na exportação, a transação da retomada refaz a
+  prova do tenant pela própria guarda (usuário FOR UPDATE, depois todas as empresas do usuário por id, depois as
+  memberships, como provarTenant) antes de travar as vagas, e confere que a prova bate com a da transação A. Assim ela
+  não fecha ciclo (40P01) com outra requisição do mesmo usuário nem com a de outro usuário da mesma empresa. Com a chave
+  desligada essa transação nem é aberta.
+- **Sem a 167**, as 4 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`, como qualquer migration futura.
+- Operador (não Gestão) continua recebendo 403, sem ZIP.
+
+Testes: `lib/equipe/equipe.postgres.test.ts` ("C1/prova 1 ..." e "C11/Q7 + prova 4 ..."),
+`lib/equipe/equipe-retomada.postgres.test.ts` (retomada só pela exportação; concorrência com a leitura, os comandos e o cancelamento, de usuários diferentes e do
+mesmo usuário, inclusive com duas empresas) e
+`lib/exportacao/exportacao.postgres.test.ts` nos modelos 098 (sem a 167) e 167.
+
+## Reservas e convites da equipe (168, M02-F2)
+
+- **Com a 168 no banco**, 4 entidades a mais no grupo Festas, no pacote da Gestão, com a chave ligada ou desligada:
+  `festas/equipe_reservas` (`festa_vaga_reservas`), `festas/equipe_convites` (`festa_vaga_ofertas`),
+  `festas/equipe_aceites` (`festa_vaga_aceites`) e `festas/equipe_convite_eventos` (`festa_equipe_convite_eventos`).
+- O hash do segredo do link (`festa_vaga_ofertas.token_hash`) **não** entra: cai no padrão `SEGREDO`. O segredo em si
+  nunca é gravado. Retrato das colunas: `lib/exportacao/colunas-esperadas-168.json`.
+- **Sem a 168**, as 4 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 168, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
+## Regra de equipe por pacote (169, M02-F1c.1)
+
+- **Com a 169 no banco**, 4 entidades a mais no grupo Festas, no pacote da Gestão, com a chave ligada ou desligada:
+  `festas/equipe_regras` (`equipe_regras`), `festas/equipe_regra_faixas` (`equipe_regra_faixas`),
+  `festas/equipe_regra_funcoes` (`equipe_regra_funcoes`, com o valor padrão de cada função) e
+  `festas/equipe_regra_quantidades` (`equipe_regra_faixa_funcoes`). Nenhuma coluna é segredo nem dado de pessoa (chave e
+  rótulo da função são configuração do buffet). Retrato das colunas: `lib/exportacao/colunas-esperadas-169.json`.
+- **Sem a 169**, as 4 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 169, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
+## Fornecedores da festa (172, M02-F6)
+
+- **Com a 172 no banco**, 3 entidades a mais no grupo Festas, no pacote da Gestão, com a chave ligada ou desligada:
+  `festas/fornecedores` (`fornecedores`: nome, o que fornece, telefone, e-mail e observações, contato comercial do buffet),
+  `festas/fornecimentos` (`festa_fornecimentos`: o que cada fornecedor fornece em cada festa, com valor combinado e situação) e
+  `festas/fornecedor_eventos` (`fornecedor_eventos`: histórico). Nenhuma coluna é segredo. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-172.json`.
+- **Sem a 172**, as 3 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 172, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
+## Pix à vista somado ao desconto do dia (177)
+
+- **Com a 177 no banco**, a entidade das regras de pagamento da empresa (`empresa_regras_pagamento`) ganha a coluna
+  `pix_avista_soma_dia` (a escolha do buffet; não é segredo). Nenhuma entidade nova. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-177.json`.
+- **Sem a 177**, a coluna simplesmente não sai; nada mais muda.
+## Prazo de quitação do Pix parcelado (176, D-BX-5)
+
+- **Com a 176 no banco**, 1 entidade a mais no grupo Catálogo: `catalogo/pix_prazo_quitacao` (`empresa_pix_prazo_quitacao`: dias antes da
+  festa) e a coluna `prazo_quitacao_pix_dias` em `contrato_versoes`. Nenhuma é segredo nem dado pessoal. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-176.json`.
+- **Sem a 176**, a entidade aparece em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 176, com o retrato).
+
+## Chamada em lote da equipe (175, tela B)
+
+- **Com a 175 no banco**, nenhuma entidade nova: `festas/equipe_convites` (`festa_vaga_ofertas`) ganha a coluna `chamada_id`
+  (uuid que agrupa os convites de uma mesma chamada; sem dado pessoal) e o estado `ESPERA` (aceitou depois que as vagas
+  encheram). `festas/equipe_convite_eventos` passa a ter os tipos `CHAMADA_CRIADA`, `APROVACAO_PELO_PADRAO`,
+  `OFERTA_EM_ESPERA` e `ESPERA_REABERTA`. Retrato das colunas: `lib/exportacao/colunas-esperadas-175.json`.
+- **Sem a 175**, a exportação fica como na 180.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 175, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
 ## Integração com a 089 (devolução) e migrations futuras
 
 A 089 cria `assinatura_encerramentos`. **Integrada em 22/10/2026** na branch `codex/devolucao-cancelamento-20261021`
@@ -605,19 +688,3 @@ pós-conferência (`NAO_CLASSIFICADAS NENHUMA`).
 ## Atualização local de capacidade — 22/10/2026
 
 A pendência acima de carregar cada PDF inteiro foi tratada localmente com blocos de 1 MiB. Ensaio com Next em produção e 5/10/20/40 sessões: sem erros, pico máximo 377 MiB. Não houve limite rígido de 512 MiB nem reprodução da CPU do Render; logins e duas exportações concorrentes continuam pendentes. Detalhes, metodologia e validações em [Exportação e capacidade](EXPORTACAO_CAPACIDADE_20261022.md). Delta ainda não publicado; revisão independente APROVADO com ressalvas P3, fechadas localmente em 22/10 e aguardando conferência.
-
-## Pix à vista somado ao desconto do dia (177)
-
-- **Com a 177 no banco**, a entidade das regras de pagamento da empresa (`empresa_regras_pagamento`) ganha a coluna
-  `pix_avista_soma_dia` (a escolha do buffet; não é segredo). Nenhuma entidade nova. Retrato das colunas:
-  `lib/exportacao/colunas-esperadas-177-recorte.json`.
-- **Sem a 177**, a coluna simplesmente não sai; nada mais muda.
-
-## Pix das parcelas (166) e prazo de quitação (176)
-
-- **A 166** não acrescenta entidade ao pacote: as sete tabelas são controle técnico ou credencial (`FORA_DO_ESCOPO`). O
-  recebimento confirmado sai como recebimento.
-- **Com a 176 no banco**, 1 entidade a mais no grupo Catálogo: `catalogo/pix_prazo_quitacao` (`empresa_pix_prazo_quitacao`:
-  dias antes da festa) e a coluna `prazo_quitacao_pix_dias` em `contrato_versoes`. Nenhuma é segredo nem dado pessoal. Retrato
-  das colunas em production: `lib/exportacao/colunas-esperadas-176-recorte.json`.
-- **Sem a 176**, a entidade aparece em `entidadesAusentes` no `MANIFESTO.json`.

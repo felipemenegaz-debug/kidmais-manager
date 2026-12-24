@@ -25,6 +25,24 @@ test("classes válidas e colunas-chave do cliente, do contrato e das campanhas n
   assert.equal(MAPA.usuarios_administrativos.email, "EMPRESA");
 });
 
+test("M02-F2 r6 (P2 do Astra): equipe e convites com a classe certa; os conflitos confirmados da oferta são histórico", () => {
+  // O inventário da suíte .postgres só prova que a coluna está no mapa; aqui é a classe (o que cada medida alcança).
+  const esperado: Record<string, Record<string, string>> = {
+    prestadores: { nome: "EMPRESA", telefone: "EMPRESA", funcoes: "EMPRESA", tipo: "SEM_DADO_PESSOAL" },
+    festa_vagas: { tarefas: "CONTRATO", encerrada_motivo: "HISTORICO", funcao: "SEM_DADO_PESSOAL" },
+    festa_designacoes: { motivo_fim: "HISTORICO" },
+    festa_equipe_eventos: { dados: "HISTORICO", valores: "HISTORICO", payload_hash: "SEM_DADO_PESSOAL", tipo: "SEM_DADO_PESSOAL" },
+    festa_vaga_reservas: { termos_hash: "SEM_DADO_PESSOAL" },
+    // conflitos_autorizados guarda, por elemento, a escala e o intervalo exato de trabalho do profissional da própria oferta.
+    festa_vaga_ofertas: { termos: "HISTORICO", motivo_fim: "HISTORICO", conflitos_autorizados: "HISTORICO", estado: "SEM_DADO_PESSOAL", termos_hash: "SEM_DADO_PESSOAL", token_hash: "SEM_DADO_PESSOAL" },
+    festa_vaga_aceites: { termos: "HISTORICO", origem: "SEM_DADO_PESSOAL", termos_hash: "SEM_DADO_PESSOAL" },
+    festa_equipe_convite_eventos: { dados: "HISTORICO", valores: "HISTORICO", origem: "SEM_DADO_PESSOAL", payload_hash: "SEM_DADO_PESSOAL", tipo: "SEM_DADO_PESSOAL" },
+  };
+  for (const [tabela, colunas] of Object.entries(esperado)) assert.deepEqual({ ...MAPA[tabela] }, colunas, tabela);
+  assert.ok(colunasDaClasse("HISTORICO").some((x) => x.tabela === "festa_vaga_ofertas" && x.coluna === "conflitos_autorizados"));
+  for (const m of MEDIDAS) assert.ok(CLASSES_POR_MEDIDA[m].includes(MAPA.festa_vaga_ofertas.conflitos_autorizados), m);
+});
+
 test("marca de saída é a única coisa preservada; cada medida alcança só as suas classes", () => {
   assert.deepEqual(colunasDaClasse("PRESERVAR_SAIDA"), [{ tabela: "marketing_saidas_contato", coluna: "valor" }]);
   assert.deepEqual(Object.keys(CLASSES_POR_MEDIDA).sort(), [...MEDIDAS].sort());

@@ -59,29 +59,29 @@ function banco(cap: { regime: boolean; instalada: boolean }, regime: Array<Recor
 test("resolvedor: sem a 062, uma ida e nada de unidade; sem a 139, a consulta de antes; com a 139, uma consulta só", async () => {
   const sem062 = banco({ regime: false, instalada: false });
   assert.deepEqual(await escopoEUnidadesDaEmpresa(sem062.db, E, U1.id),
-    { escopo: { empresaId: E, estabelecimentoId: null }, porEscopo: false, unidades: [], emRegime: false });
+    { escopo: { empresaId: E, estabelecimentoId: null }, porEscopo: false, unidades: [], emRegime: false, principalId: null, principalNome: null });
   assert.equal(sem062.idas.length, 1);
 
   const sem139 = banco({ regime: false, instalada: true }, [], [U1]);
   assert.deepEqual(await escopoEUnidadesDaEmpresa(sem139.db, E),
-    { escopo: { empresaId: E, estabelecimentoId: U1.id }, porEscopo: true, unidades: [U1], emRegime: false });
+    { escopo: { empresaId: E, estabelecimentoId: U1.id }, porEscopo: true, unidades: [U1], emRegime: false, principalId: null, principalNome: null });
   assert.equal(sem139.idas.length, 2);
   assert.ok(!sem139.idas[1].sql.includes("empresa_unidades_regime"), "sem a 139 não lê a tabela do regime");
 
   const fora = banco({ regime: true, instalada: true }, [{ em_regime: false, ...U1 }]);
   assert.deepEqual(await escopoEUnidadesDaEmpresa(fora.db, E),
-    { escopo: { empresaId: E, estabelecimentoId: U1.id }, porEscopo: true, unidades: [U1], emRegime: false });
+    { escopo: { empresaId: E, estabelecimentoId: U1.id }, porEscopo: true, unidades: [U1], emRegime: false, principalId: null, principalNome: null });
   assert.equal(fora.idas.length, 2);
   assert.deepEqual(fora.idas[1].params, [E]);
 
-  const dentro = banco({ regime: true, instalada: true }, [{ em_regime: true, ...U2 }]);
+  const dentro = banco({ regime: true, instalada: true }, [{ em_regime: true, principal_id: U1.id, principal_nome: U1.nome, ...U2 }]);
   assert.deepEqual(await escopoEUnidadesDaEmpresa(dentro.db, E),
-    { escopo: { empresaId: E, estabelecimentoId: null }, porEscopo: true, unidades: [U2], emRegime: true });
+    { escopo: { empresaId: E, estabelecimentoId: null }, porEscopo: true, unidades: [U2], emRegime: true, principalId: U1.id, principalNome: U1.nome });
 
   // Lista vazia no LEFT JOIN LATERAL: uma linha só, com id nulo, que não vira unidade.
-  const vazio = banco({ regime: true, instalada: true }, [{ em_regime: true, id: null, codigo: null, nome: null }]);
+  const vazio = banco({ regime: true, instalada: true }, [{ em_regime: true, principal_id: U1.id, principal_nome: U1.nome, id: null, codigo: null, nome: null }]);
   assert.deepEqual(await escopoEUnidadesDaEmpresa(vazio.db, E, null, { exigirUnidade: true }),
-    { escopo: { empresaId: E, estabelecimentoId: null }, porEscopo: true, unidades: [], emRegime: true });
+    { escopo: { empresaId: E, estabelecimentoId: null }, porEscopo: true, unidades: [], emRegime: true, principalId: U1.id, principalNome: U1.nome });
 });
 
 test("agendaPorEscopoInstalada e unidadesDaEmpresa: uma ida cada; a detecção usa a sondagem única", async () => {

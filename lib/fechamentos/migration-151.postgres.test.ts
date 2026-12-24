@@ -629,8 +629,17 @@ test("151 catálogo e tabela do adicional: FKs compostas, linhas referenciadas e
     await recusa(`UPDATE precos_pacote SET pacote_id = $2::uuid WHERE id = $1::uuid`, [f.preco, pacote2], { code: "23503", constraint: "kidmais151_versao_preco_fk" }, "mudar o pacote da linha de preço");
     await recusa(`DELETE FROM buffet_itens WHERE id = $1::uuid`, [f.item], { code: "23503", constraint: "kidmais151_buffet_item_fk" }, "excluir item de buffet");
     await recusa(`UPDATE buffet_itens SET categoria_id = $2::uuid WHERE id = $1::uuid`, [f.item, f.categoria2], { code: "23503", constraint: "kidmais151_buffet_item_fk" }, "recategorizar item");
-    // A categoria já era protegida pela RESTRICT do item (021); a FK da versão é a segunda trava.
-    await recusa(`DELETE FROM buffet_categorias WHERE id = $1::uuid`, [f.categoria], { code: "23001" }, "excluir categoria de buffet");
+    // A categoria já era protegida pela RESTRICT do item (021); a FK da versão é a segunda trava. Qual das duas recusa primeiro
+    // depende da ordem dos gatilhos de FK, que o PostgreSQL dispara pelo NOME ("RI_ConstraintTrigger_a_<oid>", comparado como
+    // texto): com o contador de OIDs do cluster passando de 99999 para 100000, a da 151 vem antes da 021. Vale qualquer uma
+    // das duas, cada uma com a própria restrição.
+    await a.query("SAVEPOINT prova");
+    const erroCategoria = await a.query(`DELETE FROM buffet_categorias WHERE id = $1::uuid`, [f.categoria]).then(() => null, (e: unknown) => e as Erro);
+    await a.query("ROLLBACK TO SAVEPOINT prova");
+    assert.ok(erroCategoria, "excluir categoria de buffet: passou");
+    assert.ok((erroCategoria.code === "23001" && erroCategoria.constraint === "buffet_itens_categoria_id_fkey")
+      || (erroCategoria.code === "23503" && erroCategoria.constraint === "kidmais151_buffet_categoria_fk"),
+      `excluir categoria de buffet: ${erroCategoria.code} ${erroCategoria.constraint} ${erroCategoria.message}`);
     // Trocar a tabela da versão com adicional gravado: a FK (versao_id, tabela_preco_id) recusa, com ou sem publicar junto.
     const trocar = `UPDATE proposta_fechamento_versoes SET tabela_preco_id = $2::uuid, preco_pacote_id = $3::uuid WHERE id = $1::uuid`;
     await recusa(trocar, [v, f.tabela2, f.preco2], { code: "23503", constraint: "kidmais151_adicional_versao_tabela_fk" }, "trocar a tabela da versão");

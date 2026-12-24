@@ -13,6 +13,15 @@ export const ESCOPO_GLOBAL: EscopoAgenda = Object.freeze({ empresaId: null, esta
 
 export type UnidadeAgenda = { id: string; codigo: string; nome: string };
 
+/**
+ * D1 P2 (03/12/2026): o que se lê do regime de unidades junto das unidades elegíveis, na mesma ida. `principalId` e
+ * `principalNome` são da linha do regime (nulos fora dele): o id é o que a rota grava num bloqueio "só esta" visto da
+ * principal (150) e o nome é o do seletor da tela (D-c).
+ */
+export type RegimeEUnidades = { emRegime: boolean; unidades: UnidadeAgenda[]; principalId: string | null; principalNome: string | null };
+
+const FORA_DO_REGIME = { emRegime: false, principalId: null, principalNome: null } as const;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -61,11 +70,15 @@ export async function unidadesDaEmpresa(db: DbExecutor, empresaId: string): Prom
  * (excluída pela identidade gravada no regime, não pelo status: uma habilitação anterior ao regime continua valendo
  * para kidmais062_unidade_agendavel). Fora do regime a lista é a mesma de `unidadesDaEmpresa`, na mesma ordem.
  */
-async function regimeEUnidades(db: DbExecutor, empresaId: string): Promise<{ emRegime: boolean; unidades: UnidadeAgenda[] }> {
-  const r = await db.query<{ em_regime: boolean; id: string | null; codigo: string | null; nome: string | null }>(
-    `SELECT r.empresa_id IS NOT NULL AS em_regime, u.id::text AS id, u.codigo, u.nome
+async function regimeEUnidades(db: DbExecutor, empresaId: string): Promise<RegimeEUnidades> {
+  const r = await db.query<{
+    em_regime: boolean; principal_id: string | null; principal_nome: string | null; id: string | null; codigo: string | null; nome: string | null;
+  }>(
+    `SELECT r.empresa_id IS NOT NULL AS em_regime, r.principal_id::text AS principal_id, p.nome AS principal_nome,
+            u.id::text AS id, u.codigo, u.nome
        FROM (SELECT $1::uuid AS empresa_id) emp
        LEFT JOIN public.empresa_unidades_regime r ON r.empresa_id = emp.empresa_id
+       LEFT JOIN public.estabelecimentos p ON p.empresa_id = r.empresa_id AND p.id = r.principal_id
        LEFT JOIN LATERAL (
          SELECT e.id, e.codigo, e.nome FROM public.estabelecimentos e
           WHERE e.empresa_id = emp.empresa_id AND public.kidmais062_unidade_agendavel(e.empresa_id, e.id)
@@ -75,7 +88,10 @@ async function regimeEUnidades(db: DbExecutor, empresaId: string): Promise<{ emR
     [empresaId],
   );
   const unidades = r.rows.filter((l) => l.id !== null).map((l) => ({ id: l.id as string, codigo: l.codigo as string, nome: l.nome as string }));
-  return { emRegime: r.rows[0]?.em_regime === true, unidades };
+  const emRegime = r.rows[0]?.em_regime === true;
+  return emRegime
+    ? { emRegime, unidades, principalId: r.rows[0]?.principal_id ?? null, principalNome: r.rows[0]?.principal_nome ?? null }
+    : { ...FORA_DO_REGIME, unidades };
 }
 
 /**
@@ -87,8 +103,8 @@ export async function unidadesComRegime(
   db: DbExecutor,
   empresaId: string,
   cap: { regime: boolean },
-): Promise<{ emRegime: boolean; unidades: UnidadeAgenda[] }> {
-  return cap.regime ? regimeEUnidades(db, empresaId) : { emRegime: false, unidades: await unidadesDaEmpresa(db, empresaId) };
+): Promise<RegimeEUnidades> {
+  return cap.regime ? regimeEUnidades(db, empresaId) : { ...FORA_DO_REGIME, unidades: await unidadesDaEmpresa(db, empresaId) };
 }
 
 /**
@@ -140,12 +156,12 @@ export async function escopoEUnidadesDaEmpresa(
   empresaId: string,
   estabelecimentoId?: string | null,
   opcoes: { exigirUnidade?: boolean } = {},
-): Promise<{ escopo: EscopoAgenda; porEscopo: boolean; unidades: UnidadeAgenda[]; emRegime: boolean }> {
+): Promise<{ escopo: EscopoAgenda; porEscopo: boolean } & RegimeEUnidades> {
   const cap = await capacidadesDaAgenda(db);
-  if (!cap.porEscopo) return { escopo: { empresaId, estabelecimentoId: null }, porEscopo: false, unidades: [], emRegime: false };
-  const { emRegime, unidades } = await unidadesComRegime(db, empresaId, cap);
-  const unidade = decidirUnidade({ unidades, emRegime, pedida: estabelecimentoId, exigirUnidade: opcoes.exigirUnidade });
-  return { escopo: { empresaId, estabelecimentoId: unidade }, porEscopo: true, unidades, emRegime };
+  if (!cap.porEscopo) return { escopo: { empresaId, estabelecimentoId: null }, porEscopo: false, unidades: [], ...FORA_DO_REGIME };
+  const lido = await unidadesComRegime(db, empresaId, cap);
+  const unidade = decidirUnidade({ unidades: lido.unidades, emRegime: lido.emRegime, pedida: estabelecimentoId, exigirUnidade: opcoes.exigirUnidade });
+  return { escopo: { empresaId, estabelecimentoId: unidade }, porEscopo: true, ...lido };
 }
 
 /** Escopo gravado na contratação (a remarcação herda a unidade). Sem a 062: global, como antes. */
@@ -213,15 +229,17 @@ export function mesmoRecurso(a: EscopoAgenda, b: EscopoAgenda, emRegime: boolean
 }
 
 /**
- * Bloqueio alcança o escopo? Espelho de kidmais062_bloqueio_aplica como a 139 a deixou. Só para testes e montagem de tela.
- * `emRegime` (obrigatório) diz se a empresa do alvo, igual à do bloqueio, está no regime; só é consultado quando o alvo não
- * tem unidade e o bloqueio tem (no regime, o alvo nulo é a principal e o bloqueio de B não o alcança). Quem chamar com
- * empresa que possa estar no regime tem de ler o regime no banco (`empresaEmRegime` ou `unidadesComRegime`).
+ * Bloqueio alcança o escopo? Espelho de kidmais062_bloqueio_aplica como a 150 a deixou (D1). Só para testes e montagem de
+ * tela. `principalDoRegime` (obrigatório) é o principal_id do regime da empresa do alvo, igual à do bloqueio, ou nulo fora
+ * do regime; só é consultado quando o alvo não tem unidade e o bloqueio tem, como kidmais150_principal_ou_fora: fora do
+ * regime o bloqueio de unidade alcança a consulta da empresa; no regime (o alvo nulo é a principal) só o bloqueio gravado
+ * com o id da principal ("só esta" visto da principal) a alcança, nunca o de B. Quem chamar com empresa que possa estar no
+ * regime tem de ler o regime no banco (`unidadesComRegime` devolve `principalId`).
  */
-export function bloqueioAplica(bloqueio: EscopoAgenda, alvo: EscopoAgenda, emRegime: boolean): boolean {
+export function bloqueioAplica(bloqueio: EscopoAgenda, alvo: EscopoAgenda, principalDoRegime: string | null): boolean {
   return bloqueio.empresaId === null || alvo.empresaId === null
     || (bloqueio.empresaId === alvo.empresaId
       && (bloqueio.estabelecimentoId === null
         || (alvo.estabelecimentoId !== null && bloqueio.estabelecimentoId === alvo.estabelecimentoId)
-        || (alvo.estabelecimentoId === null && !emRegime)));
+        || (alvo.estabelecimentoId === null && (principalDoRegime === null || principalDoRegime === bloqueio.estabelecimentoId))));
 }

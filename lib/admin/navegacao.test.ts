@@ -163,6 +163,19 @@ test('fatia 8: Atendimento mostra o número de conversas aguardando a equipe com
     assert.match(shell, /atendimentoAguardando/);
 });
 
+test('Configurações (pedido de Felipe, 04/12/2026): um botão só, Meta, com o WhatsApp dentro; o endereço antigo continua', () => {
+    const gestao = itensNavegacao({ gestaoEmpresa: true, plataforma: true }).map((item) => item.href);
+    assert.equal(gestao.includes('/admin/configuracoes/whatsapp'), false, 'WhatsApp saiu do menu');
+    assert.equal(gestao.includes('/admin/configuracoes/meta'), true);
+    const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
+    assert.equal(hub.includes("route:'whatsapp'"), false, 'nem cartão do WhatsApp no hub');
+    assert.ok(hub.includes("route:'meta', title:'Meta'"));
+    const meta = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
+    assert.ok(meta.includes('<WhatsappConfiguracao embutida />'), 'a página Meta traz o WhatsApp');
+    // O endereço registrado na Meta (META_OAUTH_REDIRECT_URI) segue servindo a tela inteira do WhatsApp.
+    assert.ok(readFileSync('app/admin/configuracoes/whatsapp/page.tsx', 'utf8').includes('<WhatsappConfiguracao />'));
+});
+
 test('Fechamentos negociados: no grupo Operação logo depois da Agenda, para Equipe e Gestão, só com a chave ligada', () => {
     const operacao = (p: Parameters<typeof itensNavegacao>[0]) => itensNavegacao(p).filter((item) => item.grupo === 'Operação').map((item) => item.href);
     const href = '/admin/fechamentos/negociados';
@@ -176,15 +189,17 @@ test('Fechamentos negociados: no grupo Operação logo depois da Agenda, para Eq
     assert.equal(operacao(true).includes(href), false);
 });
 
-test('Configurações (pedido de Felipe, 04/12/2026): um botão só, Meta, com o WhatsApp dentro; o endereço antigo continua', () => {
-    const gestao = itensNavegacao({ gestaoEmpresa: true, plataforma: true }).map((item) => item.href);
-    assert.equal(gestao.includes('/admin/configuracoes/whatsapp'), false, 'WhatsApp saiu do menu');
-    assert.equal(gestao.includes('/admin/configuracoes/meta'), true);
-    const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
-    assert.equal(hub.includes("route:'whatsapp'"), false, 'nem cartão do WhatsApp no hub');
-    assert.ok(hub.includes("route:'meta', title:'Meta'"));
-    const meta = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
-    assert.ok(meta.includes('<WhatsappConfiguracao embutida />'), 'a página Meta traz o WhatsApp');
-    // O endereço registrado na Meta (META_OAUTH_REDIRECT_URI) segue servindo a tela inteira do WhatsApp.
-    assert.ok(readFileSync('app/admin/configuracoes/whatsapp/page.tsx', 'utf8').includes('<WhatsappConfiguracao />'));
+test('Equipes (M02-F1b): no grupo Operação logo depois de Festas, só com a chave EQUIPE_ENABLED ligada', () => {
+    const operacao = (p: Parameters<typeof itensNavegacao>[0]) => itensNavegacao(p).filter((item) => item.grupo === 'Operação').map((item) => item.href);
+    const href = '/admin/equipes';
+    for (const gestaoEmpresa of [false, true]) {
+        const ligada = operacao({ gestaoEmpresa, plataforma: false, equipe: true });
+        assert.equal(ligada.indexOf(href), ligada.indexOf('/admin/festas') + 1);
+        assert.equal(itensNavegacao({ gestaoEmpresa, plataforma: false, equipe: true }).find((item) => item.href === href)?.rotulo, 'Equipes');
+        assert.equal(operacao({ gestaoEmpresa, plataforma: false, equipe: false }).includes(href), false);
+        assert.equal(operacao({ gestaoEmpresa, plataforma: false }).includes(href), false, 'ausente = oculto');
+        const ambas = operacao({ gestaoEmpresa, plataforma: false, equipe: true, fechamentoNegociado: true });
+        assert.equal(ambas.indexOf('/admin/fechamentos/negociados'), ambas.indexOf('/admin/disponibilidade') + 1, 'não desloca os Fechamentos negociados');
+    }
+    assert.equal(operacao(true).includes(href), false);
 });

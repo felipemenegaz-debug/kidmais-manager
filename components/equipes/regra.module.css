@@ -1,0 +1,32 @@
+/* Regra de equipe por pacote (M02-F1c.1). Base de components/festas/festa.module.css (page, card, warning, success, actions). */
+.pagina{min-width:0;overflow-wrap:anywhere}
+.pagina label{min-width:0}
+.nota{color:var(--secondary-text);font-size:14px}
+.alerta{color:#FF7A3D;font-weight:600}
+.funcoes,.faixas,.vagas{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
+.funcao{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) auto;gap:8px 12px;align-items:end;padding:14px 16px;border:1px solid var(--border-navy, var(--input-border));border-radius:var(--admin-card-radius, 14px);background:var(--input-bg)}
+.funcao label,.faixa label,.exemplo label{margin:0}
+.faixa{display:grid;gap:12px;padding:14px 16px;border:1px solid var(--border-navy, var(--input-border));border-radius:var(--admin-card-radius, 14px);background:var(--input-bg)}
+.limites{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.limites label{flex:0 1 120px}
+.convidados{padding-bottom:12px;color:var(--secondary-text)}
+.quantidades{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px 12px}
+.exemplo{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px 12px;margin-bottom:12px}
+.vagas li{display:flex;flex-wrap:wrap;gap:4px 16px;padding:10px 14px;border-left:3px solid var(--emerald-accent, #2dd4bf);background:var(--input-bg);border-radius:8px}
+.remover{justify-self:start}
+/* r2: grupo por faixa (fieldset + legenda) e funções que pedem ajuste de folga (laranja = alerta). */
+.grupoFaixa{border:0;margin:0;padding:0;min-width:0;display:grid;gap:12px}
+.legenda{padding:0;font-weight:600}
+.ajustes{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
+.ajustes li{display:grid;gap:4px;padding:10px 14px;border-left:3px solid #FF7A3D;background:var(--input-bg);border-radius:8px}
+.ajustes strong{color:#FF7A3D}
+/* M02-F1c.3: texto do erro junto do campo (a borda do campo inválido é a do painel, app/globals.css) e campos travados enquanto salva ou relê (quem só consulta lê sem esmaecer). */
+.pagina .erro{margin:0;color:#FF7A3D;font-weight:600}
+.funcao .erro{grid-column:1 / -1}
+.travado input:disabled{opacity:.6;cursor:not-allowed}
+@media(max-width:600px){
+  .funcao{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .funcao .nome{grid-column:1 / -1}
+  .quantidades{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .exemplo{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}

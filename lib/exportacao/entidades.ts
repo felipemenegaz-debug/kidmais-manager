@@ -193,6 +193,28 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'festas/contagens_convidados', tabela: 'festa_contagens_convidados', grupo: 'Festas', descricao: 'Contagens de convidados.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/eventos', tabela: 'festa_eventos', grupo: 'Festas', descricao: 'Eventos da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/pendencias', tabela: 'festa_pendencias', grupo: 'Festas', descricao: 'Pendências da festa.', onde: em(FESTAS, 'festa_id') },
+    { arquivo: 'festas/profissionais', tabela: 'prestadores', grupo: 'Festas', descricao: 'Profissionais e fornecedores da equipe (nome, telefone, funções e valor padrão).', onde: EMP, migracao: '167' },
+    { arquivo: 'festas/equipe_vagas', tabela: 'festa_vagas', grupo: 'Festas', descricao: 'Vagas da equipe de cada festa (função, tarefas, turno e valor).', onde: EMP, migracao: '167' },
+    { arquivo: 'festas/equipe_designacoes', tabela: 'festa_designacoes', grupo: 'Festas', descricao: 'Titulares das vagas e o histórico de trocas, com valor e motivo.', onde: EMP, migracao: '167' },
+    { arquivo: 'festas/equipe_eventos', tabela: 'festa_equipe_eventos', grupo: 'Festas', descricao: 'Histórico de alterações da equipe.', onde: EMP, migracao: '167' },
+    // 168 (M02-F2): reservas, convites, aceites e histórico. O hash do segredo do link (token_hash) sai pelo padrão SEGREDO.
+    { arquivo: 'festas/equipe_reservas', tabela: 'festa_vaga_reservas', grupo: 'Festas', descricao: 'Reservas de cada vaga, em ordem, com a aprovação da Gestão (valor e compensação).', onde: EMP, migracao: '168' },
+    { arquivo: 'festas/equipe_convites', tabela: 'festa_vaga_ofertas', grupo: 'Festas', descricao: 'Convites enviados pelo link: termos, valor, prazo e desfecho (sem o segredo do link).', onde: EMP, migracao: '168' },
+    { arquivo: 'festas/equipe_aceites', tabela: 'festa_vaga_aceites', grupo: 'Festas', descricao: 'Aceites dos convites (termos aceitos e origem: posse do link).', onde: EMP, migracao: '168' },
+    { arquivo: 'festas/equipe_convite_eventos', tabela: 'festa_equipe_convite_eventos', grupo: 'Festas', descricao: 'Histórico das reservas e dos convites.', onde: EMP, migracao: '168' },
+    // 169 (M02-F1c.1): regra de equipe por pacote (faixas de convidados, funções com folga e valor padrão, quantidades).
+    { arquivo: 'festas/equipe_regras', tabela: 'equipe_regras', grupo: 'Festas', descricao: 'Regras de equipe de cada pacote (revisão e quem alterou por último).', onde: EMP, migracao: '169' },
+    { arquivo: 'festas/equipe_regra_faixas', tabela: 'equipe_regra_faixas', grupo: 'Festas', descricao: 'Faixas de convidados de cada regra de equipe.', onde: EMP, migracao: '169' },
+    { arquivo: 'festas/equipe_regra_funcoes', tabela: 'equipe_regra_funcoes', grupo: 'Festas', descricao: 'Funções de cada regra de equipe, com folga antes e depois e valor padrão.', onde: EMP, migracao: '169' },
+    { arquivo: 'festas/equipe_regra_quantidades', tabela: 'equipe_regra_faixa_funcoes', grupo: 'Festas', descricao: 'Quantas pessoas de cada função cada faixa de convidados pede.', onde: EMP, migracao: '169' },
+    // 180 (M02-F5b): o que aconteceu em cada escala (com a contestação de cada lado) e o histórico do registro. A nota não é gravada.
+    { arquivo: 'festas/equipe_ocorrencias', tabela: 'equipe_escala_fatos', grupo: 'Festas', descricao: 'O que aconteceu em cada escala da equipe: cumprida, falta, desistência, dispensa, contestação e resposta.', onde: EMP, migracao: '180' },
+    { arquivo: 'festas/equipe_ocorrencia_eventos', tabela: 'equipe_escala_fato_eventos', grupo: 'Festas', descricao: 'Histórico dos registros do que aconteceu em cada escala.', onde: EMP, migracao: '180',
+        excluir: { pessoa_id: 'Identificador da conta do freelancer, igual em todos os buffets: cruzaria empresas. O lado que registrou já sai.' } },
+    // 172 (M02-F6): fornecedores da festa (cadastro, o que cada um fornece em cada festa, com valor combinado, e o histórico).
+    { arquivo: 'festas/fornecedores', tabela: 'fornecedores', grupo: 'Festas', descricao: 'Fornecedores do buffet (nome, o que fornece, telefone, e-mail e observações).', onde: EMP, migracao: '172' },
+    { arquivo: 'festas/fornecimentos', tabela: 'festa_fornecimentos', grupo: 'Festas', descricao: 'O que cada fornecedor fornece em cada festa, com valor combinado e situação.', onde: EMP, migracao: '172' },
+    { arquivo: 'festas/fornecedor_eventos', tabela: 'fornecedor_eventos', grupo: 'Festas', descricao: 'Histórico de alterações dos fornecedores e dos fornecimentos.', onde: EMP, migracao: '172' },
     { arquivo: 'festas/solicitacoes', tabela: 'festa_solicitacoes', grupo: 'Festas', descricao: 'Solicitações da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/tarefas', tabela: 'festa_tarefas', grupo: 'Festas', descricao: 'Tarefas da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/areas', tabela: 'festa_areas', grupo: 'Festas', descricao: 'Áreas da equipe.', onde: EMP },
@@ -456,6 +478,18 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     pix_a_conferir: 'Lista técnica da conferência Pix (PRONTO/CONFERIR, evidências e resolução); o dinheiro entra no pacote pelos recebimentos e estornos.',
     pix_cobranca_vistos: 'Fatos e ids do provedor já vistos por cobrança Pix (só identificadores e status), para não avisar de novo.',
     pix_conciliacao_rodadas: 'Controle técnico da rodada de conciliação Pix por empresa (reserva e rodízio; sem dado da empresa).',
+    // 171 (aplicativo do freelancer, M02-F5a, LOCAL 22/12/2026): decisão provisória, a rever com o Astra e com Felipe. A conta
+    // da pessoa é única por CPF e não pertence a uma empresa; o profissional do buffet já sai em festas/profissionais (167).
+    equipe_pessoas: 'Aplicativo do freelancer: conta da pessoa (CPF, nascimento, contato e responsável), sem empresa; o cadastro do profissional no buffet entra no pacote.',
+    equipe_app_links: 'Aplicativo do freelancer: links de ativação (hash do token, prazo e ativações); credencial, não dado da empresa.',
+    equipe_pessoa_vinculos: 'Aplicativo do freelancer: ligação técnica entre a conta da pessoa e o profissional do buffet; controle de acesso.',
+    equipe_app_sessoes: 'Aplicativo do freelancer: sessões de login (hash do token, prazo); mesmo critério das sessões administrativas.',
+    equipe_app_eventos: 'Aplicativo do freelancer: registro de segurança de links, entradas e saídas; atendido por pedido específico.',
+    equipe_historico_inicio: 'Histórico da equipe: hora em que o registro começou neste ambiente, sem empresa.',
+    // 178 (cadastro pelo aplicativo): o aprovado já sai em festas/profissionais; o pedido pendente ainda não é cadastro do buffet.
+    equipe_cadastro_codigos: 'Aplicativo do freelancer: código de divulgação do cadastro; configuração do aplicativo.',
+    equipe_cadastro_pedidos: 'Aplicativo do freelancer: pedidos de cadastro à espera de decisão. Recusado, não guarda dado pessoal; aprovado, guarda a ligação com o profissional (que já sai no pacote) e, até a pessoa entrar, o nascimento, que o buffet nunca vê.',
+    equipe_pessoa_enderecos: 'Aplicativo do freelancer: endereço da conta da pessoa, sem empresa; mesmo critério da conta.',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',
     whatsapp_atendimento_rodizio: 'Controle técnico da vez de cada empresa na fila do atendimento (117; só um contador).',

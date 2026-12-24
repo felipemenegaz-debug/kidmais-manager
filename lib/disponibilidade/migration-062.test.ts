@@ -84,7 +84,8 @@ test('regras puras da 062 são as mesmas do código (escopo.ts)', () => {
   const ts = ler('lib/disponibilidade/escopo.ts');
   assert.match(ts, /if \(a\.empresaId !== null && a\.empresaId === b\.empresaId\) return !emRegime;/);
   assert.match(ts, /bloqueio\.empresaId === null \|\| alvo\.empresaId === null\s+\|\| \(bloqueio\.empresaId === alvo\.empresaId/);
-  assert.match(ts, /\(alvo\.estabelecimentoId === null && !emRegime\)/);
+  // D1 P2: a 150 trocou o ramo da unidade nula por kidmais150_principal_ou_fora; o espelho recebe o principal_id (null fora).
+  assert.match(ts, /\(alvo\.estabelecimentoId === null && \(principalDoRegime === null \|\| principalDoRegime === bloqueio\.estabelecimentoId\)\)/);
 });
 
 test('locks: o namespace global por data é mantido (mais grosso que o recurso, seguro com código antigo e novo)', () => {
@@ -180,7 +181,8 @@ test('compatibilidade: código que usa objetos da 062 só o faz depois de detect
   // Fechamento grava a unidade só quando informada; o escopo só traz unidade com a 062 instalada.
   assert.match(ler('lib/fechamentos/repositories/fechamento.repository.ts'), /\$\{input\.estabelecimentoId \? ",estabelecimento_id" : ""\}/);
   // U2r passo 1: a mesma detecção agora lê a 062 e a 139 numa ida só; sem a 062, o escopo de antes.
-  assert.match(ler('lib/disponibilidade/escopo.ts'), /if \(!cap\.porEscopo\) return \{ escopo: \{ empresaId, estabelecimentoId: null \}, porEscopo: false, unidades: \[\], emRegime: false \};/);
+  assert.match(ler('lib/disponibilidade/escopo.ts'), /if \(!cap\.porEscopo\) return \{ escopo: \{ empresaId, estabelecimentoId: null \}, porEscopo: false, unidades: \[\], \.\.\.FORA_DO_REGIME \};/);
+  assert.match(ler('lib/disponibilidade/escopo.ts'), /const FORA_DO_REGIME = \{ emRegime: false, principalId: null, principalNome: null \} as const;/);
   for (const arquivo of usam) assert.match(ler(arquivo), /kidmais062_/);
 });
 

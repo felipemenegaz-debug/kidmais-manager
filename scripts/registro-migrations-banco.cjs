@@ -32,7 +32,7 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
@@ -60,19 +60,20 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 151 (fechamento negociado por link, dados) segue a 148 só por ordem da promoção: usa a chave única de fechamentos da 147 (fora da
 // cadeia da 148, conferida pelo precheck, como a 147 confere a 145) e objetos legados da 043, 053, 061 e 078. Sem portão: o código atual
 // não lê as tabelas novas e as colunas novas de fechamentos e da fotografia têm padrão (TABELA, sem proposta).
-// A 146 (reserva do horário ao liberar o contrato, F4a) segue a 152 só por ordem e tem a 150 como antecessora no registro: troca o
+// A 153 (promoções de pagamento) segue a 152 só por ordem da promoção: usa só empresas (031, conferida pelo precheck). Sem portão: o
+// código confere o catálogo (to_regclass) antes de ler a tabela nova.
+// A 146 (reserva do horário ao liberar o contrato, F4a) segue a 153 só por ordem e tem a 150 como antecessora no registro: troca o
 // corpo da kidmais094_ocupacoes (da 131) e o da kidmais133_ocupacoes_escopo (da 139). Com a 146 presente, a evidência VIGENTE dessas
 // duas funções no postcheck da 131, 133, 139 e 150 é o bloco da 146 (por objeto). Só pelo registro (fora dos IDS do genérico).
 // O postcheck da 146 devolve a linha de fato CONTROLE_146 criacao=LIGADA|SUSPENSA desde ... (suspensa não é falha, plano 21.16.4).
-// A 153 (promoções de pagamento) vem depois da 146 só por ordem de chegada em production (em staging veio antes) e tem a 152 como
-// antecessora: usa só empresas (031, conferida pelo precheck). Sem portão: o código confere o catálogo (to_regclass) antes de ler a tabela nova.
-// A 154 (promoção como desconto no pacote, fase 2) vem depois da 153 e tem a 153 como antecessora: acrescenta três colunas com padrão em empresa_promocoes_pagamento (e fechamento_revisoes.desconto_titulo, nula) e
+// A 154 (promoção como desconto no pacote, fase 2) vem depois da 146 e tem a 153 como antecessora: acrescenta três colunas com padrão em empresa_promocoes_pagamento (e fechamento_revisoes.desconto_titulo, nula) e
 // troca o CHECK de percentuais, o gatilho e a função da 153 pelos dela. Com a 154 presente, a evidência VIGENTE da 153 é o postcheck da
 // 154 (gen.SUCESSORA_DE_POSTCHECK 153 → 154: o postcheck inteiro, não por objeto). Sem portão: o código confere o catálogo (as colunas novas) antes de usá-las.
+// A 155 (sites da página embutida) vem depois da 154 e tem a 146 como antecessora: só cria a tabela pagina_embutida_origens.
 // A 156 (área da família, várias festas do mesmo contratante) vem depois da 155, por ordem de chegada, e tem a 154 como antecessora
 // (não depende da 155); o precheck dela exige a 123 e a 125 íntegras nos pontos que ela muda. Sem portão: o código confere o catálogo
 // (coluna area_familia_sessoes.origem_sessao_id, variasFestasDisponivel) antes de mostrar a troca de festa; o postcheck confere a função e o gatilho. Nenhum postcheck anterior fixa o que ela troca, então não há sucessora de postcheck.
-// A 157 (eliminação controlada da importação por IA) segue a 155 só por ordem da promoção e vem depois da 156 (área da família), da qual não
+// A 157 (eliminação controlada da importação por IA) tem a 155 como antecessora só por ordem da promoção e vem depois da 156 (área da família), da qual não
 // depende: exige a 055c, a 055d, a 061 e a 064 (legadas, fora do registro, conferidas pelo precheck). Sem portão: o código só usa as
 // colunas novas na A2, e a exportação já classifica ia_eliminacoes (entidades.ts, migracao 157).
 // A 158 (a leitura revisada da importação concluída também é eliminada) tem a 157 como antecessora e só troca corpos de funções
@@ -87,15 +88,38 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 163 (ocupação por festa) também segue a 160: é independente da 161 e da 162, e as três entram em qualquer ordem. O corpo da 019 e o
 // conjunto 124 do módulo Festa são verificados pelo precheck. Com portão: um build sem o conjunto 163 responde 503 no módulo Festa.
 // A 164 (contrato com assinaturas) segue a 162 por ordem de aplicação e é independente da 163. A 013 é verificada pelo precheck.
-// A 165 (ordem fixa das junções na formalização) segue a 163 por ordem de aplicação e é independente da 161 e da 162. As definições da 061 e da
-// 124 são verificadas pelo precheck. Sem portão: o módulo Festa confere o corpo (prosrc), que não muda.
-// A 177 (opção de somar o Pix à vista ao desconto do dia) segue a 165 em production, sem portão: exige a 077 (precheck) e só cria uma
-// coluna com padrão falso em empresa_regras_pagamento. Em staging ela segue a 173; a ordem das duas não importa para a 177.
-// A 166 (baixa automática do Pix das parcelas) segue a 173 em production só por ordem de aplicação, sem portão: não depende da 177 nem
-// da 173. A 013, a 015 e as tabelas do financeiro são verificadas pelo precheck. Em staging ela segue a 169 (equipe), também só por ordem.
-// A 176 (prazo de quitação do Pix parcelado) segue a 166 em production só por ordem: uma tabela e uma coluna anulável em
-// contrato_versoes. Em staging ela segue a 177. Não faz parte do piloto do Pix.
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '146': '150', '153': '152', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '177': '165', '173': '177', '166': '173', '176': '166'});
+// A 165 (ordem fixa das junções na formalização) segue a 163 por ordem de aplicação e é independente da 161, da 162 e da 164. As
+// definições da 061 e da 124 são verificadas pelo precheck. Sem portão: o módulo Festa confere o corpo (prosrc), que não muda.
+// A 167 (equipe da festa) segue a 165 por ordem de aplicação; só cria tabelas novas. A 168 (reservas e convites da equipe) segue a
+// 167, da qual depende. NÃO é só tabela nova: quatro gatilhos e uma chave única em tabelas existentes; o escopo real e as travas estão
+// no gerador (scripts/migration-generico-production.cjs). A 169 (regra de equipe por pacote) segue a 168 por ordem de aplicação e exige
+// a 167; tabelas novas, a extensão btree_gist e a chave única de apoio (empresa_id, id) em pacotes (escopo e travas no gerador).
+// A 166 (baixa automática do Pix das parcelas, outra frente) chegou depois da 169 (ordem de chegada, não a do nome, como a 148
+// depois da 150) e segue a 169 só por ordem de aplicação, sem portão; não depende da 167, da 168 nem da 169, e nenhuma delas
+// depende dela. A 013, a 015 e as tabelas do financeiro são verificadas pelo precheck.
+// A 170 (recibo da equipe sugerida) exige a 167 e a 169 (conferidas pelo precheck) e só troca, com o mesmo nome, o CHECK de tipos de
+// festa_equipe_eventos (escopo e travas no gerador). Chegou depois da 166 e segue a 166 só por ordem de chegada, sem portão: não depende
+// da 166, e a 166 não depende dela. O cabeçalho do SQL da 170 ainda diz "Antecessora no registro: 169" (texto revisado, não mexido):
+// vale esta tabela.
+// A 172 (fornecedores da festa, M02-F6) segue a 170 por ordem de aplicação; só cria três tabelas novas, duas funções e dois gatilhos
+// nelas (escopo e travas no gerador).
+// A 171 (aplicativo do freelancer, M02-F5a) exige a 167 (conferida pelo precheck) e segue a 172 por ordem de chegada, sem portão:
+// cria cinco tabelas novas vazias e não depende da 166, da 168, da 169, da 170 nem da 172.
+// A 177 (opção de somar o Pix à vista ao desconto do dia) segue a 173 só por ordem de chegada, sem portão: exige a 077 (precheck) e só
+// cria uma coluna com padrão falso em empresa_regras_pagamento.
+// A 176 (prazo de quitação do Pix parcelado, D-BX-5) segue a 177 só por ordem de aplicação: cria uma tabela e uma coluna anulável em
+// contrato_versoes, sem depender da 177 nem da equipe.
+// A 178 (cadastro do freelancer pelo aplicativo, M02-F5b) exige a 167 e a 171 (conferidas pelo precheck) e tem a 171 como antecessora, sem
+// portão: cria três tabelas novas vazias. Seguia a 176 só por ordem de chegada; não depende dela, e em production a 176 (prazo de quitação
+// do Pix parcelado) é decisão própria, que não pode segurar a equipe.
+// A 180 (histórico e nota do freelancer, M02-F5b) exige a 168 e a 171 (conferidas pelo precheck) e segue a 178 por ordem de chegada, sem portão.
+// A 175 (chamada em lote da equipe, tela B) exige a 168 (conferida pelo precheck) e segue a 180 só por ordem de chegada, sem portão:
+// só troca restrições e índices das tabelas da 168 e cria uma função e um gatilho (escopo e travas no gerador).
+// A 181 (origem SESSAO_APP no convite, tela B B1b) exige a 168 e a 171 (conferidas pelo precheck) e segue a 175 só por ordem de
+// chegada, sem portão: só troca os dois CHECKs de origem da 168 por versões mais largas (escopo e travas no gerador).
+// A 182 (horário da vaga em minuto cheio, tela B B1b-2) exige a 167 (conferida pelo precheck) e segue a 181 só por ordem de
+// chegada, sem portão: só acrescenta um CHECK em festa_vagas (escopo e travas no gerador).
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166', '172': '170', '171': '172', '173': '171', '177': '173', '176': '177', '178': '171', '180': '178', '175': '180', '181': '175', '182': '181'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
@@ -132,7 +156,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AMBIENTES_VALIDOS = Object.freeze(['production', 'staging']);
 /** Chave da trava advisory (sessão ou transação) de uma migration: a mesma para o registro e para o adaptador genérico de staging. */
 const chaveTrava = (amb, id) => { assert.ok(AMBIENTES_VALIDOS.includes(amb), 'AMBIENTE_INVALIDO'); return amb + ':' + id; };
-/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 146, 153, 154 e 155 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
+/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 154, 155 e 156 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
 const CHAVES_TRAVA = Object.freeze(AMBIENTES_VALIDOS.flatMap(a => ['129', ...ORDEM].map(id => chaveTrava(a, id))));
 const raizPadrao = path.resolve(__dirname, '..');
 const curta = e => String(e?.message ?? e).replace(/postgres(?:ql)?:\/\/\S+/gi, '<url>').replace(/\s+/g, ' ').slice(0, 300);
@@ -236,10 +260,12 @@ const sqlstateDe = e => (typeof e?.severity === 'string' && typeof e?.code === '
 const fatal = e => { const c = sqlstateDe(e); return !c || /^08/.test(c) || ['57P01', '57P02', '57P03'].includes(c) || ['FATAL', 'PANIC'].includes(e?.severity); };
 const PARADA = Object.freeze({parada: true});
 class ErroLocal extends Error { constructor(local, causa) { super(local + ': ' + curta(causa)); this.local = local; } }
-const esperar = ms => new Promise(r => { const t = setTimeout(r, ms); t.unref?.(); });
+// Prazos SEM unref (11/12): um prazo que guarda instrução pendente tem de segurar o laço de eventos; com unref, perdido o socket,
+// nada mais o segurava e o Node saía com a promessa pendente (código 0, sem a linha CODIGO). Quem cria o prazo o limpa ao liquidar.
+const esperar = (ms, guardar) => new Promise(r => { const t = setTimeout(r, ms); guardar?.(t); });
 function comPrazo(p, ms, local) {
   let t;
-  const prazo = new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error('prazo ' + local), {prazo: true, local})), ms); t.unref?.(); });
+  const prazo = new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error('prazo ' + local), {prazo: true, local})), ms); });
   return Promise.race([Promise.resolve(p), prazo]).finally(() => clearTimeout(t));
 }
 /** COMMIT com prazo local: estouro destrói o socket (o servidor decide sozinho) e propaga erro sem SQLSTATE (INDETERMINADO). */
@@ -288,10 +314,13 @@ async function abrirSessaoLeitura(ctx, nome, corpo, {timeout = '60s'} = {}) {
     const texto = g.sql?.(info(), sql) ?? sql;
     g.registro?.({...info(), sql: texto});
     // Com a conexão perdida, espera a instrução em curso liquidar (para colher o SQLSTATE dela) por um prazo; depois segue.
-    const semLiquidacao = perda.then(() => esperar(prazoLiquidacao)).then(() => { throw Object.assign(new Error('sem liquidação'), {semLiquidacao: true}); });
+    // O prazo só nasce se a perda chegar com esta instrução ainda pendente, e é limpo quando ela liquida (sem atrasar a saída).
+    let liquidada = false, tLiquidacao;
+    const semLiquidacao = perda.then(() => (liquidada ? undefined : esperar(prazoLiquidacao, t => { tLiquidacao = t; })))
+      .then(() => { throw Object.assign(new Error('sem liquidação'), {semLiquidacao: true}); });
     semLiquidacao.catch(() => {});
     try {
-      return await Promise.race([db.query(texto, params), semLiquidacao]);
+      return await Promise.race([db.query(texto, params), semLiquidacao]).finally(() => { liquidada = true; clearTimeout(tLiquidacao); });
     } catch (e) {
       const codigo = sqlstateDe(e);
       // P0001 da instrução marcada, com a conexão viva e sem falha anterior: reprovação, classificada antes de criar falha.
@@ -576,7 +605,8 @@ async function postcheckEmC(db, corpos, id) {
  * corpos próprios sem nenhuma leitura extra.
  */
 async function corposVigentes(lerLinha, raiz, id, proprios) {
-  if (!gen.EVIDENCIA_POR_OBJETO[id] && !gen.SUCESSORA_DE_POSTCHECK[id]) return {corpos: proprios};
+  // r2 da M02-F1c.2 (P2-5 do Astra): a sucessora de trecho (167 com a 170 presente) também resolve aqui, como no aplicador genérico.
+  if (!gen.EVIDENCIA_POR_OBJETO[id] && !gen.SUCESSORA_DE_POSTCHECK[id] && !gen.SUCESSORA_DE_TRECHO[id]) return {corpos: proprios};
   return gen.corposVigentes(lerLinha, raiz, id);
 }
 /** postcheckEmC pela evidência vigente do id (ver corposVigentes). */
@@ -1065,9 +1095,17 @@ async function principal(argv, env, deps = {}) {
   }
 }
 function cli() {
+  // Rede de segurança (11/12): o laço esvaziou com a operação ainda pendente = nunca sair 0 calado; recusa com código 1.
+  let concluido = false;
+  process.once('beforeExit', () => {
+    if (concluido) return;
+    concluido = true;
+    console.error('RECUSADO SEM_RESULTADO o processo terminaria com a operação pendente (nada a esperar); resultado desconhecido');
+    process.exitCode = 1;
+  });
   principal(process.argv.slice(2), process.env, {out: t => console.log(t)})
-    .then(({codigo}) => { console.log('CODIGO ' + codigo); process.exitCode = codigo; })
-    .catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
+    .then(({codigo}) => { concluido = true; console.log('CODIGO ' + codigo); process.exitCode = codigo; })
+    .catch(e => { concluido = true; console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
 module.exports = {ORDEM, chaveTrava, CHAVES_TRAVA, ANTECESSORA, PORTOES, PORTAO_TEXTO, validarPortao, ARQUIVOS_129, SQL, BACKUP, carregar129, lerDivergencias, avaliarPostcheck, sqlstateDe, fatal, abrirSessaoLeitura,

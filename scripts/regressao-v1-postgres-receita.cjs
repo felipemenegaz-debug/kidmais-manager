@@ -165,13 +165,12 @@ const MODELOS = {
   "151": { banco: "kidmais_v1_modelo_151", ate: "151", sem: ["098"] },
   // fbc da Meta CAPI: modelo para conferir a classificação da nova coluna.
   "152": { banco: "kidmais_v1_modelo_152", ate: "152", sem: ["098"] },
-  // Reserva do horário ao liberar o contrato (146, F4a, LOCAL 07/12/2026): o inventário inteiro até a 146 (depois da 152).
-  "146": { banco: "kidmais_v1_modelo_146", ate: "146", sem: ["098"] },
-  // Recorte de production da 146 (f4a-r1 P2-14): a 150 e a 146 sem a 147, a 148, a 151 e a 152 (a 146 só exige a 150 no registro).
-  "146-recorte": { banco: "kidmais_v1_modelo_146_recorte", ate: "146", sem: ["098", "147", "148", "151", "152"] },
-  // Promoções de pagamento (153, LOCAL 07/12/2026): o inventário inteiro até a 153; em production a 153 vem depois da 146 (inclui a 146).
   "153": { banco: "kidmais_v1_modelo_153", ate: "153", sem: ["098"] },
-  // Promoção no pacote (fase 2): modelo para o retrato da exportação com as colunas novas (o inventário inteiro até a 154, depois da 153).
+  // Reserva do horário ao liberar o contrato (146, F4a, LOCAL 07/12/2026): o inventário inteiro até a 146 (depois da 153).
+  "146": { banco: "kidmais_v1_modelo_146", ate: "146", sem: ["098"] },
+  // Recorte de production da 146 (f4a-r1 P2-14): a 150 e a 146 sem a 147, a 148, a 151, a 152 e a 153 (a 146 só exige a 150 no registro).
+  "146-recorte": { banco: "kidmais_v1_modelo_146_recorte", ate: "146", sem: ["098", "147", "148", "151", "152", "153"] },
+  // Promoção no pacote (fase 2): modelo para o retrato da exportação com as colunas novas (o inventário inteiro até a 154, depois da 146).
   "154": { banco: "kidmais_v1_modelo_154", ate: "154", sem: ["098"] },
   // Página embutida (155, LOCAL 08/12/2026): o inventário inteiro até a 155 (depois da 146 e da 154).
   "155": { banco: "kidmais_v1_modelo_155", ate: "155", sem: ["098"] },
@@ -194,21 +193,36 @@ const MODELOS = {
   "163": { banco: "kidmais_v1_modelo_163", ate: "163", sem: ["098"] },
   // Contrato com assinaturas (164, LOCAL 16/12/2026): o inventário inteiro até a 164 (a suíte da migration parte da 162).
   "164": { banco: "kidmais_v1_modelo_164", ate: "164", sem: ["098"] },
-  // Ordem fixa das junções na formalização (165, LOCAL 16/12/2026): o inventário inteiro até a 165 (a suíte parte da 163).
+  // Ordem fixa das junções na formalização (165, LOCAL 16/12/2026): o inventário inteiro até a 165 (a suíte parte da 163 e da 164).
   "165": { banco: "kidmais_v1_modelo_165", ate: "165", sem: ["098"] },
-  // Ordem real de production (17/12/2026, Astra r1 do recorte): a 162, a 163 e a 165 já aplicadas e a 161 só depois. O primeiro é o
-  // banco de production antes da 161 (código novo, 161 ausente); o segundo, o mesmo banco com a 161 aplicada por último.
-  "165-sem-161": { banco: "kidmais_v1_modelo_165_sem_161", ate: "165", sem: ["098", "161", "164"] },
-  "165-161-depois": { banco: "kidmais_v1_modelo_165_161_depois", ate: "165", sem: ["098", "164"], depois: ["161"] },
-  // A 164 (contrato com assinaturas) entra por último em production, depois da 161.
-  "165-161-164-depois": { banco: "kidmais_v1_modelo_165_161_164_depois", ate: "165", sem: ["098"], depois: ["161", "164"] },
-  // Pix à vista somado ao desconto do dia (177): o inventário inteiro e a ordem real de production (161 e 164 depois da 165, 177 por último).
+  // Equipe da festa (167, LOCAL 17/12/2026): o inventário inteiro até a 167 (a suíte da migration parte da 165).
+  "167": { banco: "kidmais_v1_modelo_167", ate: "167", sem: ["098"] },
+  // Convites da equipe (168, LOCAL 18/12/2026): o inventário inteiro até a 168 (a suíte da migration parte da 167).
+  "168": { banco: "kidmais_v1_modelo_168", ate: "168", sem: ["098"] },
+  // Regra de equipe por pacote (169, LOCAL 19/12/2026): o inventário inteiro até a 169 (a suíte da migration parte da 168).
+  "169": { banco: "kidmais_v1_modelo_169", ate: "169", sem: ["098"] },
+  // Baixa automática do Pix das parcelas (166): o inventário inteiro até a 166, que chegou depois da 169 (ordem de chegada).
+  "166": { banco: "kidmais_v1_modelo_166", ate: "166", sem: ["098"] },
+  // Recibo da equipe sugerida (170, LOCAL 21/12/2026): o inventário inteiro até a 170, com a 166 antes dela (ordem de chegada; a suíte da migration parte do modelo 166).
+  "170": { banco: "kidmais_v1_modelo_170", ate: "170", sem: ["098"] },
+  // Fornecedores da festa (172, LOCAL 21/12/2026): o inventário inteiro até a 172 (a suíte da migration parte do modelo 170).
+  "172": { banco: "kidmais_v1_modelo_172", ate: "172", sem: ["098"] },
+  // Aplicativo do freelancer (171, LOCAL 22/12/2026): o inventário inteiro até a 171 (a suíte da migration parte da 170).
+  "171": { banco: "kidmais_v1_modelo_171", ate: "171", sem: ["098"] },
+  // Pix à vista somado ao desconto do dia (177, LOCAL 22/12/2026): o inventário inteiro até a 177 (a suíte da migration parte do 171).
   "177": { banco: "kidmais_v1_modelo_177", ate: "177", sem: ["098"] },
-  // Na produção o recorte do Pix entrou antes da revisão do WhatsApp.
-  "177-ordem-production": { banco: "kidmais_v1_modelo_177_ordem_production", ate: "177", sem: ["098"], depois: ["161", "164", "177", "173"] },
-  // Recorte do Pix das festas (24/12/2026), na ordem real de production: a 166 depois da 173 e, fora do piloto, a 176 por último.
-  "166": { banco: "kidmais_v1_modelo_166", ate: "166", sem: ["098"], depois: ["161", "164", "177", "173", "166"] },
-  "176": { banco: "kidmais_v1_modelo_176", ate: "176", sem: ["098"], depois: ["161", "164", "177", "173", "166", "176"] },
+  // Prazo de quitação do Pix parcelado (176, LOCAL 22/12/2026): o inventário inteiro até a 176 (a suíte da migration parte do modelo 177).
+  "176": { banco: "kidmais_v1_modelo_176", ate: "176", sem: ["098"] },
+  // Cadastro pelo aplicativo (178, LOCAL 22/12/2026): o inventário inteiro até a 178 (a suíte da migration parte da 176).
+  "178": { banco: "kidmais_v1_modelo_178", ate: "178", sem: ["098"] },
+  // Histórico e nota (180, LOCAL 22/12/2026): o inventário inteiro até a 180 (a suíte da migration parte da 178).
+  "180": { banco: "kidmais_v1_modelo_180", ate: "180", sem: ["098"] },
+  // Chamada em lote da equipe (175, LOCAL 22/12/2026): o inventário inteiro até a 175 (a suíte da migration parte do modelo 180).
+  "175": { banco: "kidmais_v1_modelo_175", ate: "175", sem: ["098"] },
+  // Convite pela conta do aplicativo (181, LOCAL 23/12/2026): o inventário inteiro até a 181 (a suíte da migration parte do modelo 175).
+  "181": { banco: "kidmais_v1_modelo_181", ate: "181", sem: ["098"] },
+  // Horário da vaga em minuto cheio (182, LOCAL 24/12/2026): o inventário inteiro até a 182 (a suíte da migration parte do modelo 181).
+  "182": { banco: "kidmais_v1_modelo_182", ate: "182", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
@@ -357,23 +371,6 @@ async function removerBanco(admin, banco) {
 /** Recria o modelo do schema vazio: nada herdado de execução anterior. */
 /** Ordem de aplicação da promoção (runbook do plano de promoção, §5): usada pelos modelos com `runbook: true`. */
 const ORDEM_RUNBOOK = ["089", "092", "093", "099", "090", "094", "095", "096", "097", "100", "091"];
-/** As migrations de um modelo, na ordem em que são aplicadas. Pura (testada sem banco). */
-function listaDoModelo(modelo, arquivos, fim = arquivos.findIndex((a) => a.split("_")[1] === modelo.ate)) {
-  let lista = arquivos.slice(0, fim + 1).filter((a) => !modelo.sem.includes(a.split("_")[1]));
-  if (modelo.runbook) {
-    // As da promoção vão por último, na ordem do runbook; as anteriores (até a 088) mantêm a ordem do inventário.
-    const ordem = modelo.runbook === "producao" ? ORDEM_PRODUCAO_E3 : modelo.runbook === "producao-e6-118" ? ORDEM_PRODUCAO_E6_118 : ORDEM_RUNBOOK;
-    const pos = (a) => ordem.indexOf(a.split("_")[1]);
-    lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
-  }
-  if (modelo.depois) {
-    // r7: migrations do conjunto movidas para o fim, na ordem dada (ordem real do staging).
-    const pos = (a) => modelo.depois.indexOf(a.split("_")[1]);
-    lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
-  }
-  return lista;
-}
-
 /**
  * B-19 ampliado (`runbook: "producao"`): 099 (31/10) e 105 antes da promoção, grupo A no E3 (089, 092, 093), o resto no
  * E6 (090, 094, 095, 096, 097, 100, 091). Modelo de ESTADO FINAL sem a 118 (opção (d) da D-ESC-8).
@@ -393,7 +390,18 @@ async function construirModelo(admin, porta, nome, log = () => {}) {
   await admin.query(`CREATE DATABASE ${exigirGerenciavel(modelo.banco)} TEMPLATE template0`);
   const client = await conectar(porta, modelo.banco);
   try {
-    const lista = listaDoModelo(modelo, arquivos, fim);
+    let lista = arquivos.slice(0, fim + 1).filter((a) => !modelo.sem.includes(a.split("_")[1]));
+    if (modelo.runbook) {
+      // As da promoção vão por último, na ordem do runbook; as anteriores (até a 088) mantêm a ordem do inventário.
+      const ordem = modelo.runbook === "producao" ? ORDEM_PRODUCAO_E3 : modelo.runbook === "producao-e6-118" ? ORDEM_PRODUCAO_E6_118 : ORDEM_RUNBOOK;
+      const pos = (a) => ordem.indexOf(a.split("_")[1]);
+      lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
+    }
+    if (modelo.depois) {
+      // r7: migrations do conjunto movidas para o fim, na ordem dada (ordem real do staging).
+      const pos = (a) => modelo.depois.indexOf(a.split("_")[1]);
+      lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
+    }
     for (const arquivo of lista) {
       await aplicarMigration(client, arquivo, checks);
       log(`  ${nome}: ${arquivo}`);
@@ -450,4 +458,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { modeloE2E, MODELOS, ORDEM_RUNBOOK, TRABALHO, portaAutorizada, conectar, conectarAdmin, construirModelo, listaDoModelo, restaurar, removerBanco, aplicarMigracoes, aplicarMigration };
+module.exports = { modeloE2E, MODELOS, ORDEM_RUNBOOK, TRABALHO, portaAutorizada, conectar, conectarAdmin, construirModelo, restaurar, removerBanco, aplicarMigracoes, aplicarMigration };

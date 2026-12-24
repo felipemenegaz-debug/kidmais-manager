@@ -69,8 +69,9 @@ function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm,
       if (suc && sql === g.sqlEstado(suc)) return {rows: [sucessora ?? linhaEstado(suc, false, false, {origem: () => atual.linha.c0 === true})]};
       // 125: a sucessora de trecho (160) ausente no cenário base; o teste próprio cobre presente e parcial.
       const tr = g.SUCESSORA_DE_TRECHO[id];
-      if (tr && sql === g.sqlEstado(tr.via)) return {rows: [linhaEstado(tr.via, trecho)]};
-      if (tr && trecho && sql === corpos.postcheck.split(tr.de).join(tr.para)) return [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado: true}], command: 'SELECT'}];
+      const viaDoTrecho = tr && g.sucessorasDeTrecho(tr).find(t => sql === g.sqlEstado(t.via));
+      if (viaDoTrecho) return {rows: [linhaEstado(viaDoTrecho.via, trecho)]};
+      if (tr && trecho && sql === g.aplicarTrechos(corpos.postcheck, tr, id)) return [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado: true}], command: 'SELECT'}];
       if (sql === g.sqlPrivilegios(id)) return {rows: [{...privilegios}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'SET'}, {rows: [], command: 'CREATE'}]; }
       if (suc && sql === g.carregar(raiz, suc).postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];
@@ -91,9 +92,9 @@ const conferir = id => ['--conferir', id];
 const aplicar = id => ['--aplicar-autorizado', id, '--backup', BACKUP];
 const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcadorDe(id)), 'utf8'));
 
-test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 146, 153 e 154 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
+test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146, 154 e 156 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -145,7 +146,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -329,7 +330,8 @@ test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por o
 });
 
 test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = postcheck da 125 com o CHECK da 160; ausente = histórico; parcial = recusa', async () => {
-  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125']);
+  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125', '167', '175']);
+  assert.ok(!Array.isArray(g.SUCESSORA_DE_TRECHO['125']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['175']), 'só a 167 tem mais de uma via');
   const t = g.SUCESSORA_DE_TRECHO['125'];
   assert.equal(t.via, '160');
   const raiz = path.resolve(__dirname, '..');
@@ -355,6 +357,90 @@ test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = 
     assert.equal(r.codigo, 0, JSON.stringify(r.saida)); assert.equal(r.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS');
     assert.ok(A.log.some(l => l.sql === com.corpos.postcheck) && !A.log.some(l => [A.corpos.postcheck, A.corpos.migration, 'COMMIT'].includes(l.sql)));
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('167 com as sucessoras de trecho 170 (P2-5 do Astra, M02-F1c.2 r2) e 182 (B1b-2): cada trecho só com a sua via presente; qualquer via parcial = recusa; registro delega igual', async () => {
+  const lista = g.SUCESSORA_DE_TRECHO['167'];
+  assert.ok(Array.isArray(lista) && Object.isFrozen(lista) && lista.every(Object.isFrozen));
+  assert.deepEqual(lista.map(t => t.via), ['170', '182']);
+  const [t170, t182] = lista;
+  const raiz = path.resolve(__dirname, '..');
+  const pos167 = g.carregar(raiz, '167').postcheck, pos170 = g.carregar(raiz, '170').postcheck, pos182 = g.carregar(raiz, '182').postcheck;
+  // As duas pontas de cada trecho: o literal antigo uma vez no postcheck da 167 e o novo uma vez no da sucessora, na prova da tabela certa.
+  for (const [t, pos, idSuc, tabela] of [[t170, pos170, '170', 'festa_equipe_eventos'], [t182, pos182, '182', 'festa_vagas']]) {
+    assert.equal(pos167.split(t.de).length, 2, idSuc); assert.equal(pos.split(t.para).length, 2, idSuc);
+    assert.match(pos167.slice(pos167.indexOf(t.de)), new RegExp("^[^\\n]*\\n\\s*RAISE EXCEPTION '167: restrições de " + tabela + " divergentes'"), idSuc);
+    assert.match(pos.slice(pos.indexOf(t.para)), new RegExp("^[^\\n]*\\n\\s*RAISE EXCEPTION '" + idSuc + ": restrições de " + tabela + " divergentes'"), idSuc);
+  }
+  assert.notEqual(t170.de, t182.de);
+  // Linha de estado por via: cada via lida uma vez; nenhuma outra consulta.
+  const lerCom = sits => { const lidas = []; const ler = async sql => {
+    const m = sql.match(/^\/\* estado-(\d+) \*\//); assert.ok(m && Object.hasOwn(sits, m[1]), sql.slice(0, 40)); lidas.push(m[1]);
+    const sit = sits[m[1]];
+    // Parcial: a 170 sem o criado e sem a origem (o CHECK de tipos fora das duas listas); a 182 com o nome do CHECK e outra definição.
+    if (sit === 'parcial') return m[1] === '182' ? linhaEstado('182', i => i === 0) : linhaEstado(m[1], false, false, {origem: () => false});
+    return linhaEstado(m[1], sit === 'presente');
+  }; ler.lidas = lidas; return ler; };
+  const volta = (pc, ts) => ts.reduce((acc, t) => acc.replace(t.para, t.de), pc);
+  // 170 e 182 presentes: os dois trechos.
+  const ambas = lerCom({'170': 'presente', '182': 'presente'});
+  const com = await g.corposVigentes(ambas, raiz, '167');
+  assert.equal(com.via, '170,182'); assert.deepEqual(ambas.lidas, ['170', '182']);
+  assert.ok(!com.corpos.postcheck.includes(t170.de) && !com.corpos.postcheck.includes(t182.de));
+  assert.equal(volta(com.corpos.postcheck, [t170, t182]), pos167, 'o resto das provas da 167 continua igual');
+  // Só a 170: só o trecho dela (o hash de festa_vagas continua o histórico da 167).
+  const so170 = await g.corposVigentes(lerCom({'170': 'presente', '182': 'ausente'}), raiz, '167');
+  assert.equal(so170.via, '170');
+  assert.ok(so170.corpos.postcheck.includes(t182.de) && !so170.corpos.postcheck.includes(t170.de));
+  assert.equal(volta(so170.corpos.postcheck, [t170]), pos167);
+  // Só a 182: só o trecho dela (o hash de festa_equipe_eventos continua o histórico da 167).
+  const so182 = await g.corposVigentes(lerCom({'170': 'ausente', '182': 'presente'}), raiz, '167');
+  assert.equal(so182.via, '182');
+  assert.ok(so182.corpos.postcheck.includes(t170.de) && !so182.corpos.postcheck.includes(t182.de));
+  assert.equal(volta(so182.corpos.postcheck, [t182]), pos167);
+  // Nenhuma: o histórico.
+  const sem = await g.corposVigentes(lerCom({'170': 'ausente', '182': 'ausente'}), raiz, '167');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos167);
+  // Qualquer via parcial recusa, com a outra presente ou ausente.
+  for (const sits of [{'170': 'presente', '182': 'parcial'}, {'170': 'ausente', '182': 'parcial'}]) {
+    const p = await g.corposVigentes(lerCom(sits), raiz, '167');
+    assert.match(p.falha, /^SUCESSORA_PARCIAL 182 \(falta kidmais182_vagas_minuto_check \(definição exata, validada\)\)/); assert.equal(p.corpos, undefined);
+  }
+  for (const sits of [{'170': 'parcial', '182': 'presente'}, {'170': 'parcial', '182': 'ausente'}]) {
+    const p = await g.corposVigentes(lerCom(sits), raiz, '167');
+    assert.match(p.falha, /^SUCESSORA_PARCIAL 170 /); assert.equal(p.corpos, undefined);
+  }
+  // Registro: o mesmo resolvedor.
+  const reg = require('./registro-migrations-banco.cjs');
+  const r = await reg._teste.corposVigentes(lerCom({'170': 'presente', '182': 'presente'}), raiz, '167', g.carregar(raiz, '167'));
+  assert.equal(r.via, '170,182'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
+});
+
+test('175 com a sucessora de trecho 181 (B1b r1, P2 do Astra): presente = os dois hashes de restrições da 181; ausente = histórico; parcial = recusa; registro delega igual', async () => {
+  const t = g.SUCESSORA_DE_TRECHO['175'];
+  assert.equal(t.via, '181'); assert.equal(g.trechosDe(t).length, 2);
+  const raiz = path.resolve(__dirname, '..');
+  const pos175 = g.carregar(raiz, '175').postcheck, pos181 = g.carregar(raiz, '181').postcheck;
+  const tabelas = ['festa_vaga_aceites', 'festa_equipe_convite_eventos'];
+  g.trechosDe(t).forEach(({de, para}, k) => {
+    assert.equal(pos175.split(de).length, 2); assert.equal(pos181.split(para).length, 2);
+    // Cada trecho é a prova do conjunto de restrições da tabela certa, nas duas pontas.
+    assert.match(pos175.slice(pos175.indexOf(de)), new RegExp('^[^\\n]*\\n\\s*RAISE EXCEPTION .175: restrições de ' + tabelas[k] + ' divergentes'));
+    assert.match(pos181.slice(pos181.indexOf(para)), new RegExp('^[^\\n]*\\n\\s*RAISE EXCEPTION .181: restrições de ' + tabelas[k] + ' divergentes'));
+  });
+  const linhaDe = sit => async sql => { assert.match(sql, /^\/\* estado-181 \*\//); return linhaEstado('181', sit === 'presente'); };
+  const com = await g.corposVigentes(linhaDe('presente'), raiz, '175');
+  assert.equal(com.via, '181');
+  let volta = com.corpos.postcheck;
+  for (const {de, para} of g.trechosDe(t)) volta = volta.replace(para, de);
+  assert.equal(volta, pos175, 'o resto das provas da 175 continua igual');
+  const sem = await g.corposVigentes(linhaDe('ausente'), raiz, '175');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos175);
+  const parcial = await g.corposVigentes(async () => linhaEstado('181', false, false, {origem: () => false}), raiz, '175');
+  assert.match(parcial.falha, /^SUCESSORA_PARCIAL 181 /);
+  const reg = require('./registro-migrations-banco.cjs');
+  const r = await reg._teste.corposVigentes(linhaDe('presente'), raiz, '175', g.carregar(raiz, '175'));
+  assert.equal(r.via, '181'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
 });
 
 test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {
@@ -412,9 +498,9 @@ test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente 
   for (const id of g.IDS.filter(i => i !== '126')) assert.equal(g.SUCESSORA_DE_ESTADO[id], undefined);
 });
 
-test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 146, 153 e 154: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
+test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -962,23 +1048,81 @@ test('165: só a configuração das três funções da formalização; uma parte
   assert.doesNotMatch(migration, /^\s*(?:CREATE|INSERT|UPDATE|DELETE|TRUNCATE|DROP|GRANT|REVOKE|LOCK)\b/im);
 });
 
-test('177: só a coluna da opção de somar o Pix ao desconto do dia, desligada para todos', () => {
-  const d = g.MIGRATIONS['177'];
-  assert.deepEqual(d.criados.map(([nome]) => nome), ['empresa_regras_pagamento.pix_avista_soma_dia']);
-  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema, d.privilegios.referenciadas], [['empresa_regras_pagamento'], [], false, []]);
-  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /nenhum buffet é ligado/); assert.match(d.escopo, /exige a 077/);
-  const {migration} = g.carregar(raiz, '177');
-  const comandos = migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/^--.*$/gm, '');
-  assert.deepEqual(comandos.match(/^ALTER TABLE .*$/gm), ['ALTER TABLE public.empresa_regras_pagamento ADD COLUMN pix_avista_soma_dia boolean NOT NULL DEFAULT false;']);
-  assert.doesNotMatch(comandos, /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|CREATE|DROP|GRANT|REVOKE|LOCK)\b/im);
-});
-
 test('166: sete tabelas e onze funções, sem tocar em pagamento_eventos; tudo ou nada, sem mudar linha', () => {
   const d = g.MIGRATIONS['166'];
   assert.deepEqual(d.criados.slice(0, 7).map(([nome]) => nome), ['empresa_pix_provedor', 'pix_provedor_rotas', 'parcela_cobrancas_pix', 'pix_provedor_eventos', 'pix_a_conferir', 'pix_conciliacao_rodadas', 'pix_cobranca_vistos']);
   assert.equal(d.criados.length, 18);
   assert.ok(!d.privilegios.alteradas.includes('pagamento_eventos'));
   assert.match(d.escopo, /nenhuma linha muda/);
+});
+
+test('167: quatro tabelas novas da equipe da festa; tudo ou nada, sem alterar tabela existente nem linha', () => {
+  const d = g.MIGRATIONS['167'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['prestadores', 'festa_vagas', 'festa_designacoes', 'festa_equipe_eventos',
+    'kidmais167_vaga_conferir()', 'kidmais167_evento_conferir()']);
+  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema], [[], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/);
+  const {migration} = g.carregar(raiz, '167');
+  // REFERENCES exigido = alvos das FKs da SQL que a própria 167 não cria (derivado da SQL, não copiado).
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['contrato_versoes', 'empresas', 'festas', 'usuarios_administrativos']);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais167_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 2);
+  // Gatilhos só nas tabelas novas: nenhum gatilho em tabela existente.
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vagas', 'festa_equipe_eventos']);
+});
+
+test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcação; tudo ou nada, sem alterar coluna, restrição ou linha existente', () => {
+  const d = g.MIGRATIONS['168'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_reservas', 'festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos',
+    'kidmais168_aceite_imutavel()', 'kidmais168_aceite_conferir()', 'kidmais168_remarcacao_encerra_ofertas()',
+    'kidmais168_vaga_invalida_aprovacoes()', 'kidmais168_designacao_do_aceite()', 'kidmais168_designacoes_aceite_uk']);
+  // Gatilhos em contrato_fluxos e fechamentos (r2, remarcação encerra ofertas) e em festa_vagas e festa_designacoes (r3, aprovação
+  // desfeita quando os termos mudam e identidade da designação do aceite): exigem a posse dessas tabelas.
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/);
+  const {migration} = g.carregar(raiz, '168');
+  // REFERENCES exigido = alvos das FKs da SQL que a própria 168 não cria (derivado da SQL, não copiado).
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['festa_designacoes', 'festa_vagas', 'prestadores', 'usuarios_administrativos']);
+  // Fora dos blocos DO e dos corpos das funções de gatilho (que só rodam depois, na remarcação), nenhuma escrita.
+  // r4: a única ALTER TABLE é a chave única em festa_designacoes (alvo da FK composta do aceite), conferida abaixo.
+  const UNICA = 'ALTER TABLE public.festa_designacoes ADD CONSTRAINT kidmais168_designacoes_aceite_uk UNIQUE (empresa_id, vaga_id, prestador_id, id);';
+  assert.doesNotMatch(migration.replace(UNICA, '').replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/AS \$f\$[\s\S]*?END \$f\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  // Gatilhos: dois no aceite (tabela nova) e os dois da remarcação, AFTER UPDATE de colunas específicas, em tabela existente.
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')),
+    ['festa_vaga_aceites', 'festa_vaga_aceites', 'contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes']);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_vagas_invalida_aprovacoes AFTER UPDATE OF funcao, tarefas, inicio, fim, ref_estabelecimento_id, ref_salao_id ON public\.festa_vagas$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_designacoes_do_aceite BEFORE UPDATE OF empresa_id, vaga_id, prestador_id ON public\.festa_designacoes$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public\.contrato_fluxos$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_fechamentos_remarcacao AFTER UPDATE OF estabelecimento_id, salao_id ON public\.fechamentos$/m);
+  assert.deepEqual(migration.match(/^ALTER TABLE.*$/gm), [UNICA]);
+  assert.match(migration, /CONSTRAINT kidmais168_aceites_designacao_fk FOREIGN KEY \(empresa_id, vaga_id, prestador_id, designacao_id\)\s+REFERENCES public\.festa_designacoes\(empresa_id, vaga_id, prestador_id, id\)/);
+});
+
+test('172: três tabelas novas dos fornecedores da festa; tudo ou nada, sem alterar tabela existente nem linha', () => {
+  const d = g.MIGRATIONS['172'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['fornecedores', 'festa_fornecimentos', 'fornecedor_eventos',
+    'kidmais172_fornecimento_conferir()', 'kidmais172_evento_conferir()']);
+  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema], [[], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/); assert.match(d.escopo, /sem conta a pagar/);
+  const {migration} = g.carregar(raiz, '172');
+  // REFERENCES exigido = alvos das FKs da SQL que a própria 172 não cria (derivado da SQL, não copiado).
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['empresas', 'festas', 'usuarios_administrativos']);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 3);
+  assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais172_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 2);
+  // Gatilhos só nas tabelas novas: nenhum gatilho em tabela existente.
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_fornecimentos', 'fornecedor_eventos']);
 });
 
 test('176: prazo de quitação do Pix: tabela nova e coluna anulável em contrato_versoes, sem mudar linha', () => {
@@ -993,4 +1137,110 @@ test('176: prazo de quitação do Pix: tabela nova e coluna anulável em contrat
   // A coluna nasce sem NOT NULL e sem DEFAULT: contrato existente continua nulo.
   assert.deepEqual(semBlocos.match(/^ALTER TABLE.*$/gm), ['ALTER TABLE public.contrato_versoes ADD COLUMN prazo_quitacao_pix_dias integer;',
     'ALTER TABLE public.contrato_versoes ADD CONSTRAINT kidmais176_versoes_prazo_check CHECK (prazo_quitacao_pix_dias BETWEEN 0 AND 30);']);
+});
+
+test('181: só os dois CHECKs de origem da 168 trocados por versões kidmais181_* com SESSAO_APP; a origem é a da 168; nenhuma linha muda', () => {
+  const d = g.MIGRATIONS['181'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['kidmais181_aceites_origem_check', 'kidmais181_eventos_origem_check']);
+  const da168 = ['kidmais168_aceites_origem_check', 'kidmais168_eventos_origem_check'];
+  assert.deepEqual(d.removidos.map(([nome]) => nome), da168); assert.deepEqual(d.origem.map(([nome]) => nome), da168);
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema],
+    [['festa_vaga_aceites', 'festa_equipe_convite_eventos'], [], [], false]);
+  assert.match(d.escopo, /nenhuma coluna, índice, função, gatilho ou linha muda/); assert.match(d.escopo, /503/); assert.match(d.escopo, /SESSAO_APP/);
+  const n = d.criados.length, r = d.removidos.length;
+  const linha = (c, rr, o) => Object.fromEntries([...Array.from({length: n}, (_, i) => ['c' + i, c]), ...Array.from({length: r}, (_, i) => ['r' + i, rr]), ...Array.from({length: r}, (_, i) => ['o' + i, o])]);
+  assert.equal(g.lerEstado('181', linha(false, true, true)).situacao, 'ausente');
+  assert.equal(g.lerEstado('181', linha(true, false, false)).situacao, 'presente');
+  assert.equal(g.lerEstado('181', linha(false, false, false)).situacao, 'parcial');
+  assert.equal(g.lerEstado('181', {...linha(true, false, false), r0: true}).situacao, 'parcial');
+  const {migration} = g.carregar(raiz, '181');
+  assert.doesNotMatch(migration, /REFERENCES|CREATE (?:TABLE|INDEX|UNIQUE|FUNCTION|OR REPLACE|TRIGGER)/);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE)\b/im);
+});
+
+test('182: só o CHECK de minuto cheio em festa_vagas (nome e definição exata validada); nada removido; nenhuma linha muda', () => {
+  const d = g.MIGRATIONS['182'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['kidmais182_vagas_minuto_check', 'kidmais182_vagas_minuto_check (definição exata, validada)']);
+  assert.deepEqual([d.removidos.length, d.origem.length, d.proibidos.length], [0, 0, 0]);
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema], [['festa_vagas'], [], [], false]);
+  assert.match(d.escopo, /nenhuma coluna, índice, função, gatilho ou linha muda/); assert.match(d.escopo, /exige a 167/); assert.match(d.escopo, /segue a 181/);
+  // A definição exata do sentinela é a mesma do postcheck da 182 (o banco devolve essa forma).
+  const def = d.criados[1][1].match(/pg_get_constraintdef\(oid\) = '([^']+)'/)[1];
+  const {postcheck, precheck, migration} = g.carregar(raiz, '182');
+  assert.ok(postcheck.includes(`pg_get_constraintdef(oid) = '${def}'`));
+  assert.match(precheck, /LIKE 'kidmais182\\_%'/); assert.match(migration, /ADD CONSTRAINT kidmais182_vagas_minuto_check CHECK/);
+  assert.equal(g.lerEstado('182', {c0: false, c1: false}).situacao, 'ausente');
+  assert.equal(g.lerEstado('182', {c0: true, c1: true}).situacao, 'presente');
+  // Nome certo com outra definição ou NOT VALID = parcial (é o que faz a sucessora de trecho da 167 recusar).
+  const parcial = g.lerEstado('182', {c0: true, c1: false});
+  assert.equal(parcial.situacao, 'parcial'); assert.deepEqual(parcial.divergencias, ['falta kidmais182_vagas_minuto_check (definição exata, validada)']);
+  assert.doesNotMatch(migration, /REFERENCES|CREATE (?:TABLE|INDEX|UNIQUE|FUNCTION|OR REPLACE|TRIGGER)|DROP /);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE)\b/im);
+});
+
+test('175: chamada em lote nas três tabelas da 168 (coluna, restrições, índices, uma função e um gatilho); a origem é a da 168; nenhuma linha muda', () => {
+  const d = g.MIGRATIONS['175'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_ofertas.chamada_id', 'kidmais175_ofertas_estado_check', 'kidmais175_ofertas_fim_check',
+    'kidmais175_ofertas_espera_check', 'kidmais175_ofertas_festa_uk', 'kidmais175_aceites_oferta_fk', 'kidmais175_eventos_tipo_check',
+    'kidmais175_ofertas_aberta_uk', 'kidmais175_ofertas_chamada_idx', 'kidmais175_ofertas_espera_idx', 'kidmais175_aceite_da_chamada()']);
+  const da168 = ['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check', 'kidmais168_aceites_oferta_fk', 'kidmais168_eventos_tipo_check', 'kidmais168_ofertas_aberta_uk'];
+  assert.deepEqual(d.removidos.map(([nome]) => nome), da168); assert.deepEqual(d.origem.map(([nome]) => nome), da168);
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema],
+    [['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'], ['kidmais168_remarcacao_encerra_ofertas()'], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/); assert.match(d.escopo, /503/);
+  // Estado: nada da 175 com a origem da 168 = ausente; tudo da 175 sem sobra da 168 = presente; metade = parcial.
+  const n = d.criados.length, r = d.removidos.length;
+  const linha = (c, rr, o) => Object.fromEntries([...Array.from({length: n}, (_, i) => ['c' + i, c]), ...Array.from({length: r}, (_, i) => ['r' + i, rr]), ...Array.from({length: r}, (_, i) => ['o' + i, o])]);
+  assert.equal(g.lerEstado('175', linha(false, true, true)).situacao, 'ausente');
+  assert.equal(g.lerEstado('175', linha(true, false, false)).situacao, 'presente');
+  assert.equal(g.lerEstado('175', linha(false, false, false)).situacao, 'parcial');
+  assert.equal(g.lerEstado('175', {...linha(true, false, false), r0: true}).situacao, 'parcial');
+  const {migration} = g.carregar(raiz, '175');
+  // REFERENCES só para festa_vaga_ofertas (a FK nova do aceite), que já está entre as alteradas.
+  assert.deepEqual([...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))], ['festa_vaga_ofertas']);
+  // Fora dos blocos DO e dos corpos de função ($f$), nenhuma escrita de linha.
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/AS \$f\$[\s\S]*?\$f\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE|CREATE TABLE)\b/im);
+  assert.deepEqual([...new Set([...migration.matchAll(/^ALTER TABLE public\.(\w+)/gm)].map(m => m[1]))].sort(), ['festa_equipe_convite_eventos', 'festa_vaga_aceites', 'festa_vaga_ofertas']);
+  // Única função substituída: a de remarcação da 168 (mesma assinatura), para encerrar também a ESPERA.
+  assert.deepEqual(migration.match(/^CREATE OR REPLACE FUNCTION public\.\w+\(\)/gm), ['CREATE OR REPLACE FUNCTION public.kidmais168_remarcacao_encerra_ofertas()']);
+  assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais175_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 1);
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vaga_aceites']);
+});
+
+test('169: quatro tabelas novas da regra de equipe, btree_gist e a chave única de apoio em pacotes; sem gatilho, função ou linha mudada', () => {
+  const d = g.MIGRATIONS['169'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['equipe_regras', 'equipe_regra_faixas', 'equipe_regra_funcoes', 'equipe_regra_faixa_funcoes',
+    'kidmais169_pacotes_empresa_id_uk']);
+  // O ADD CONSTRAINT UNIQUE em pacotes exige a posse dela; nada substituído; CREATE TABLE no schema.
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['pacotes'], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/); assert.match(d.escopo, /btree_gist/);
+  const {migration, precheck} = g.carregar(raiz, '169');
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['empresas', 'pacotes', 'usuarios_administrativos']);
+  // Fora dos blocos DO, só a ALTER única de pacotes e a extensão; nenhuma escrita, nenhum DROP, nenhum gatilho ou função.
+  const UNICA = 'ALTER TABLE public.pacotes ADD CONSTRAINT kidmais169_pacotes_empresa_id_uk UNIQUE (empresa_id, id);';
+  assert.deepEqual(migration.match(/^ALTER TABLE.*$/gm), [UNICA]);
+  assert.deepEqual(migration.match(/^CREATE EXTENSION.*$/gm), ['CREATE EXTENSION IF NOT EXISTS btree_gist;']);
+  assert.doesNotMatch(migration.replace(UNICA, '').replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  assert.doesNotMatch(migration, /^\s*CREATE (?:OR REPLACE )?(?:FUNCTION|TRIGGER|CONSTRAINT TRIGGER)\b/im);
+  // Faixas sem sobreposição pelo banco (inclusivas) e FK composta da regra para a revisão concreta do pacote.
+  assert.match(migration, /CONSTRAINT kidmais169_faixas_sem_sobreposicao EXCLUDE USING gist \(regra_id WITH =, int4range\(de, ate, '\[\]'\) WITH &&\)/);
+  assert.match(migration, /CONSTRAINT kidmais169_regras_pacote_fk FOREIGN KEY \(empresa_id, pacote_id\) REFERENCES public\.pacotes\(empresa_id, id\)/);
+  // O precheck confere a extensão antes (disponível e, se não instalada, criável por quem aplica).
+  assert.match(precheck, /pg_available_extensions WHERE name = 'btree_gist'/);
+  assert.match(precheck, /has_database_privilege\(current_user, current_database\(\), 'CREATE'\)/);
+});
+
+test('177: só a coluna da opção de somar o Pix ao desconto do dia, desligada para todos', () => {
+  const d = g.MIGRATIONS['177'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['empresa_regras_pagamento.pix_avista_soma_dia']);
+  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema, d.privilegios.referenciadas], [['empresa_regras_pagamento'], [], false, []]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /nenhum buffet é ligado/); assert.match(d.escopo, /exige a 077/);
+  const {migration} = g.carregar(raiz, '177');
+  const comandos = migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/^--.*$/gm, '');
+  assert.deepEqual(comandos.match(/^ALTER TABLE .*$/gm), ['ALTER TABLE public.empresa_regras_pagamento ADD COLUMN pix_avista_soma_dia boolean NOT NULL DEFAULT false;']);
+  assert.doesNotMatch(comandos, /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|CREATE|DROP|GRANT|REVOKE|LOCK)\b/im);
 });

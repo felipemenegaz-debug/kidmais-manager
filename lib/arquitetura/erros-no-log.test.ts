@@ -33,6 +33,11 @@ const LINHA_DE_BASE: ReadonlyArray<{ arquivo: string; chamada: string; motivo: s
     chamada: "console.error(erro instanceof Error ? erro.message : erro)",
     motivo: "CLI local de geração da linha de base (tsx no terminal de quem desenvolve), fora do servidor",
   },
+  {
+    arquivo: "lib/arquitetura/testes-orfaos-gerar.ts",
+    chamada: "console.error(erro instanceof Error ? erro.message : erro)",
+    motivo: "CLI local de geração da linha de base, fora do servidor",
+  },
 ];
 
 // A lista de arquivos de servidor (e `ehDoServidorEmApp`) mora em arquivos-do-servidor.ts desde a 6b-2a (12/12/2026),

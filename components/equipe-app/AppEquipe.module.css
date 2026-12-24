@@ -1,0 +1,62 @@
+/* Aplicativo do freelancer (M02-F5a), pelo mockup aprovado em 22/12/2026. Celular primeiro; no computador, a mesma coluna centralizada. */
+.app { --tx:#F5F7FC; --t2:#B8C2D8; --li:#C9B6FF; --te:#5DE3B0; --vi:#7C3AED; --la:#FF9A66; --card:#151B2E; --card2:#1B2238;
+  min-height:100dvh; width:100%; background:#090D1B; color:var(--tx); color-scheme:dark; font-family:var(--font-geist-sans),sans-serif; font-size:15px; line-height:1.5; }
+.coluna { display:flex; flex-direction:column; width:100%; max-width:480px; min-height:100dvh; margin:0 auto; }
+.topo { display:flex; flex-direction:column; gap:14px; padding:calc(16px + env(safe-area-inset-top)) 16px 4px; }
+.marca { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:44px; }
+.marca img { flex:none; height:28px; width:auto; }
+.topo h1 { margin:0; font-size:26px; font-weight:900; line-height:1.15; letter-spacing:-.02em; overflow-wrap:anywhere; }
+.topo h1:focus { outline:none; }
+.sub { margin:0; color:var(--t2); }
+.corpo { display:flex; flex-direction:column; gap:16px; padding:14px 16px 22px; }
+.corpo p { margin:0; }
+.card { display:flex; flex-direction:column; gap:14px; min-width:0; padding:18px; border:1px solid transparent; border-radius:24px;
+  background:linear-gradient(#151B2E,#151B2E) padding-box,linear-gradient(120deg,rgba(124,58,237,.6),rgba(93,227,176,.55),rgba(124,58,237,.6)) border-box; }
+.card h2,.aviso h2 { margin:0; font-size:17px; font-weight:900; line-height:1.25; color:var(--li); }
+.aviso { display:flex; flex-direction:column; gap:12px; padding:18px; border:1px solid rgba(255,122,61,.5); border-radius:24px; background:#231A22; }
+.aviso h2 { color:var(--la); }
+.entre { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.nota { color:var(--t2); font-size:13px; }
+.forte { font-weight:600; overflow-wrap:anywhere; }
+.chip { flex:none; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; line-height:1.2; background:rgba(201,182,255,.14); color:var(--li); }
+.ok { background:rgba(93,227,176,.14); color:var(--te); }
+.alerta { background:rgba(255,122,61,.16); color:var(--la); }
+.valor { font-size:20px; font-weight:800; color:var(--te); }
+.valorGrande { font-size:34px; font-weight:900; line-height:1.1; color:var(--te); }
+.lista { margin:0; border-radius:14px; background:rgba(255,255,255,.03); }
+.lista > div { padding:13px 14px; }
+.lista > div + div { border-top:1px solid rgba(255,255,255,.07); }
+.lista dt { font-size:12px; color:var(--t2); }
+.lista dd { margin:2px 0 0; overflow-wrap:anywhere; white-space:pre-line; }
+.botao,.secundario,.discreto { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; padding:10px 16px; border-radius:10px; font-size:15px; font-weight:600; line-height:1.25; font-family:inherit; text-align:center; text-decoration:none; cursor:pointer; }
+.botao { border:0; color:#fff; background:linear-gradient(135deg,#2563EB,#7C3AED); box-shadow:0 6px 20px -8px rgba(124,58,237,.4); }
+.secundario { border:1px solid rgba(184,194,216,.45); color:var(--tx); background:var(--card2); }
+.discreto { border:0; color:var(--li); background:transparent; }
+.botao:disabled,.secundario:disabled,.discreto:disabled { opacity:.6; cursor:default; }
+.voltar { display:flex; align-items:center; gap:6px; min-height:44px; padding:0 8px 0 0; border:0; background:transparent; color:var(--li); font:inherit; font-weight:600; cursor:pointer; }
+.atualizar { display:flex; align-items:center; gap:12px; }
+.atualizar span { text-align:right; line-height:1.25; }
+.atualizar button { flex:none; padding:0; }
+.atualizar button[aria-disabled="true"] { opacity:.6; cursor:default; }
+.campo { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.campo label { font-size:13px; font-weight:600; color:var(--t2); }
+.campo input,.campo select,.campo textarea { box-sizing:border-box; width:100%; min-width:0; min-height:48px; padding:0 14px; border:1px solid rgba(184,194,216,.28); border-radius:12px; background:var(--card2); color:var(--tx); font-size:16px; font-weight:500; font-family:inherit; }
+.campo textarea { padding:12px 14px; resize:vertical; }
+.acoes { display:flex; flex-direction:column; gap:10px; }
+.registros { display:flex; flex-direction:column; gap:12px; margin:0; padding:0; list-style:none; }
+.registro { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.registros > .registro { padding:14px; border-radius:14px; background:rgba(255,255,255,.03); overflow-wrap:anywhere; }
+.card summary { min-height:44px; display:flex; align-items:center; color:var(--li); font-weight:600; cursor:pointer; }
+.marcar { display:flex; align-items:flex-start; gap:12px; min-height:44px; font-size:14px; }
+.marcar input { flex:none; width:24px; height:24px; margin:0; accent-color:var(--vi); }
+.erro { padding:12px 14px; border-radius:12px; background:rgba(255,122,61,.16); color:#FFC2A3; }
+.avisoTopo { margin:calc(12px + env(safe-area-inset-top)) 16px 0; }
+.certo { padding:12px 14px; border-radius:12px; background:rgba(93,227,176,.12); color:var(--te); }
+.app a:not([class]) { color:var(--li); text-decoration:underline; }
+.app :focus-visible { outline:2px solid var(--te); outline-offset:3px; }
+.menu { position:sticky; bottom:0; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); margin-top:auto; padding:8px 8px calc(14px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid rgba(255,255,255,.08); }
+.menu button { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-height:52px; border:0; border-radius:12px; background:transparent; color:var(--t2); font-size:12px; font-weight:700; font-family:inherit; cursor:pointer; }
+.menu button[aria-current] { color:var(--te); background:rgba(93,227,176,.08); }
+.contagem { position:absolute; top:4px; left:calc(50% + 8px); min-width:18px; padding:0 5px; border-radius:999px; background:var(--te); color:#090D1B; font-size:11px; font-weight:800; line-height:18px; }
+.soLeitor { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+.termos h2 { margin:0; font-size:17px; font-weight:900; color:var(--li); }

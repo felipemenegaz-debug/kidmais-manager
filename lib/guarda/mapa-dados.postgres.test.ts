@@ -29,9 +29,21 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
     const da162 = ["marketing_whatsapp_protocolos.ambiente", "marketing_whatsapp_protocolos.identificadores", "marketing_whatsapp_protocolos.numero_destino",
       "marketing_whatsapp_protocolos.token_hash", "whatsapp_atendimento_origens.ambiente", "whatsapp_atendimento_origens.anuncio_id",
       "whatsapp_atendimento_origens.ctwa_clid", "whatsapp_atendimento_origens.identificadores", "whatsapp_atendimento_origens.tipo"];
-    const com173 = (await c.query("SELECT to_regclass('public.whatsapp_revisoes_nome') IS NOT NULL AS ok")).rows[0].ok as boolean;
-    const da173 = ["ambiente", "app_id", "decisao", "motivo", "nome", "numero", "waba_id"].map(c => "whatsapp_revisoes_nome." + c);
-    // Sem a 166 (baixa automática do Pix das parcelas), as colunas de texto dela sobram.
+    // Sem a 167 (equipe da festa), as quatro tabelas dela sobram.
+    const com167 = (await c.query("SELECT to_regclass('public.prestadores') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da167 = ["festa_designacoes.motivo_fim", "festa_equipe_eventos.dados", "festa_equipe_eventos.payload_hash", "festa_equipe_eventos.tipo",
+      "festa_equipe_eventos.valores", "festa_vagas.encerrada_motivo", "festa_vagas.funcao", "festa_vagas.tarefas", "prestadores.funcoes",
+      "prestadores.nome", "prestadores.telefone", "prestadores.tipo"];
+    // Sem a 168 (convites da equipe), as quatro tabelas dela sobram.
+    const com168 = (await c.query("SELECT to_regclass('public.festa_vaga_ofertas') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da168 = ["festa_equipe_convite_eventos.dados", "festa_equipe_convite_eventos.origem", "festa_equipe_convite_eventos.payload_hash",
+      "festa_equipe_convite_eventos.tipo", "festa_equipe_convite_eventos.valores", "festa_vaga_aceites.origem", "festa_vaga_aceites.termos",
+      "festa_vaga_aceites.termos_hash", "festa_vaga_ofertas.conflitos_autorizados", "festa_vaga_ofertas.estado", "festa_vaga_ofertas.motivo_fim", "festa_vaga_ofertas.termos",
+      "festa_vaga_ofertas.termos_hash", "festa_vaga_ofertas.token_hash", "festa_vaga_reservas.termos_hash"];
+    // Sem a 169 (regra de equipe por pacote), as colunas de texto dela sobram.
+    const com169 = (await c.query("SELECT to_regclass('public.equipe_regra_funcoes') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da169 = ["equipe_regra_funcoes.chave", "equipe_regra_funcoes.rotulo"];
+    // Sem a 166 (baixa automática do Pix; entra no modelo 170 pela ordem de chegada), as colunas de texto dela sobram.
     const com166 = (await c.query("SELECT to_regclass('public.empresa_pix_provedor') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da166 = ["empresa_pix_provedor.ambiente", "empresa_pix_provedor.conta_id", "empresa_pix_provedor.credencial_cifrada",
       "empresa_pix_provedor.credencial_iv", "empresa_pix_provedor.credencial_tag", "empresa_pix_provedor.estado", "empresa_pix_provedor.provedor",
@@ -40,7 +52,27 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
       "pix_a_conferir.estado", "pix_a_conferir.evidencias", "pix_a_conferir.resolucao", "pix_a_conferir.sugestao_pagamento_id", "pix_a_conferir.tipo",
       "pix_cobranca_vistos.tipo", "pix_cobranca_vistos.valor", "pix_provedor_eventos.estado", "pix_provedor_eventos.evento_id",
       "pix_provedor_eventos.pagamento_externo_id", "pix_provedor_eventos.provedor", "pix_provedor_eventos.tipo", "pix_provedor_rotas.codigo_hash"];
-    const esperadas = [...(com166 ? [] : da166), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com173 ? [] : da173)].sort();
+    // Sem a 172 (fornecedores da festa), as três tabelas dela sobram.
+    const com172 = (await c.query("SELECT to_regclass('public.fornecedores') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da172 = ["festa_fornecimentos.item", "festa_fornecimentos.observacao", "festa_fornecimentos.situacao", "fornecedor_eventos.dados",
+      "fornecedor_eventos.payload_hash", "fornecedor_eventos.tipo", "fornecedor_eventos.valores", "fornecedores.email", "fornecedores.nome",
+      "fornecedores.observacoes", "fornecedores.servicos", "fornecedores.telefone"];
+    // Sem a 171 (aplicativo do freelancer), as colunas de texto dela sobram.
+    const com171 = (await c.query("SELECT to_regclass('public.equipe_pessoas') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da171 = ["equipe_app_eventos.dados", "equipe_app_eventos.origem", "equipe_app_eventos.tipo", "equipe_app_links.motivo_fim",
+      "equipe_app_links.token_hash", "equipe_app_sessoes.motivo_fim", "equipe_app_sessoes.token_hash", "equipe_pessoa_vinculos.motivo_fim",
+      "equipe_pessoas.cpf", "equipe_pessoas.email", "equipe_pessoas.nome", "equipe_pessoas.privacidade_versao", "equipe_pessoas.responsavel_nome",
+      "equipe_pessoas.responsavel_telefone", "equipe_pessoas.telefone", "equipe_pessoas.termos_versao"];
+    const com173 = (await c.query("SELECT to_regclass('public.whatsapp_revisoes_nome') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da173 = ["ambiente", "app_id", "decisao", "motivo", "nome", "numero", "waba_id"].map(c => "whatsapp_revisoes_nome." + c);
+    // Sem a 178 (cadastro pelo aplicativo), as três tabelas dela sobram.
+    const com178 = (await c.query("SELECT to_regclass('public.equipe_cadastro_pedidos') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da178 = ["equipe_cadastro_codigos.codigo", ...["estado", "funcoes", "nome", "privacidade_versao", "telefone"].map((k) => `equipe_cadastro_pedidos.${k}`),
+      ...["bairro", "cep", "cidade", "complemento", "logradouro", "numero", "uf"].map((k) => `equipe_pessoa_enderecos.${k}`)];
+    // Sem a 180 (histórico e nota), as duas tabelas com texto dela sobram.
+    const com180 = (await c.query("SELECT to_regclass('public.equipe_escala_fatos') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da180 = [...["contestacao", "lado", "observacao", "resposta", "tipo"].map((k) => `equipe_escala_fatos.${k}`), ...["acao", "lado", "texto", "tipo"].map((k) => `equipe_escala_fato_eventos.${k}`)];
+    const esperadas = [...(com180 ? [] : da180), ...(com178 ? [] : da178), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172), ...(com173 ? [] : da173)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }
