@@ -170,6 +170,10 @@ export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: In
 }
 export function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
 
+/** Os extremos do turno mudam em microssegundos (o turno novo vem em minuto cheio; sem a leitura em us, conta como mudança). */
+const extremosMudam = (v: { inicio_us?: string; fim_us?: string }, turno: { inicio: Date; fim: Date }) => v.inicio_us == null || v.fim_us == null
+  || BigInt(v.inicio_us) !== BigInt(turno.inicio.getTime()) * 1000n || BigInt(v.fim_us) !== BigInt(turno.fim.getTime()) * 1000n;
+
 export async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
   usuarioId: string; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
   await tx.query(`INSERT INTO festa_equipe_eventos(empresa_id,festa_id,vaga_id,prestador_id,tipo,usuario_id,chave_idempotencia,payload_hash,dados,valores)
@@ -527,7 +531,8 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const resultado = { vagaId: v.id };
     await evento(tx, { ...base, vagaId: v.id, prestadorId: encerra ? t!.prestador_id : null, tipo: 'VAGA_ATUALIZADA', dados: {
       antes: { funcao: v.funcao, tarefas: v.tarefas ?? '', turno: turnoJson(turnoAtual) }, depois: { funcao: i.funcao, tarefas: i.tarefas, turno: turnoJson(turno) },
-      avisos: avisos.map(x => x.tipo), ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
+      avisos: avisos.map(x => x.tipo), turnoMudou: mudou && extremosMudam(v, turno),
+      ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
     }, valores: mudaValor ? { vagaAntes: v.valor_centavos, vagaDepois: i.valorCentavos ?? null } : null });
     return resultado;
   }
@@ -601,7 +606,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const resultado = { vagaId: v.id };
     await evento(tx, { ...base, vagaId: v.id, prestadorId: encerra ? t!.prestador_id : null, tipo: 'TURNO_REVISADO', dados: {
       antes: { festa: refDaVaga(v), turno: turnoJson(turnoAtual) }, mudou: mudancas(refDaVaga(v), ref),
-      depois: { festa: ref, turno: turnoJson(turno) }, avisos: avisos.map(x => x.tipo),
+      depois: { festa: ref, turno: turnoJson(turno) }, avisos: avisos.map(x => x.tipo), turnoMudou: extremosMudam(v, turno),
       ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
     } });
     return resultado;

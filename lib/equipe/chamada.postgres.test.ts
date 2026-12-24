@@ -1716,6 +1716,27 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         assert.equal(await estado(oBo), "ABERTA", "o convite de Bo fica para quem trava o cadastro dele");
         assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo IN ('OFERTA_VENCIDA','OFERTA_REVOGADA')", [oBo])).n), 0);
       }
+      // O próprio Bo chamado para outro grupo livre da mesma função (r3 da B1b-3, P3 do Astra): a afastada dele vence enquanto a
+      // chamada espera o cadastro. A chamada segue, a afastada vira VENCIDA com um OFERTA_VENCIDA e nada é revogado.
+      {
+        const p = await festaFormal(A);
+        const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+        const x = await novaVaga(p, { valorCentavos: 15000, tarefas: "Outra tarefa" });
+        const livre = await novaVaga(p, { valorCentavos: 15000, horaInicio: "20:00", horaFim: "23:00" });
+        const bo = await prestador("Bo Afastado Chamado Sintético");
+        const oBo = (await chamar(p, v, [bo])).convites[0].ofertaId;
+        await eqCmd(p, { acao: "designar", vagaId: x, revisao: await revisaoDa(x), prestadorId: bo, confirmarAvisos: true });
+        await eqCmd(p, { acao: "editar_vaga", vagaId: x, revisao: await revisaoDa(x), funcao: "Monitor", tarefas: "Recreação", data: p.data, horaInicio: "15:00", horaFim: "19:00", confirmarAvisos: true });
+        assert.equal(await estado(oBo), "ABERTA");
+        await prazoCurto(oBo);
+        const rev = await revisaoDa(livre);
+        const res = await venceDurante(bo, oBo, () => cmd(p, { acao: "chamar_pessoas", vagaId: livre, revisao: rev, pessoas: [bo], prazoMinutos: 120, confirmarAvisos: true }) as unknown as Promise<Chamada>);
+        for (const c of res.convites) if (c.segredo) segredos.push(c.segredo);
+        assert.equal(res.convites.length, 1, "a nova chamada de Bo foi feita");
+        assert.equal(await estado(oBo), "VENCIDA");
+        const tipos = (await c2.query("SELECT tipo FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo IN ('OFERTA_VENCIDA','OFERTA_REVOGADA')", [oBo])).rows.map((x) => x.tipo);
+        assert.deepEqual(tipos, ["OFERTA_VENCIDA"]);
+      }
       // Instante único: a oferta de Lua na segunda vaga do grupo vence logo depois do vencimento das ofertas do grupo. Ela estava
       // no prazo nesse instante, então a chamada recusa a duplicidade, sem vencimento a meio caminho e sem evento.
       {
@@ -1824,7 +1845,7 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
           vistos = ((e as { avisos?: Array<{ conflitoVisto?: string }> }).avisos ?? []).flatMap((a) => a.conflitoVisto ? [a.conflitoVisto] : []);
           return vistos.length === 1;
         });
-        assert.match(vistos[0], /T\d{2}:\d{2}:\d{2}\.000001Z\|/, "o token leva os microssegundos do início");
+        assert.match(vistos[0].split("|")[1], /000001$/, "o token leva os microssegundos do início");
         const r = await cmd(u, { ...pedido, confirmarAvisos: true, conflitosVistos: vistos }) as unknown as Chamada;
         for (const c of r.convites) if (c.segredo) segredos.push(c.segredo);
         if (muda) await emTx(async () => {
@@ -1836,15 +1857,24 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       // Token gravado pela versão anterior, em milissegundos (r2 da B1b-3, P2 do Astra): a escala confirmada começava às
       // 20:00:00.000001 e o token antigo guardou 20:00:00.000Z. Uma edição pela tela leva a escala às 20:00 em ponto mantendo a
       // designação: o aceite pede nova confirmação. Escala em minuto cheio, sem edição, segue confirmada pelo token antigo.
-      for (const edita of [true, false]) {
+      // Salvar a vaga sem mudar o turno (mesmos dados ou só as tarefas) mantém o aceite legado (r3, P2 do Astra); evento antigo, sem
+      // a marca turnoMudou, pede nova confirmação.
+      const modos = [
+        { nome: "Micro", us: true, salvar: "Bar" as string | null, limpa: false, aceita: false },
+        { nome: "Intacta", us: false, salvar: null, limpa: false, aceita: true },
+        { nome: "Igual", us: false, salvar: "Recreação", limpa: false, aceita: true },
+        { nome: "Tarefas", us: false, salvar: "Bar", limpa: false, aceita: true },
+        { nome: "Antigo", us: false, salvar: "Recreação", limpa: true, aceita: false },
+      ];
+      for (const m of modos) {
         const u = await festaFormal(A);
         const w = await novaVaga(u, turno);
         const x = await novaVaga(u, { funcao: "Garçom", valorCentavos: 15000, horaInicio: "20:00", horaFim: "23:00" });
-        if (edita) await emTx(async () => {
+        if (m.us) await emTx(async () => {
           await c3.query("SET LOCAL session_replication_role = replica");
           await c3.query("UPDATE festa_vagas SET inicio = inicio + interval '1 microsecond' WHERE id = $1::uuid", [x]);
         });
-        const kim = await prestador(edita ? "Kim Legado Sintético" : "Lia Legado Sintética");
+        const kim = await prestador("Kim Legado " + m.nome + " Sintético");
         await designar(u, x, kim);
         const pedido = { acao: "chamar_pessoas", vagaId: w, revisao: await revisaoDa(w), pessoas: [kim], prazoMinutos: 120 };
         let vistos: string[] = [];
@@ -1854,18 +1884,51 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         });
         const r = await cmd(u, { ...pedido, confirmarAvisos: true, conflitosVistos: vistos }) as unknown as Chamada;
         for (const c of r.convites) if (c.segredo) segredos.push(c.segredo);
-        const legado = vistos[0].split("|").map((s, i) => i === 0 ? s : s.slice(0, 23) + "Z").join("|");
+        const legado = vistos[0].split("|").map((s, i) => i === 0 ? s : new Date(Number(BigInt(s) / 1000n)).toISOString()).join("|");
         assert.match(legado, /\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
         await emTx(async () => {
           await c3.query("SET LOCAL session_replication_role = replica");
           await c3.query("UPDATE festa_vaga_ofertas SET conflitos_autorizados = ARRAY[$2]::text[] WHERE id = $1::uuid", [r.convites[0].ofertaId, legado]);
         });
-        if (edita) {
-          await eqCmd(u, { acao: "editar_vaga", vagaId: x, revisao: await revisaoDa(x), funcao: "Garçom", tarefas: "Bar", data: u.data, horaInicio: "20:00", horaFim: "23:00", confirmarAvisos: true });
-          assert.equal(Number((await um("SELECT extract(microseconds FROM inicio)::int % 1000000 AS us FROM festa_vagas WHERE id = $1::uuid", [x])).us), 0, "a edição levou a escala às 20:00 em ponto");
+        if (m.salvar !== null) {
+          await eqCmd(u, { acao: "editar_vaga", vagaId: x, revisao: await revisaoDa(x), funcao: "Garçom", tarefas: m.salvar, data: u.data, horaInicio: "20:00", horaFim: "23:00", confirmarAvisos: true });
+          const ev = await um("SELECT dados->>'turnoMudou' AS t FROM festa_equipe_eventos WHERE vaga_id = $1::uuid AND tipo = 'VAGA_ATUALIZADA' ORDER BY criado_em DESC LIMIT 1", [x]);
+          assert.equal(ev.t, m.us ? "true" : "false", m.nome + ": o evento diz se os extremos mudaram");
         }
-        assert.deepEqual(await aceitar(segredoDe(r, kim)), edita ? pub.NAO_CONFIRMADO : { situacao: "ACEITA" }, edita ? "token antigo e escala editada" : "token antigo e escala intacta");
+        if (m.us) assert.equal(Number((await um("SELECT extract(microseconds FROM inicio)::int % 1000000 AS us FROM festa_vagas WHERE id = $1::uuid", [x])).us), 0, "a edição levou a escala às 20:00 em ponto");
+        if (m.limpa) await emTx(async () => {
+          await c3.query("SET LOCAL session_replication_role = replica");
+          await c3.query("UPDATE festa_equipe_eventos SET dados = dados - 'turnoMudou' WHERE vaga_id = $1::uuid AND tipo = 'VAGA_ATUALIZADA'", [x]);
+        });
+        assert.deepEqual(await aceitar(segredoDe(r, kim)), m.aceita ? { situacao: "ACEITA" } : pub.NAO_CONFIRMADO, m.nome);
       }
+    });
+
+    await t.test("B1b-3 r3: exatamente 50 conflitos confirmados cabem na oferta e o aceite confirma", async () => {
+      const data = dataUnica();
+      const u = await festaFormal(A, data);
+      const w = await novaVaga(u, { valorCentavos: 15000, horaInicio: "18:00", horaFim: "22:00" });
+      const kim = await prestador("Kim Cinquenta Sintético");
+      for (let f = 0; f < 2; f++) {
+        const o = await festaFormal(A, data);
+        for (let k = 0; k < 25; k++) {
+          const x = await novaVaga(o, { funcao: "Garçom", valorCentavos: 15000, horaInicio: "19:00", horaFim: "21:00" });
+          await eqCmd(o, { acao: "designar", vagaId: x, revisao: await revisaoDa(x), prestadorId: kim, confirmarAvisos: true });
+        }
+      }
+      const pedido = { acao: "chamar_pessoas", vagaId: w, revisao: await revisaoDa(w), pessoas: [kim], prazoMinutos: 120 };
+      let vistos: string[] = [];
+      await assert.rejects(cmd(u, { ...pedido, confirmarAvisos: false }), (e: unknown) => {
+        vistos = ((e as { avisos?: Array<{ conflitoVisto?: string }> }).avisos ?? []).flatMap((a) => a.conflitoVisto ? [a.conflitoVisto] : []);
+        return true;
+      });
+      assert.equal(vistos.length, 50);
+      const r = await cmd(u, { ...pedido, confirmarAvisos: true, conflitosVistos: vistos }) as unknown as Chamada;
+      for (const c of r.convites) if (c.segredo) segredos.push(c.segredo);
+      const gravado = await um("SELECT cardinality(conflitos_autorizados) AS n, octet_length(array_to_string(conflitos_autorizados, ',')) AS b FROM festa_vaga_ofertas WHERE id = $1::uuid", [r.convites[0].ofertaId]);
+      assert.equal(Number(gravado.n), 50);
+      assert.ok(Number(gravado.b) <= 50 * 87, String(gravado.b));
+      assert.deepEqual(await aceitar(segredoDe(r, kim)), { situacao: "ACEITA" });
     });
 
     await t.test("segredo do link nunca aparece em log nem em linha do banco (só o hash)", async () => {

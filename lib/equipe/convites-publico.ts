@@ -186,11 +186,12 @@ async function conflitosNovos(tx: DbExecutor, o: OfertaPublica, vagaId: string) 
   const todos = await conflitos(tx, o.empresa_id, o.prestador_id, { vagaId }, vagaId);
   // Token atual (seis dígitos) vale como está; token legado (milissegundo) só vale se a vaga do conflito não foi editada depois
   // do convite: o intervalo confirmado podia ter microssegundos que o token antigo não guardou (r2 da B1b-3, P2 do Astra).
+  // Edição que não mudou os extremos (turnoMudou false) não conta; evento antigo, sem a marca, conta (r3, P2 do Astra).
   const soLegado = todos.filter(c => !autorizados.has(tokenConflito(c)) && autorizados.has(tokenLegado(c)));
   const emMs = soLegado.map(c => c.vaga_id);
   const editadas = emMs.length ? new Set((await tx.query<{ vaga_id: string }>(
     `SELECT DISTINCT vaga_id FROM festa_equipe_eventos WHERE empresa_id=$1::uuid AND vaga_id=ANY($2::uuid[]) AND tipo IN ('VAGA_ATUALIZADA','TURNO_REVISADO')
-      AND criado_em>$3::timestamptz`, [o.empresa_id, emMs, o.criado_em])).rows.map(r => r.vaga_id)) : new Set<string>();
+      AND criado_em>$3::timestamptz AND coalesce((dados->>'turnoMudou')::boolean,true)`, [o.empresa_id, emMs, o.criado_em])).rows.map(r => r.vaga_id)) : new Set<string>();
   return todos.filter(c => !autorizados.has(tokenConflito(c)) && !(autorizados.has(tokenLegado(c)) && !editadas.has(c.vaga_id)));
 }
 

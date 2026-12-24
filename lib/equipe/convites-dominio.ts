@@ -119,22 +119,18 @@ export { linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao, textoVal
  * a mesma do turno gravado pela F1, que só aceita minutos).
  */
 /**
- * Extremo do token em ISO: com o instante em microssegundos do banco (inicio_us/fim_us), o extremo leva sempre os seis dígitos
- * (B1b-3 r1, P2 do Astra: sem a 182, mudar a escala em um microssegundo muda o token). Token com três dígitos é da versão
- * anterior (tokenLegado): o aceite só o honra se a vaga do conflito não foi editada depois do convite (r2, P2 do Astra).
+ * Token do conflito: a designação e os dois extremos em microssegundos desde a época, como o banco guarda (B1b-3: sem a 182,
+ * mudar a escala em um microssegundo muda o token). Compacto (até 74 bytes): 50 tokens cabem no CHECK da 168 (50 x 87 bytes).
+ * Token com instantes ISO é da versão anterior (tokenLegado): o aceite só o honra se a vaga do conflito não teve o turno mudado
+ * depois do convite (r2 e r3 da B1b-3, P2 do Astra).
  */
-const extremoDoToken = (d: Date | string, us?: string) => {
-  if (us === undefined) return new Date(d).toISOString();
-  const n = BigInt(us), resto = ((n % 1000n) + 1000n) % 1000n;
-  const iso = new Date(Number((n - resto) / 1000n)).toISOString();
-  return iso.slice(0, -1) + String(resto).padStart(3, '0') + 'Z';
-};
+const extremoDoToken = (d: Date | string, us?: string) => us ?? String(BigInt(new Date(d).getTime()) * 1000n);
 export const tokenConflito = (c: { designacao_id: string; inicio: Date | string; fim: Date | string; inicio_us?: string; fim_us?: string }) =>
   `${c.designacao_id}|${extremoDoToken(c.inicio, c.inicio_us)}|${extremoDoToken(c.fim, c.fim_us)}`;
-/** Token como a versão anterior gravava: instantes truncados no milissegundo. */
+/** Token como a versão anterior gravava: instantes ISO truncados no milissegundo. */
 export const tokenLegado = (c: { designacao_id: string; inicio: Date | string; fim: Date | string }) =>
   `${c.designacao_id}|${new Date(c.inicio).toISOString()}|${new Date(c.fim).toISOString()}`;
-export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:\d{3})?Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:\d{3})?Z$/;
+export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|(?:\d{1,18}\|\d{1,18}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/;
 
 /**
  * O que fazer agora em cada vaga (texto curto para a tela).
