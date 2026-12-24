@@ -51,3 +51,15 @@ test('data errada fica no formulário; situação mudou lê a prévia de novo; s
   await m.enviar(); assert.deepEqual(m.alerta(), ['Algo mudou.']); assert.match(m.ler(), /Seu convite sem resposta é cancelado/);
   await m.enviar(); assert.equal(m.pedidos.at(-1)!.vistos, 'v1'); assert.deepEqual(m.fim, ['sem acesso']);
 });
+
+test('cartão dos termos novos: fala da exclusão; o contato só é pedido a quem ainda não autorizou; sem termos novos, não aparece', () => {
+  const pecas = moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso }), nada = () => null;
+  const c = carregarComponente('components/equipe-app/Telas.tsx', {
+    '@/components/acesso/token': { postarPublico: nada }, '@/lib/equipe/convites-mensagem': {}, '@/lib/equipe-app/codigo': { telefoneBr: (t: string) => t }, '@/lib/equipe-app/textos': {},
+    '@/lib/equipe-app/endereco-texto': { ENDERECO_VAZIO: {}, textoEndereco: nada }, './AppEquipe.module.css': cssFalso, './Entrada': { ColarLink: nada }, './CamposEndereco': { CamposEndereco: nada }, './ExcluirConta': { ExcluirConta: nada }, './pecas': pecas });
+  const ler = (pessoa: object) => texto(c.render('Perfil', { d: { hoje: '2026-12-24', pessoa: { nome: 'Ana Teste', email: 'ana@app.test', telefone: '61900000000', menorDeIdade: false, responsavel: null, parcial: false, ...pessoa }, buffets: [], aparelhos: [] }, versoes: {}, atualizar: nada, aoSair: nada, aoExcluir: nada }));
+  const jaAutorizou = ler({ aceiteNovo: true, comEndereco: true, contatoAutorizado: true });
+  assert.match(jaAutorizou, /Os termos novos explicam como excluir a conta/); assert.doesNotMatch(jaAutorizou, /Ao aceitar, você permite/);
+  assert.match(ler({ aceiteNovo: true, comEndereco: true, contatoAutorizado: false }), /Ao aceitar, você permite que a Gestão .* veja o celular e o endereço/);
+  assert.doesNotMatch(ler({ comEndereco: true, contatoAutorizado: true }), /Os termos mudaram/);
+});
