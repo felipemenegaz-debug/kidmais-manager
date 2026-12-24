@@ -18,12 +18,13 @@ export type Termos = {
 export type VagaTermos = { funcao: string; tarefas: string | null; inicio: Date | string; fim: Date | string; ref_estabelecimento_id: string | null; ref_salao_id: string | null };
 
 /**
- * Mesmo turno ao microssegundo (B1b-2, P2 do Astra): o hash dos termos usa o horário em milissegundos, então uma vaga que termina
- * às 22:00:00 (não é noite) e outra às 22:00:00.000001 (é noite) teriam o mesmo hash. Duas vagas só são do mesmo grupo se forem a
- * mesma ou se as duas estiverem no minuto cheio, lido pelo banco (minuto_exato). Sem a leitura, cada vaga fica sozinha (fail-closed).
+ * Mesmo turno de verdade (B1b-2, P2 do Astra): o hash dos termos usa o horário em milissegundos, então 22:00:00 e 22:00:00.000001
+ * dariam o mesmo grupo. Duas vagas são do mesmo turno se forem a mesma ou se início e fim, lidos pelo banco em microssegundos
+ * (inicio_us, fim_us), forem iguais. Sem a leitura, cada vaga fica sozinha (fail-closed). Com a 182 o banco só aceita minuto cheio.
  */
-export type TurnoExato = { id: string; minuto_exato?: boolean | null };
-export const mesmoTurnoExato = (a: TurnoExato, b: TurnoExato) => a.id === b.id || (a.minuto_exato === true && b.minuto_exato === true);
+export type TurnoExato = { id: string; inicio_us?: string | null; fim_us?: string | null };
+export const mesmoTurnoExato = (a: TurnoExato, b: TurnoExato) => a.id === b.id
+  || (a.inicio_us != null && a.fim_us != null && a.inicio_us === b.inicio_us && a.fim_us === b.fim_us);
 
 /** Termos atuais da vaga com o valor e a compensação dados (instantes em ISO UTC: independem do fuso de quem lê). */
 export function termosDaVaga(v: VagaTermos, valorCentavos: number | null, compensacaoCentavos: number | null): Termos {

@@ -320,6 +320,9 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
     if (!ok.ok && ok.guardada) ok = await conferir(tx, pre, buffet);
     if (o.estado !== 'ABERTA') return fechado(tx, o, i.acao, i.termos);
     if (o.vencida) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
+    // Prazo relido pelo relógio do banco depois da trava do cadastro (B1b-2 r2, P2 do Astra): vencido nessa espera, vira VENCIDA com
+    // evento, antes de responder pela guarda da reabertura.
+    if (await vencerPropria(tx, o)) return CONVITE_ENCERRADO;
     // Vaga guardada para uma reabertura da espera (decisão de Felipe na r10, P2 do Astra): a guarda só impede ocupar a vaga.
     // A recusa com segredo, termos e prazo válidos grava RECUSADA; sem isso o convite ficaria aberto e voltaria a valer quando
     // a reabertura vencesse.
@@ -395,9 +398,10 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   // são travados juntos, por id, antes de qualquer gravação. Dois aceites de festas diferentes com convites individuais cruzados
   // pegam os mesmos cadastros na mesma ordem e se enfileiram, sem deadlock. Uma vez só por transação; depois, a conta confere a
   // sessão. Pela conta, isso vem logo aqui, antes de qualquer estado, detalhe ou gravação (r1 do Astra, P1).
-  // Desde a B1b-2 (P2 do Astra) são as ofertas de TODAS as vagas sem titular do grupo, não só da livre lida antes da espera: a
-  // vaga livre é recalculada depois desta espera (uma reabertura pode vencer nela) e pode ser outra do grupo.
-  const semTitular = ok.ok ? ok.semTitular.map(v => v.id) : [];
+  // Desde a B1b-2 (P2 do Astra) é a vaga candidata: a livre do grupo sem descontar a guarda das reaberturas. Ela não muda enquanto
+  // os titulares estão travados; a guarda é relida depois desta espera (uma reabertura pode vencer nela). Cadastros de ofertas de
+  // outras vagas do grupo não são esperados (r2, P2 do Astra).
+  const semTitular = ok.ok && ok.candidata ? [ok.candidata.id] : [];
   let cadastros: { id: string; ativo: boolean }[] | null = null;
   const prender = async () => {
     if (cadastros) return cadastros;

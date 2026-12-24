@@ -28,6 +28,12 @@ END $$;
 LOCK TABLE public.festa_vagas IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
+  -- Sob a trava: só remove o CHECK exato da 182 (mesmo critério do postcheck); um substituto de mesmo nome fica e o rollback recusa.
+  IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.festa_vagas'::regclass AND conname = 'kidmais182_vagas_minuto_check'
+        AND contype = 'c' AND convalidated
+        AND pg_get_constraintdef(oid) = 'CHECK (((mod(((EXTRACT(epoch FROM inicio) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0) AND (mod(((EXTRACT(epoch FROM fim) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0)))') <> 1 THEN
+    RAISE EXCEPTION '182 rollback: CHECK de minuto cheio divergente; nada removido';
+  END IF;
   IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM public.operacao_migration_tentativas WHERE migration = '182' AND arquivada_em IS NULL) THEN
       RAISE EXCEPTION '182 rollback: a 182 tem tentativa ativa no registro; use restauração (PITR)';

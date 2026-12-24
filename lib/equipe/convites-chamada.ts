@@ -721,7 +721,7 @@ export type OfertaDaPagina = { id: string; empresa_id: string; festa_id: string;
  * Conferência do convite de chamada na página pública, com as vagas da função travadas por id (a âncora incluída), na ordem do
  * desenho. Devolve a âncora (para mostrar), a vaga livre que o aceite ocuparia (null = grupo cheio: aceite vai para a espera).
  * `ref` e o contrato já foram conferidos por quem chama.
- * Também devolve as vagas sem titular do grupo (`semTitular`, as que o aceite pode vir a ocupar) e `relerLivre`, que recalcula a
+ * Também devolve a vaga candidata (`candidata`: a livre sem descontar a guarda, a única que o aceite pode vir a ocupar) e `relerLivre`, que recalcula a
  * vaga livre pelo relógio do banco de agora (B1b-2, P2 do Astra): uma reabertura que vence enquanto o aceite espera os cadastros
  * deixa de guardar a vaga. Os titulares não mudam nessa espera: designar e tirar titular travam as mesmas vagas da função.
  */
@@ -739,5 +739,5 @@ export async function conferirVagasDaChamada(tx: DbExecutor, o: OfertaDaPagina, 
   if (afastada) return { ok: false as const, remarcada: false, jaEscalada: true };
   // Vaga guardada para a reabertura de outra pessoa não conta como livre (r5): o aceite vai para a espera, atrás dela.
   const livreAgora = async () => ((await livresParaAceite(tx, o.empresa_id, vagas, grupo, titulares, o.id, ref)) > 0 ? vagaLivre(grupo, titulares, ancora.id) : null);
-  return { ok: true as const, ancora, livre: await livreAgora(), semTitular: grupo.filter(v => !titulares.has(v.id)), relerLivre: livreAgora };
+  return { ok: true as const, ancora, livre: await livreAgora(), candidata: vagaLivre(grupo, titulares, ancora.id), relerLivre: livreAgora };
 }

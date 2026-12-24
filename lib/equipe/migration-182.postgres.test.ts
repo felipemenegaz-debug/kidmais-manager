@@ -87,6 +87,19 @@ test("182: ciclo, recusas sem efeito, vaga fora do minuto e down de volta à ant
   assert.deepEqual(await catalogo(), depois);
   // Down: sem confirmação e com o registro ocupado recusa; confirmado volta à anterior exata.
   await recusa(DOWN, /182 rollback: confirme/, "down sem confirmação");
+  // Definição substituída com o mesmo nome (B1b-2 r2, P2 do Astra): o down recusa e preserva o substituto.
+  await a.query("ALTER TABLE festa_vagas DROP CONSTRAINT kidmais182_vagas_minuto_check");
+  await a.query("ALTER TABLE festa_vagas ADD CONSTRAINT kidmais182_vagas_minuto_check CHECK (fim > inicio)");
+  const substituto = await catalogo();
+  await recusa(CONFIRMA + DOWN, /182 rollback: CHECK de minuto cheio divergente; nada removido/, "down com definição substituída");
+  assert.deepEqual(await catalogo(), substituto, "o substituto fica");
+  await a.query("ALTER TABLE festa_vagas ADD CONSTRAINT kidmais182_vagas_minuto_check_nv CHECK (fim > inicio) NOT VALID");
+  await a.query("ALTER TABLE festa_vagas DROP CONSTRAINT kidmais182_vagas_minuto_check");
+  await a.query("ALTER TABLE festa_vagas RENAME CONSTRAINT kidmais182_vagas_minuto_check_nv TO kidmais182_vagas_minuto_check");
+  await recusa(CONFIRMA + DOWN, /182 rollback: CHECK de minuto cheio divergente; nada removido/, "down com CHECK não validado");
+  await a.query("ALTER TABLE festa_vagas DROP CONSTRAINT kidmais182_vagas_minuto_check");
+  await a.query(PRE); await a.query(UP); await a.query(POS);
+  assert.deepEqual(await catalogo(), depois, "a 182 de volta");
   for (const chave of ["staging:182", "production:182"]) {
     await b.query("SELECT pg_advisory_lock(hashtext('kidmais-migration'), hashtext($1))", [chave]);
     try {

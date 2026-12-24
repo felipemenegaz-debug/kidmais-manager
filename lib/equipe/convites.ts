@@ -408,10 +408,15 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     if (!(await schemaInstalado(tx)) || !(await convitesInstalados(tx))) { await revalidarTenant(tx, tenant); return { festaId, instalado: false, convitesNoPlano: noPlano, vagas: [], eventos: [] }; }
     const c = await contratoDaFesta(tx, f.contrato_id);
     const ref = await refDaFesta(tx, c);
-    const agora = new Date((await tx.query<{ agora: Date }>('SELECT clock_timestamp() AS agora')).rows[0].agora);
+    let agora = new Date((await tx.query<{ agora: Date }>('SELECT clock_timestamp() AS agora')).rows[0].agora);
     const buffet = (await tx.query<{ nome: string }>('SELECT nome FROM empresas WHERE id=$1::uuid', [empresaId])).rows[0]?.nome ?? '';
     const vagas = (await tx.query<VagaLinha>(`SELECT ${COLUNAS_VAGA} FROM festa_vagas v WHERE v.empresa_id=$1::uuid AND v.festa_id=$2::uuid ORDER BY v.inicio,v.criado_em`,
       [empresaId, festaId])).rows;
+    // Tela B: chamadas em lote (só com a 175). Calculadas antes do resto (B1b-2 r2, P2 do Astra): marcarMenores trava cadastros e
+    // pode esperar; ofertas, guardas e o relógio das vagas são lidos depois, e a resposta não se contradiz entre vagas e chamadas.
+    const chamadaPronta = await chamadaInstalada(tx);
+    const chamadas = chamadaPronta ? await chamadasDaFesta(tx, empresaId, festaId, vagas, ref, agora, gestao) : [];
+    if (chamadaPronta) agora = new Date((await tx.query<{ agora: Date }>('SELECT clock_timestamp() AS agora')).rows[0].agora);
     const ids = vagas.map(v => v.id);
     const reservas = await reservasAtivas(tx, empresaId, ids);
     const ofertas = ids.length ? (await tx.query<OfertaLinha>(`SELECT ${COLUNAS_OFERTA} FROM festa_vaga_ofertas o JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
@@ -424,7 +429,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     [empresaId, ids])).rows.map(x => [x.oferta_id, x.motivo_fim] as const) : []);
     const unidades = await nomesDasUnidades(tx, empresaId, [], vagas);
     // Vagas livres guardadas para uma reabertura da espera (r6): sem próxima reserva a indicar, como com a chamada aberta.
-    const guardadas = await chamadaInstalada(tx) ? await vagasGuardadas(tx, empresaId, vagas, ref) : new Set<string>();
+    const guardadas = chamadaPronta ? await vagasGuardadas(tx, empresaId, vagas, ref) : new Set<string>();
     // Reservas cuja última aprovação foi apagada pela mudança de termos da vaga (gatilho da 168, r3).
     const invalidadas = new Set(reservas.length ? (await tx.query<{ reserva_id: string; tipo: string }>(`SELECT DISTINCT ON (reserva_id) reserva_id,tipo FROM festa_equipe_convite_eventos
       WHERE empresa_id=$1::uuid AND reserva_id=ANY($2::uuid[]) AND tipo IN ('RESERVA_APROVADA','APROVACAO_INVALIDADA') ORDER BY reserva_id,criado_em DESC,id`,
@@ -495,8 +500,6 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
         WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
       .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, origem: e.origem, em: localDoBanco(e.criado_em)!, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
     // Tela B: chamadas em lote (só com a 175) e a equipe da última festa (nomes por função, para chamar de novo).
-    const chamadaPronta = await chamadaInstalada(tx);
-    const chamadas = chamadaPronta ? await chamadasDaFesta(tx, empresaId, festaId, vagas, ref, agora, gestao) : [];
     const ultimaFesta = await equipeDaUltimaFesta(tx, empresaId, festaId, ref);
     await revalidarTenant(tx, tenant);
     return { festaId, instalado: true, convitesNoPlano: noPlano, veValores: gestao, podeOperar: opera,

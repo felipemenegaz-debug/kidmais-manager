@@ -96,12 +96,13 @@ export type VagaLinha = {
    * então 22:00:00 e 22:00:00.000001 dão o mesmo hash de termos. Só vagas com o minuto exato se juntam num grupo; fora disso, cada
    * vaga é um grupo só dela (fail-closed). A migration 182 passa a exigir o minuto cheio no banco.
    */
-  minuto_exato?: boolean;
+  inicio_us?: string;
+  fim_us?: string;
 };
 export const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
   v.ref_data::text AS ref_data,to_char(v.ref_inicio,'HH24:MI') AS ref_inicio,to_char(v.ref_fim,'HH24:MI') AS ref_fim,
   v.encerrada_em::text AS encerrada_em,v.encerrada_motivo,v.ref_estabelecimento_id,v.ref_salao_id,
-  (mod((extract(epoch FROM v.inicio)*1000000)::bigint,60000000)=0 AND mod((extract(epoch FROM v.fim)*1000000)::bigint,60000000)=0) AS minuto_exato`;
+  (extract(epoch FROM v.inicio)*1000000)::bigint::text AS inicio_us,(extract(epoch FROM v.fim)*1000000)::bigint::text AS fim_us`;
 export const refDaVaga = (v: VagaLinha): RefVaga => ({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, estabelecimentoId: v.ref_estabelecimento_id, salaoId: v.ref_salao_id });
 
 /** Horário (snapshot da versão vigente) e unidade (estabelecimento e salão do fechamento) da festa, para a referência do turno (C7). */

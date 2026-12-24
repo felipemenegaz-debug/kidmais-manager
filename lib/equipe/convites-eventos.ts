@@ -75,14 +75,14 @@ type DaPessoa = { empresaId: string; festaId: string; vaga: VagaTermos & TurnoEx
  * Desde a B1b-2 (P2 do Astra) também o turno exato: a vaga da oferta e a dada são a mesma ou as duas estão no minuto cheio.
  */
 async function chamadasDaPessoaNoGrupo(tx: DbExecutor, e: DaPessoa, noPrazo: boolean) {
-  const linhas = (await tx.query<{ id: string; vaga_id: string; minuto_exato: boolean; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }>(
-    `SELECT o.id,o.vaga_id,(mod((extract(epoch FROM w.inicio)*1000000)::bigint,60000000)=0 AND mod((extract(epoch FROM w.fim)*1000000)::bigint,60000000)=0) AS minuto_exato,
+  const linhas = (await tx.query<{ id: string; vaga_id: string; inicio_us: string; fim_us: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }>(
+    `SELECT o.id,o.vaga_id,(extract(epoch FROM w.inicio)*1000000)::bigint::text AS inicio_us,(extract(epoch FROM w.fim)*1000000)::bigint::text AS fim_us,
       o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos FROM festa_vaga_ofertas o
       JOIN festa_vagas w ON w.empresa_id=o.empresa_id AND w.id=o.vaga_id
     WHERE o.empresa_id=$1::uuid AND w.festa_id=$2::uuid AND w.funcao=$3 AND o.prestador_id=$4::uuid AND o.chamada_id IS NOT NULL
       AND o.estado IN ('ABERTA','ESPERA') AND (NOT $5::boolean OR clock_timestamp()<o.prazo) ORDER BY o.id`,
     [e.empresaId, e.festaId, e.vaga.funcao, e.prestadorId, noPrazo])).rows;
-  return linhas.filter(o => mesmoTurnoExato(e.vaga, { id: o.vaga_id, minuto_exato: o.minuto_exato })
+  return linhas.filter(o => mesmoTurnoExato(e.vaga, { id: o.vaga_id, inicio_us: o.inicio_us, fim_us: o.fim_us })
     && hashTermos(termosDaVaga(e.vaga, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash).map(o => o.id);
 }
 
