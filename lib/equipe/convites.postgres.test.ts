@@ -1413,8 +1413,10 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       assert.equal((await publico({ acao: "aceitar", segredo: o3.segredo, termos: await termosDe(o3.segredo) })).situacao, "ACEITA");
       await assert.rejects(remover(rita), erro(409, /ainda está escalada/));
       await eqCmd(p2, { acao: "remover_titular", vagaId: v3, revisao: (await vagaC(p2, v3)).revisao, motivo: "Festa menor" });
-      const r = await remover(rita);
-      assert.match(String(r.nomeFicaAte), /^20\d\d-\d\d-\d\d$/);
+      // O prazo é do turno aceito, mesmo que a vaga mude de dia depois.
+      const doAceite = (await um("SELECT to_char((termos->>'fim')::timestamptz AT TIME ZONE 'America/Sao_Paulo'+interval '5 years','YYYY-MM-DD') AS d FROM festa_vaga_aceites WHERE vaga_id = $1::uuid", [v3])).d;
+      await c3.query("UPDATE festa_vagas SET inicio=inicio+interval '40 days',fim=fim+interval '40 days' WHERE id=$1::uuid", [v3]);
+      assert.equal((await remover(rita)).nomeFicaAte, doAceite);
       assert.equal((await um("SELECT nome FROM prestadores WHERE id = $1::uuid", [rita])).nome, "Rita Compensada Sintética");
       assert.equal(await aceites(v3), 1, "o aceite imutável continua");
     });

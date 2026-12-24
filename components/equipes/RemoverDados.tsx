@@ -24,9 +24,15 @@ export default function RemoverDados({ prestadorId, nome, aoRemover }: { prestad
   async function pedir<T>(corpo?: unknown): Promise<T | null> {
     setOcupado(true); setErro('');
     try {
-      const r = await (await adminFetch(url, { cache: 'no-store', ...(corpo ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) } : {}) })).json();
+      const resposta = await adminFetch(url, { cache: 'no-store', ...(corpo ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) } : {}) });
+      const r = await resposta.json();
       if (r.ok) return r.data as T;
       setErro(erroHumano(r.erro ?? 'Não foi possível concluir.'));
+      // A situação mudou com a prévia aberta: a tela lê de novo, para a Gestão conferir o que sai e o que fica antes de repetir.
+      if (corpo && resposta.status === 409) {
+        const nova = await (await adminFetch(url, { cache: 'no-store' })).json();
+        if (nova.ok) setPrevia(nova.data as Previa);
+      }
     } catch { setErro(SEM_CONEXAO); } finally { setOcupado(false); }
     return null;
   }
@@ -49,9 +55,9 @@ export default function RemoverDados({ prestadorId, nome, aoRemover }: { prestad
     <h3 id={`remover-${prestadorId}`} ref={titulo} tabIndex={-1}>Remover os dados de {nome}</h3>
     {previa.impede ? <><p>{previa.impede}</p><div className={styles.acoes}><button type="button" className={styles.leve} onClick={desistir}>Entendi</button></div></> : <>
       <p>Use quando a própria pessoa pedir. Não dá para desfazer.</p>
-      <p><strong>Sai agora:</strong> {previa.nomeFicaAte ? '' : 'o nome, '}o telefone, as funções, o valor padrão e o que foi escrito sobre a pessoa. Os convites abertos são cancelados.</p>
+      <p><strong>Sai agora:</strong> {previa.nomeFicaAte ? '' : 'o nome, '}o telefone, as funções, o valor padrão e o que foi escrito sobre a pessoa. Os convites e links abertos são cancelados.</p>
       <p><strong>Fica:</strong> {previa.nomeFicaAte
-        ? `o nome, as festas em que trabalhou e os valores, para comprovar o pagamento, até ${dataBr(previa.nomeFicaAte)}.`
+        ? `o nome, as escalas e os valores combinados, para comprovar o pagamento, até ${dataBr(previa.nomeFicaAte)}.`
         : 'só o histórico das escalas e dos convites, sem o nome.'}</p>
       {erro && <p className={styles.erro} role="alert">{erro}</p>}
       <div className={styles.acoes}><button type="button" className={styles.leve} disabled={ocupado} onClick={desistir}>Cancelar</button>

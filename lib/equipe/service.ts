@@ -19,6 +19,7 @@ import { tokenConflito } from './convites-dominio';
 import { chamadaInstalada, encerrarChamadasDaPessoa, MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
 import { dadosJaRemovidos, MSG_JA_REMOVIDO, SQL_DADOS_REMOVIDOS } from './remocao-marcador';
+import { NOME_REMOVIDO } from './remocao-dados-regra';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
 import {
@@ -108,6 +109,8 @@ export async function refDaFesta(tx: DbExecutor, c: Contrato): Promise<RefFesta>
 type DesignacaoLinha = {
   id: string; vaga_id: string; prestador_id: string; nome: string; tipo: string; valor_centavos: number | null; valor_a_confirmar: boolean;
   inicio_vigencia: string; fim_vigencia: string | null; motivo_fim: string | null;
+  /** Só em titularAberto: os dados desta pessoa foram removidos a pedido (D-EF-8). */
+  removido?: boolean;
 };
 const COLUNAS_DESIGNACAO = `d.id,d.vaga_id,d.prestador_id,p.nome,p.tipo,d.valor_centavos::int AS valor_centavos,d.valor_a_confirmar,
   d.inicio_vigencia::text AS inicio_vigencia,d.fim_vigencia::text AS fim_vigencia,d.motivo_fim`;
@@ -294,9 +297,15 @@ async function vagaTravada(a: Ambito, vagaId: string, revisao: number) {
   exigir(!v.encerrada_em, 'Esta vaga foi encerrada.');
   return v;
 }
+/** O nome daqui vai para eventos e mensagens: de quem teve os dados removidos, sai o nome trocado (o do cadastro é só do pagamento). */
 async function titularAberto(a: Ambito, vagaId: string) {
-  return (await a.tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO} FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
+  const t = (await a.tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO},${SQL_DADOS_REMOVIDOS} AS removido FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
     WHERE d.empresa_id=$1::uuid AND d.vaga_id=$2::uuid AND d.fim_vigencia IS NULL FOR UPDATE OF d`, [a.tenant.empresaComprovada, vagaId])).rows[0] ?? null;
+  return t?.removido ? { ...t, nome: NOME_REMOVIDO } : t;
+}
+/** Quem teve os dados removidos não volta à escala: a vaga dele não vai para um turno que ainda não terminou. */
+function exigirTitularComDados(t: DesignacaoLinha | null, turno: Intervalo) {
+  exigir(!t?.removido || turno.fim.getTime() <= Date.now(), 'Os dados do titular desta vaga foram removidos a pedido. Troque ou retire o titular antes de mudar o horário.');
 }
 /**
  * Titular com o cadastro do profissional travado ANTES de ler conflitos (r4, P1 do Astra): mesma ordem do aceite público e da
@@ -474,6 +483,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
       || turno.fim.getTime() !== turnoAtual.fim.getTime() || (mudaValor && (i.valorCentavos ?? null) !== v.valor_centavos);
     if (mudou) await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga!, usuarioId: s.usuario_id });
     const t = await titularComProfissionalTravado(a, v.id);
+    exigirTitularComDados(t, turno);
     // Titular vindo de aceite e termos novos (função, tarefas ou turno): a escala dele termina ao salvar (r4, P1 do Astra).
     const aceite = t ? await aceiteDaDesignacao(tx, empresaId, t.id) : null;
     const encerra = !!aceite && termosDoAceiteMudam(aceite, { funcao: i.funcao, tarefas: i.tarefas, inicio: turno.inicio, fim: turno.fim,
@@ -547,6 +557,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     exigirRefComData(ref);
     const turno = await turnoReal(tx, i.data, i.horaInicio, i.horaFim);
     const t = await titularComProfissionalTravado(a, v.id);
+    exigirTitularComDados(t, turno);
     // Turno, unidade ou salão novos para um titular vindo de aceite: a escala dele termina ao salvar (r4, P1 do Astra).
     const aceite = t ? await aceiteDaDesignacao(tx, empresaId, t.id) : null;
     const encerra = !!aceite && termosDoAceiteMudam(aceite, { funcao: v.funcao, tarefas: v.tarefas, inicio: turno.inicio, fim: turno.fim,

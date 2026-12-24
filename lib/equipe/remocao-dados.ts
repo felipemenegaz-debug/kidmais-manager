@@ -3,18 +3,21 @@ import type { DbExecutor } from '../db/contracts';
 import { exigir } from '../festas/domain';
 import { revalidarTenant } from '../saas/provar-tenant';
 import { abrir, autorizar, evento, hash, MSG_TELA_ANTIGA_PRESTADOR, repeticao, type Contexto } from './service';
-import { FUSO, veValores } from './domain';
+import { eventoApp } from '../equipe-app/sessao';
+import { FUSO, janelaDaFesta, refDoSnapshot, veValores } from './domain';
 import { aceitesInstalados, revogarOfertasDoPrestador } from './aceite-vigencia';
 import { dadosJaRemovidos, MSG_JA_REMOVIDO } from './remocao-marcador';
-import { ANOS_DO_REGISTRO, limparDados, MOTIVO_REMOVIDO, NOME_REMOVIDO } from './remocao-dados-regra';
+import { ANOS_DO_REGISTRO, limparDados, MOTIVO_REMOVIDO, NOME_REMOVIDO, trabalhou } from './remocao-dados-regra';
 import { prestadorIdSchema, remocaoSchema } from './schema';
 
 /**
  * Remoção dos dados do profissional a pedido dele (D-EF-8). Só a Gestão, com confirmação na tela; não tem volta.
  * Ordem: sessão → tenant → capacidade → vagas da pessoa (por id) → cadastro → conferências → limpeza e evento no mesmo tx.
  * - Recusa quem ainda está escalado em festa que não terminou e quem ainda usa o aplicativo: isso se resolve antes, nas telas próprias.
- * - Convites abertos são revogados e as reservas, retiradas. Escalas, valores e o aceite (imutável, sem nome) continuam.
+ * - Convites e links do aplicativo ainda abertos são encerrados e as reservas, retiradas. Escalas, valores e o aceite (imutável, sem nome) continuam.
  * - O cadastro removido não volta a ser editado nem reativado (comandarPrestador): a mesma pessoa entra com um cadastro novo.
+ * - Vale também para o que for gravado depois: titularAberto (service.ts) devolve o nome trocado, a escala passada não vai para um turno
+ *   futuro e o histórico de festas (lib/equipe-app/historico.ts) não aceita texto novo.
  */
 const MSG_SO_GESTAO = 'Somente a Gestão remove os dados de um profissional.';
 const MSG_ESCALADO = 'Esta pessoa ainda está escalada em festa que não terminou. Troque ou retire a pessoa da escala antes de remover os dados.';
@@ -26,25 +29,49 @@ const existe = async (tx: DbExecutor, tabela: string) =>
 
 type Situacao = { removido: boolean; escalado: boolean; noAplicativo: boolean; nomeFicaAte: string | null };
 
+type EscalaLida = {
+  inicio: Date; fim: Date; entrou_em: Date; saiu_em: Date | null; cancelada_em: Date | null; valor_centavos: number | null;
+  tipo: string | null; avisado_em: Date | null; contestado: boolean;
+};
+/** As escalas da pessoa com o turno de cada uma: o do registro, o de antes da primeira mudança depois da saída ou o da vaga (como no histórico). */
+async function escalasDaPessoa(tx: DbExecutor, empresaId: string, prestadorId: string) {
+  const comFatos = await existe(tx, 'equipe_escala_fatos');
+  const turno = (lado: 'inicio' | 'fim') => `COALESCE(${comFatos ? `CASE WHEN h.tipo<>'RETIRADO' THEN h.turno_${lado} END,` : ''}(t.turno->>'${lado}')::timestamp AT TIME ZONE '${FUSO}',v.${lado})`;
+  return (await tx.query<EscalaLida>(`SELECT ${turno('inicio')} AS inicio,${turno('fim')} AS fim,d.inicio_vigencia AS entrou_em,d.fim_vigencia AS saiu_em,
+      LEAST(f.invalidada_em,CASE WHEN co.status='CANCELADO' THEN co.cancelado_em END) AS cancelada_em,d.valor_centavos::int AS valor_centavos,
+      ${comFatos ? "NULLIF(h.tipo,'RETIRADO') AS tipo,h.avisado_em,(h.contestado_em IS NOT NULL AND h.respondido_em IS NULL) AS contestado" : 'NULL::text AS tipo,NULL::timestamptz AS avisado_em,false AS contestado'}
+    FROM festa_designacoes d JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id JOIN festas f ON f.id=v.festa_id JOIN contratos co ON co.id=f.contrato_id
+      ${comFatos ? 'LEFT JOIN equipe_escala_fatos h ON h.designacao_id=d.id' : ''}
+      LEFT JOIN LATERAL (SELECT ev.dados->'antes'->'turno' AS turno FROM festa_equipe_eventos ev WHERE d.fim_vigencia IS NOT NULL AND ev.empresa_id=d.empresa_id AND ev.festa_id=v.festa_id
+        AND ev.vaga_id=d.vaga_id AND ev.tipo IN ('VAGA_ATUALIZADA','TURNO_REVISADO') AND ev.criado_em>=d.fim_vigencia ORDER BY ev.criado_em,ev.id LIMIT 1) t ON true
+    WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid`, [empresaId, prestadorId])).rows;
+}
+const instante = (d: Date | null) => d && new Date(d);
+
 async function situacao(tx: DbExecutor, empresaId: string, prestadorId: string): Promise<Situacao> {
-  const v = [empresaId, prestadorId];
-  const escalado = (await tx.query<{ ok: boolean }>(`SELECT EXISTS(SELECT 1 FROM festa_designacoes d
+  const v = [empresaId, prestadorId], agora = new Date((await tx.query<{ t: Date }>('SELECT clock_timestamp() AS t')).rows[0].t);
+  // Escalada: enquanto o turno dela OU a festa não terminou (quem sai mais cedo ainda está na festa em andamento).
+  const abertas = (await tx.query<{ fim: Date; evento: unknown }>(`SELECT v.fim,cv.snapshot->'evento' AS evento FROM festa_designacoes d
       JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
       JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
       JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
-    WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.fim_vigencia IS NULL AND v.fim>clock_timestamp()) AS ok`, v)).rows[0].ok;
-  // Trabalhou: seguia na escala quando o turno começou. Compensação combinada por dispensa também é pagamento a comprovar.
-  const comAceite = await aceitesInstalados(tx);
-  const ultima = (await tx.query<{ ate: string | null }>(`SELECT to_char(max(x.fim) AT TIME ZONE '${FUSO}' + make_interval(years => $3::int),'YYYY-MM-DD') AS ate FROM (
-      SELECT v.fim FROM festa_designacoes d JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id
-        WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND v.inicio<=clock_timestamp() AND (d.fim_vigencia IS NULL OR d.fim_vigencia>v.inicio)
-      ${comAceite ? `UNION ALL SELECT v.fim FROM festa_vaga_aceites a JOIN festa_vagas v ON v.empresa_id=a.empresa_id AND v.id=a.vaga_id
-        WHERE a.empresa_id=$1::uuid AND a.prestador_id=$2::uuid AND a.compensacao_centavos>0` : ''}
-    ) x WHERE x.fim + make_interval(years => $3::int) > clock_timestamp()`, [...v, ANOS_DO_REGISTRO])).rows[0].ate;
-  const noAplicativo = await existe(tx, 'equipe_pessoa_vinculos') && (await tx.query<{ ok: boolean }>(`SELECT
-      EXISTS(SELECT 1 FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL)
-      OR EXISTS(SELECT 1 FROM equipe_app_links WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL) AS ok`, v)).rows[0].ok;
-  return { removido: await dadosJaRemovidos(tx, empresaId, prestadorId), escalado, noAplicativo, nomeFicaAte: ultima };
+      LEFT JOIN contrato_fluxos cf ON cf.contrato_id=co.id LEFT JOIN contrato_versoes cv ON cv.id=cf.versao_vigente_id
+    WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.fim_vigencia IS NULL`, v)).rows;
+  const escalado = abertas.some(e => new Date(e.fim) > agora || (janelaDaFesta(refDoSnapshot({ evento: e.evento }))?.fim ?? agora) > agora);
+  const fins = (await escalasDaPessoa(tx, empresaId, prestadorId)).map(e => ({
+    inicio: new Date(e.inicio), fim: new Date(e.fim), entrouEm: new Date(e.entrou_em), saiuEm: instante(e.saiu_em), canceladaEm: instante(e.cancelada_em),
+    valorCentavos: e.valor_centavos, tipo: e.tipo, avisadoEm: instante(e.avisado_em), contestado: e.contestado,
+  })).filter(e => trabalhou(e, agora)).map(e => e.fim);
+  // Compensação combinada por dispensa também é pagamento a comprovar. O prazo é do turno aceito (termos imutáveis), não do atual.
+  if (await aceitesInstalados(tx)) fins.push(...(await tx.query<{ fim: string }>(`SELECT termos->>'fim' AS fim FROM festa_vaga_aceites
+    WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND compensacao_centavos>0`, v)).rows.map(a => new Date(a.fim)));
+  const ultimo = fins.length ? new Date(Math.max(...fins.map(Number))) : null;
+  const nomeFicaAte = ultimo && (await tx.query<{ ate: string | null }>(`SELECT CASE WHEN x.ate>$3::timestamptz AT TIME ZONE '${FUSO}' THEN to_char(x.ate,'YYYY-MM-DD') END AS ate
+    FROM (SELECT $1::timestamptz AT TIME ZONE '${FUSO}' + make_interval(years => $2::int) AS ate) x`, [ultimo, ANOS_DO_REGISTRO, agora])).rows[0].ate;
+  // Só o vínculo é acesso vivo. Link ainda não usado é encerrado junto com a remoção.
+  const noAplicativo = await existe(tx, 'equipe_pessoa_vinculos') && (await tx.query<{ ok: boolean }>(
+    'SELECT EXISTS(SELECT 1 FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL) AS ok', v)).rows[0].ok;
+  return { removido: await dadosJaRemovidos(tx, empresaId, prestadorId), escalado, noAplicativo, nomeFicaAte };
 }
 
 /** O que vai acontecer, para a tela mostrar antes de confirmar. */
@@ -74,10 +101,13 @@ async function limparHistoricos(tx: DbExecutor, empresaId: string, id: string, c
       if (r.mudou) await tx.query(`UPDATE ${tabela} SET dados=$3::jsonb WHERE id=$1::uuid AND empresa_id=$2::uuid`, [e.id, empresaId, JSON.stringify(r.dados)]);
       if (r.motivoAntes === null || !e.vaga_id) continue;
       const mesmo = [empresaId, e.vaga_id, r.motivoAntes, MOTIVO_REMOVIDO];
-      await tx.query('UPDATE festa_designacoes SET motivo_fim=$4 WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND motivo_fim=$3 AND prestador_id=$5::uuid', [...mesmo, id]);
+      // A justificativa da troca é copiada na escala de quem saiu, que pode ser a outra pessoa.
+      await tx.query('UPDATE festa_designacoes SET motivo_fim=$4 WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND motivo_fim=$3', mesmo);
       if (e.tipo === 'VAGA_ENCERRADA') await tx.query('UPDATE festa_vagas SET encerrada_motivo=$4 WHERE empresa_id=$1::uuid AND id=$2::uuid AND encerrada_motivo=$3', mesmo);
     }
   }
+  // O valor padrão também fica nos eventos do cadastro (padraoAntes, padraoNovo). Os valores combinados são de outros tipos de evento.
+  await tx.query("UPDATE festa_equipe_eventos SET valores=NULL WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND tipo IN ('PRESTADOR_CRIADO','PRESTADOR_ATUALIZADO') AND valores IS NOT NULL", [empresaId, id]);
   if (await existe(tx, 'equipe_escala_fatos')) {
     await tx.query(`UPDATE equipe_escala_fatos SET observacao=NULL,contestacao=CASE WHEN contestacao IS NULL THEN NULL ELSE $3 END,resposta=CASE WHEN resposta IS NULL THEN NULL ELSE $3 END
       WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid`, [empresaId, id, MOTIVO_REMOVIDO]);
@@ -96,6 +126,15 @@ async function retirarReservas(tx: DbExecutor, e: { empresaId: string; prestador
     VALUES($1,$2,$3,$4,$5,'RESERVA_REMOVIDA','PAINEL',$6,$7::jsonb,$8::timestamptz)`,
   [e.empresaId, r.festa_id, r.vaga_id, r.id, e.prestadorId, e.usuarioId, JSON.stringify({ nome: NOME_REMOVIDO }), r.em]);
   return linhas.length;
+}
+
+/** Link do aplicativo ainda não usado: deixa de valer com a remoção. O cadastro já está travado, na ordem de quem emite e de quem ativa. */
+async function encerrarLinks(tx: DbExecutor, e: { empresaId: string; prestadorId: string; usuarioId: string }) {
+  if (!(await existe(tx, 'equipe_app_links'))) return;
+  const motivo = 'ENCERRADO_PELO_BUFFET';
+  const linhas = (await tx.query<{ id: string }>(`UPDATE equipe_app_links SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
+    WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING id`, [e.empresaId, e.prestadorId, e.usuarioId, motivo])).rows;
+  for (const l of linhas) await eventoApp(tx, { origem: 'PAINEL', ...e, linkId: l.id, tipo: 'LINK_ENCERRADO', dados: { motivo } });
 }
 
 export async function removerDados(prestadorId: string, raw: unknown, ctx: Contexto) {
@@ -125,6 +164,7 @@ export async function removerDados(prestadorId: string, raw: unknown, ctx: Conte
     exigir(!st.noAplicativo, MSG_NO_APLICATIVO);
     exigir(st.nomeFicaAte === i.nomeFicaAte, MSG_MUDOU);
     const reservasRetiradas = comConvites ? await retirarReservas(tx, { empresaId, prestadorId: id, usuarioId, vagas }) : 0;
+    await encerrarLinks(tx, { empresaId, prestadorId: id, usuarioId });
     await limparHistoricos(tx, empresaId, id, comConvites);
     const novo = (await tx.query<{ revisao: number }>(`UPDATE prestadores SET nome=CASE WHEN $3 THEN nome ELSE $4 END,telefone=NULL,funcoes='{}'::text[],valor_padrao_centavos=NULL,
       ativo=false,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1::uuid AND empresa_id=$2::uuid RETURNING revisao`, [id, empresaId, st.nomeFicaAte !== null, NOME_REMOVIDO])).rows[0];

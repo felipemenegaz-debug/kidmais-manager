@@ -1,18 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { limparDados, MOTIVO_REMOVIDO, NOME_REMOVIDO } from "./remocao-dados-regra.ts";
+import { limparDados, MOTIVO_REMOVIDO, NOME_REMOVIDO, trabalhou, type EscalaDoPrazo } from "./remocao-dados-regra.ts";
 
 const ANA = "00000000-0000-4000-8000-0000000000a1", BIA = "00000000-0000-4000-8000-0000000000b1";
 
-test("troca: sai o nome e o motivo de quem saiu; o nome de quem entrou fica", () => {
+test("troca: sai o nome e o motivo de quem saiu; o nome da outra pessoa fica", () => {
   const dados = { de: { prestadorId: ANA, nome: "Ana" }, para: { prestadorId: BIA, nome: "Bia" }, motivo: "Ana ficou doente", avisos: [], resultado: { vagaId: "v" } };
   const r = limparDados("TITULAR_TROCADO", dados, ANA, false);
   assert.deepEqual(r.dados, { ...dados, de: { prestadorId: ANA, nome: NOME_REMOVIDO }, motivo: MOTIVO_REMOVIDO });
   assert.equal(r.motivoAntes, "Ana ficou doente");
-  // Quem entrou pede a remoção: o motivo é sobre a outra pessoa e não muda.
-  const b = limparDados("TITULAR_TROCADO", dados, BIA, true);
-  assert.deepEqual(b.dados, { ...dados, para: { prestadorId: BIA, nome: NOME_REMOVIDO } });
-  assert.equal(b.motivoAntes, null);
+  // Quem entrou pede a remoção: a frase pode falar dela ("Bia cobriu o turno") e também sai; o nome da outra pessoa fica.
+  const b = limparDados("TITULAR_TROCADO", { ...dados, motivo: "Bia cobriu o turno" }, BIA, true);
+  assert.deepEqual(b.dados, { ...dados, para: { prestadorId: BIA, nome: NOME_REMOVIDO }, motivo: MOTIVO_REMOVIDO });
+  assert.equal(b.motivoAntes, "Bia cobriu o turno");
 });
 
 test("vaga encerrada, retirada e titular encerrado: nome em qualquer nível; motivo do sistema fica", () => {
@@ -31,4 +31,19 @@ test("cadastro e convite: nome e funções saem; evento de outra pessoa não mud
   assert.equal(limparDados("OFERTA_CRIADA", convite.dados, ANA, true).mudou, false);
   assert.equal(limparDados("RESERVA_REORDENADA", { antes: [ANA, BIA], depois: [BIA, ANA] }, ANA, false).mudou, false);
   assert.equal(limparDados("OFERTA_CRIADA", { nome: "Bia" }, ANA, false).mudou, false);
+});
+
+test("trabalhou: só quem esteve no turno mantém o nome; na dúvida, o registro fica", () => {
+  const h = (n: number) => new Date(Date.UTC(2026, 11, 10, n)), agora = h(20);
+  const e = (x: Partial<EscalaDoPrazo> = {}): EscalaDoPrazo => ({ inicio: h(12), fim: h(16), entrouEm: h(1), saiuEm: null, canceladaEm: null, valorCentavos: null, tipo: null, avisadoEm: null, contestado: false, ...x });
+  const casos: [string, Partial<EscalaDoPrazo>, boolean][] = [
+    ["seguiu até o fim", {}, true], ["turno futuro", { inicio: h(21), fim: h(23) }, false],
+    ["saiu antes", { saiuEm: h(11) }, false], ["saiu no meio", { saiuEm: h(14) }, true], ["saiu depois, a vaga mudou", { saiuEm: h(18) }, true],
+    ["faltou", { tipo: "FALTA_SEM_AVISO" }, false], ["falta contestada", { tipo: "FALTA_SEM_AVISO", contestado: true }, true],
+    ["motivo aceito, não foi", { tipo: "MOTIVO_ACEITO" }, false], ["motivo aceito no meio", { tipo: "MOTIVO_ACEITO", saiuEm: h(14) }, true],
+    ["desistiu antes", { tipo: "DESISTIU", avisadoEm: h(10) }, false], ["dispensada no meio", { tipo: "DISPENSADO_PELO_BUFFET", avisadoEm: h(13) }, true],
+    ["festa cancelada antes", { canceladaEm: h(5) }, false], ["cancelada depois do turno", { canceladaEm: h(18) }, true],
+    ["escalada só depois do fim, sem valor", { entrouEm: h(17) }, false], ["escalada depois, com valor combinado", { entrouEm: h(17), valorCentavos: 100 }, true], ["escalada depois e o buffet diz que cumpriu", { entrouEm: h(17), tipo: "CUMPRIU" }, true],
+  ];
+  for (const [nome, x, esperado] of casos) assert.equal(trabalhou(e(x), agora), esperado, nome);
 });

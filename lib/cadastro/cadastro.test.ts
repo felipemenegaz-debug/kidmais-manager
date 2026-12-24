@@ -654,6 +654,7 @@ test('Aviso de privacidade 2026-12-24 (D-EF-8): profissionais que trabalham nas 
     const secao = p.secoes.find((s) => s.id === 'profissionais')!.paragrafos.join('\n');
     // A regra aprovada por Felipe em 24/12/2026: 5 anos, 12 meses, quem atende e o que fica do pagamento.
     for (const trecho of ['guardados por 5 anos, contados da última festa trabalhada naquele buffet', 'eliminados 12 meses depois do último convite', 'fale com a Gestão do buffet que cadastrou você',
+        'aceitou um convite com compensação por dispensa combinada e não chegou a trabalhar, o mesmo prazo conta da data daquela festa', 'nem tem compensação combinada, o nome também sai na hora',
         'ficam guardados só para comprovar o pagamento, até o fim dos 5 anos']) assert.ok(secao.includes(trecho), trecho);
     assert.ok(p.secoes.find((s) => s.id === 'retencao')!.tabela!.linhas.some((l) => l[0].startsWith('Profissionais que trabalham nas festas (')), 'linha da retenção');
     assert.ok(readFileSync('app/acesso/equipe/page.tsx', 'utf8').includes('href="/privacidade#profissionais"'), 'a página do convite leva à seção');

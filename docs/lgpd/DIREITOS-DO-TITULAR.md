@@ -55,6 +55,7 @@ Objetivo: não entregar dado de uma pessoa a outra, sem burocracia desnecessári
 |---|---|
 | Usuário da plataforma escrevendo do e-mail da própria conta | Basta o e-mail coincidir com o da conta. Responder só para esse e-mail |
 | Cliente de um buffet | Dois dados que já constam no cadastro, sem enviá-los de volta (ex.: data da festa e nome do aniversariante; ou os 4 últimos dígitos do telefone). Também vale a mensagem do próprio WhatsApp cadastrado |
+| Profissional que trabalha nas festas de um buffet | O buffet é o controlador: encaminhar à Gestão dele (M3 e M3b), que confirma pelo telefone do cadastro ou por uma festa em que a pessoa trabalhou |
 | Responsável por criança | Conferir que é o responsável cadastrado pelo buffet para aquela festa |
 | Procurador ou advogado | Procuração ou poderes comprovados |
 | Não foi possível confirmar | Não entregar dados. Responder com o modelo M9, explicando o que falta |
@@ -85,6 +86,7 @@ Nas respostas, mascarar o CPF (`***.456.789-**`) e nunca enviar dados a um ender
 | Valores a receber | Assinatura → "Contas a receber (CSV)" | idem |
 | Contrato | PDF do contrato, um por vez | `app/api/admin/contratos/pdf/route.ts` |
 | Festa, aniversariante, convites, convidados | Telas da festa e do convite (sem exportação própria) | — |
+| Profissional que trabalha nas festas (cadastro, escalas, convites, valores e histórico) | Equipes → Profissionais: abrir a ficha da pessoa ("Mostrar inativos" inclui os inativos). As escalas e os valores aparecem na aba Equipe de cada festa. Sem exportação própria | `components/equipes/Profissionais.tsx`; `lib/equipe/service.ts` |
 | Conversa do WhatsApp | Atendimento → Privacidade: busca exata pelo número completo; o conteúdo é lido na tela do atendimento | `app/admin/atendimento/privacidade/page.tsx`; `lib/whatsapp/atendimento/privacidade.ts` |
 | Marketing (descadastro e autorizações por número) | Ficha do cliente no Marketing | `lib/marketing/automacoes/preferencias.ts` |
 | Autorização de IA do convite | Editor do convite (resumo da autorização) | `lib/convites/consentimento.ts` |
@@ -95,6 +97,7 @@ Para a **declaração completa**, juntar: os dados encontrados; a origem (quem c
 ### 6.2 Correção
 
 - Cliente: `/clientes/[id]/editar` (PATCH auditado).
+- Profissional: ficha em Equipes → Profissionais, "Alterar dados".
 - Usuário: tela de perfil `/admin/perfil`.
 - Dados da empresa: painel do desenvolvedor (`lib/desenvolvedor/empresas.ts`).
 
@@ -106,6 +109,7 @@ Para a **declaração completa**, juntar: os dados encontrados; a origem (quem c
 | Arquivo enviado pelo WhatsApp | Revogar link ou trocar link | Cópias que o titular, outros destinatários ou o provedor já receberam não são alcançadas. Quando cabível, encaminhar a solicitação aos destinatários (Aviso) |
 | Cliente do buffet | **Só inativação** (lixeira) | `lib/clientes/services/lixeira.ts`. **Eliminação ou anonimização completa não existe**: registrar o pedido, inativar, retirar pelo formulário de edição os campos opcionais desnecessários (ex.: observações) e informar ao titular o que fica guardado e por quê (contrato e obrigação fiscal), com o prazo da tabela de retenção |
 | Alergias e observações de saúde | A **empresa cliente** apaga a qualquer momento no cadastro da festa | Prazo preferencial: 30 dias após a festa, por ação da empresa. A Demerzel Labs não elimina automaticamente; orienta a revisão (Aviso, "Dados dos clientes do buffet") |
+| Profissional que trabalha nas festas | **Remoção a pedido** na ficha, "Remover dados a pedido" (só a Gestão do buffet; não tem volta) | Antes, retirar a pessoa das escalas que não terminaram e encerrar o acesso dela ao aplicativo. Saem telefone, funções, valor padrão, o nome nos históricos e os textos escritos nos eventos dela. De quem trabalhou ou tem compensação combinada, o nome fica no cadastro até 5 anos depois da última festa, só para comprovar o pagamento. A remoção não procura o nome em texto livre de outro lugar (tarefas da vaga, evento só de outra pessoa): perguntar à Gestão e corrigir à mão. A conta que a própria pessoa criou no aplicativo é outro cadastro |
 | Autorização de IA do convite | Revogar no editor (vale para usos futuros) ou pelo canal oficial | `lib/convites/service.ts`; `lib/convites/consentimento.ts` |
 | Documentos importados por IA | Pedido pelo canal oficial | A importação por IA não está disponível às empresas; pedidos de eliminação de documentos já importados são atendidos pelo canal (Aviso) |
 | Conta de usuário | Desativar o acesso pelo perfil da equipe ou pelo painel | Não há exclusão de conta. Registros de acesso (6 meses) e auditoria (12 meses) seguem a tabela de retenção |

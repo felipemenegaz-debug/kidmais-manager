@@ -4,6 +4,7 @@ import type { DbExecutor } from '../db/contracts';
 import { exigir } from '../festas/domain';
 import { revalidarTenant } from '../saas/provar-tenant';
 import { localSaoPaulo, mudancas, refDoSnapshot } from '../equipe/domain';
+import { dadosJaRemovidos, MSG_JA_REMOVIDO } from '../equipe/remocao-marcador';
 import { abrir, autorizar, capacidades, COLUNAS_VAGA, refDaVaga, schemaInstalado, type Contexto, type VagaLinha } from '../equipe/service';
 import { desdeQuando, naJanela, notaDe, pontosDa, situacaoDa, TIPOS, type EscalaDaNota, type Lado, type Tipo } from './nota';
 import type { AcaoDoRegistro } from './historico-texto';
@@ -20,7 +21,7 @@ import { letras } from './textos';
  * A nota de cada lado sai só das escalas daquele buffet: enquanto a rede não abre, ninguém vê a nota formada em outro lugar.
  * O registro contestado só volta à nota com resposta: corrigir sem mudar o que aconteceu, ou retirar e registrar igual, traz a contestação de
  * volta. Os dois lados veem todas as versões do registro.
- * Travas do painel: empresa → escala. Do aplicativo: empresa → cadastro → pessoa → sessão → escala. Nada aqui muda a escala nem a vaga.
+ * Travas do painel: empresa → cadastro → escala. Do aplicativo: empresa → cadastro → pessoa → sessão → escala. Nada aqui muda a escala nem a vaga.
  */
 const texto = z.string().max(600);
 const comandoSchema = z.discriminatedUnion('acao', [
@@ -153,7 +154,8 @@ async function naFicha(tx: DbExecutor, empresaId: string, id: string, podeOperar
   exigir(tipo === 'PESSOA' || linhas.length, 'Profissional não encontrado.', 404);
   if (!instalado) return { disponivel: false as const };
   const agora = await relogio(tx), usaOApp = !!(await tx.query(`SELECT 1 FROM ${VINCULOS_DA_SESSAO} WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, id])).rowCount;
-  return { disponivel: true as const, podeOperar, usaOApp, ...await historico(tx, linhas, 'BUFFET', agora, paginas) };
+  // Dados removidos a pedido (D-EF-8): o histórico fica para consulta, sem registro nem texto novo.
+  return { disponivel: true as const, podeOperar: podeOperar && !(await dadosJaRemovidos(tx, empresaId, id)), usaOApp, ...await historico(tx, linhas, 'BUFFET', agora, paginas) };
 }
 
 /** Nota do buffet e a de cada profissional, para a lista. */
@@ -247,6 +249,9 @@ export async function comandarHistorico(prestadorId: string, raw: unknown, ctx: 
     exigir(await historicoInstalado(tx), MSG_INDISPONIVEL, 503);
     const empresaId = tenant.empresaComprovada;
     exigir((await tx.query("SELECT 1 FROM festa_designacoes d WHERE d.id=$1::uuid AND d.empresa_id=$2::uuid AND d.prestador_id=$3::uuid", [i.escalaId, empresaId, id])).rowCount, 'Festa não encontrada.', 404);
+    // Com o cadastro preso, a remoção dos dados espera este comando ou já valeu: nenhum texto volta depois dela.
+    await tx.query('SELECT 1 FROM prestadores WHERE empresa_id=$1::uuid AND id=$2::uuid FOR SHARE', [empresaId, id]);
+    exigir(!(await dadosJaRemovidos(tx, empresaId, id)), MSG_JA_REMOVIDO);
     await aplicar(tx, await prenderEscala(tx, i.escalaId), i, { lado: 'BUFFET', usuarioId: s.usuario_id, pessoaId: null });
     const r = await naFicha(tx, empresaId, id, true, paginas);
     await revalidarTenant(tx, tenant);

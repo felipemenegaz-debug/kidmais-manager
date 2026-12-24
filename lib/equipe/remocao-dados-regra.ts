@@ -11,6 +11,29 @@ export const MOTIVO_REMOVIDO = 'Texto removido a pedido do profissional.';
 
 /** Eventos da equipe em que `motivo` foi escrito por alguém do buffet. Nos demais o motivo é texto fixo do sistema. */
 const MOTIVO_ESCRITO = new Set(['TITULAR_TROCADO', 'TITULAR_REMOVIDO', 'VAGA_ENCERRADA']);
+/** Uma escala da pessoa com o turno que valia para ela (não o de hoje, se a vaga mudou depois que ela saiu). */
+export type EscalaDoPrazo = {
+  inicio: Date; fim: Date; entrouEm: Date; saiuEm: Date | null; canceladaEm: Date | null; valorCentavos: number | null;
+  tipo: string | null; avisadoEm: Date | null; contestado: boolean;
+};
+/**
+ * Há trabalho a comprovar nesta escala? Quem faltou, desistiu ou foi dispensado antes do turno, ou teve a festa cancelada antes, não
+ * trabalhou. Na dúvida o registro fica (apagar não tem volta): fato contestado sem resposta, saída no meio do turno e quem foi escalado
+ * só depois do fim, mas com valor combinado (é assim que o buffet anota quem cobriu de última hora).
+ */
+export function trabalhou(e: EscalaDoPrazo, agora: Date) {
+  if (e.inicio > agora) return false;
+  if (e.tipo === 'CUMPRIU') return true;
+  if (e.canceladaEm && e.canceladaEm <= e.inicio) return false;
+  if (e.saiuEm && e.saiuEm <= e.inicio) return false;
+  if (!e.contestado) {
+    if (e.tipo === 'FALTA_SEM_AVISO') return false;
+    if (e.tipo === 'MOTIVO_ACEITO' && (!e.saiuEm || e.saiuEm >= e.fim)) return false;
+    if ((e.tipo === 'DESISTIU' || e.tipo === 'DISPENSADO_PELO_BUFFET') && e.avisadoEm && e.avisadoEm <= e.inicio) return false;
+  }
+  return e.entrouEm < e.fim || (e.valorCentavos ?? 0) > 0;
+}
+
 const objeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function trocarNomes(v: unknown, prestadorId: string): unknown {
@@ -22,8 +45,9 @@ function trocarNomes(v: unknown, prestadorId: string): unknown {
 }
 
 /**
- * Devolve os `dados` do evento sem a identificação da pessoa. `motivoAntes` só vem quando havia motivo escrito à mão sobre ELA (é
- * ela quem saiu da vaga), para o chamador trocar o mesmo texto na escala. O que é de outra pessoa no mesmo evento não muda.
+ * Devolve os `dados` do evento sem a identificação da pessoa. `motivoAntes` só vem quando havia motivo escrito à mão num evento de que
+ * ela participa: na troca, o texto pode falar de quem saiu ou de quem entrou. O chamador troca o mesmo texto na escala. O nome das
+ * outras pessoas, no mesmo evento, não muda.
  */
 export function limparDados(tipo: string, dados: Record<string, unknown>, prestadorId: string, eventoDela: boolean) {
   const novo = trocarNomes(dados, prestadorId) as Record<string, unknown>;
@@ -36,8 +60,8 @@ export function limparDados(tipo: string, dados: Record<string, unknown>, presta
       novo[lado] = resto;
     }
   }
-  const saiu = [novo.de, novo.titular].some(x => objeto(x) && x.prestadorId === prestadorId);
-  const motivoAntes = MOTIVO_ESCRITO.has(tipo) && saiu && typeof novo.motivo === 'string' && novo.motivo !== MOTIVO_REMOVIDO ? novo.motivo : null;
+  const participa = [novo.de, novo.para, novo.titular].some(x => objeto(x) && x.prestadorId === prestadorId);
+  const motivoAntes = MOTIVO_ESCRITO.has(tipo) && participa && typeof novo.motivo === 'string' && novo.motivo !== MOTIVO_REMOVIDO ? novo.motivo : null;
   if (motivoAntes !== null) novo.motivo = MOTIVO_REMOVIDO;
   return { dados: novo, motivoAntes, mudou: JSON.stringify(novo) !== JSON.stringify(dados) };
 }
