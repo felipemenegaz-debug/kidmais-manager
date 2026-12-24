@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { limparDados, MOTIVO_REMOVIDO, NOME_REMOVIDO, trabalhou, type EscalaDoPrazo } from "./remocao-dados-regra.ts";
+import { escalaNaoTerminou, limparDados, MOTIVO_REMOVIDO, NOME_REMOVIDO, trabalhou, type EscalaDoPrazo } from "./remocao-dados-regra.ts";
 
 const ANA = "00000000-0000-4000-8000-0000000000a1", BIA = "00000000-0000-4000-8000-0000000000b1";
 
@@ -31,7 +31,12 @@ test("cadastro e convite: nome e funções saem; evento de outra pessoa não mud
   assert.equal(limparDados("OFERTA_CRIADA", convite.dados, ANA, true).mudou, false);
   assert.equal(limparDados("RESERVA_REORDENADA", { antes: [ANA, BIA], depois: [BIA, ANA] }, ANA, false).mudou, false);
   assert.equal(limparDados("OFERTA_CRIADA", { nome: "Bia" }, ANA, false).mudou, false);
-  assert.deepEqual(limparDados("OFERTA_REVOGADA", { nome: "Ana", motivo: "Ana pediu para sair" }, ANA, true).dados, { nome: NOME_REMOVIDO, motivo: MOTIVO_REMOVIDO });
+  // Só a revogação à mão tem texto livre: vale pela origem, não pelas palavras.
+  const comando = { vagaId: "v", ofertaId: "o" };
+  for (const motivo of ["Ana pediu para sair", "Contratação cancelada a pedido de Ana", "Contratação cancelada: Ana"])
+    assert.deepEqual(limparDados("OFERTA_REVOGADA", { nome: "Ana", motivo, resultado: comando }, ANA, true).dados, { nome: NOME_REMOVIDO, motivo: MOTIVO_REMOVIDO, resultado: comando });
+  for (const dados of [{ motivo: "O profissional foi inativado." }, { motivo: "A pessoa foi escalada direto nesta função.", resultado: { ...comando, encerrada: true } }])
+    assert.equal(limparDados("OFERTA_REVOGADA", dados, ANA, true).mudou, false);
 });
 
 test("trabalhou: só quem esteve no turno mantém o nome; na dúvida, o registro fica", () => {
@@ -48,4 +53,16 @@ test("trabalhou: só quem esteve no turno mantém o nome; na dúvida, o registro
     ["escalada só depois do fim, sem valor", { entrouEm: h(17) }, false], ["escalada depois, com valor combinado", { entrouEm: h(17), comValor: true }, true], ["escalada depois e o buffet diz que cumpriu", { entrouEm: h(17), tipo: "CUMPRIU" }, true],
   ];
   for (const [nome, x, esperado] of casos) assert.equal(trabalhou(e(x), agora), esperado, nome);
+});
+
+test("escala aberta: festa sem horário no contrato vai até o fim do dia de São Paulo", () => {
+  const turno = new Date("2026-12-20T13:00:00Z"), semHorario = { data: "2026-12-20" };
+  assert.equal(escalaNaoTerminou(turno, semHorario, new Date("2026-12-20T12:59:00Z")), true, "turno em andamento");
+  assert.equal(escalaNaoTerminou(turno, semHorario, new Date("2026-12-20T13:01:00Z")), true, "turno acabou, festa não");
+  assert.equal(escalaNaoTerminou(turno, semHorario, new Date("2026-12-21T02:59:58Z")), true, "último instante do dia");
+  assert.equal(escalaNaoTerminou(turno, semHorario, new Date("2026-12-21T03:00:00Z")), false, "dia seguinte");
+  const comHorario = { data: "2026-12-20", horarioInicio: "10:00", horarioFim: "14:00" };
+  assert.equal(escalaNaoTerminou(turno, comHorario, new Date("2026-12-20T16:59:00Z")), true);
+  assert.equal(escalaNaoTerminou(turno, comHorario, new Date("2026-12-20T17:00:00Z")), false);
+  assert.equal(escalaNaoTerminou(turno, null, new Date("2026-12-20T13:01:00Z")), false);
 });

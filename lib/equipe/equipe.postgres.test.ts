@@ -888,19 +888,37 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       const vk = (await cmd(k.festaId, { acao: "criar_vaga", versaoId: k.versao, funcao: "Monitor", data: k.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
       await cmd(k.festaId, { acao: "designar", versaoId: k.versao, vagaId: vk, revisao: vaga(await ler(k.festaId), vk).revisao, prestadorId: zoe, confirmarAvisos: true });
       const cancelamento = exigirCjs(resolve(raiz, "lib/contratos/services/equipe-cancelamento.service.ts")) as { encerrarEquipeDoContrato(tx: unknown, empresaId: string, contratoId: string, usuarioId: string, motivo: string): Promise<unknown> };
-      await emTx(async () => {
+      const cancelarCom = (contrato: string, motivo: string) => emTx(async () => {
         await c3.query("SET LOCAL session_replication_role = replica");
-        await c3.query("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1::uuid", [k.contrato]);
+        await c3.query("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1::uuid", [contrato]);
         await c3.query("SET LOCAL session_replication_role = origin");
-        await cancelamento.encerrarEquipeDoContrato(c3, A, k.contrato, gA.u, "Zoe Cancelada Sintética ficou doente");
+        await cancelamento.encerrarEquipeDoContrato(c3, A, contrato, gA.u, motivo);
       });
+      // Outra pessoa retirada à mão antes, com o texto igual ao do cancelamento: o histórico dela não muda.
+      const lui = (await novoPrestador({ nome: "Lui Outro Sintético" })).prestadorId, texto = "Contratação cancelada: Zoe Cancelada Sintética ficou doente";
+      const vl = (await cmd(k.festaId, { acao: "criar_vaga", versaoId: k.versao, funcao: "Garçom", data: k.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      const noL = async (corpo: R) => cmd(k.festaId, { versaoId: k.versao, vagaId: vl, revisao: vaga(await ler(k.festaId), vl).revisao, ...corpo });
+      await noL({ acao: "designar", prestadorId: lui, confirmarAvisos: true }); await noL({ acao: "remover_titular", motivo: texto });
+      await cancelarCom(k.contrato, "Zoe Cancelada Sintética ficou doente");
       assert.equal(await rastro("Zoe Cancelada") >= 3, true);
       await remover(zoe, await visto(zoe));
-      assert.equal(await rastro("Zoe Cancelada"), 0);
-      assert.equal(vaga(await ler(k.festaId), vk).historico[0].motivoFim, "Contratação cancelada. Texto removido a pedido do profissional.");
+      const FIXO = "Contratação cancelada. Texto removido a pedido do profissional.";
+      assert.equal(vaga(await ler(k.festaId), vk).historico[0].motivoFim, FIXO);
+      assert.equal(vaga(await ler(k.festaId), vl).historico[0].motivoFim, texto, "a escala de outra pessoa, encerrada à mão, não muda");
+      assert.equal((await um("SELECT encerrada_motivo AS m FROM festa_vagas WHERE id=$1::uuid", [vl])).m, FIXO, "a vaga foi encerrada pelo cancelamento");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_eventos WHERE festa_id=$1::uuid AND tipo='EQUIPE_ENCERRADA_CANCELAMENTO' AND dados->>'motivo'=$2", [k.festaId, FIXO])).n), 1);
 
-      // Festa de hoje sem horário no contrato: vai até o fim do dia, mesmo com o turno dela terminado.
-      const hoje = (await um("SELECT to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS d")).d, sem = await festaFormal(A, "", "", hoje);
+      // Remoção primeiro, cancelamento depois: a festa passou, a pessoa seguia titular, e o motivo novo não volta para a equipe.
+      const teo = (await novoPrestador({ nome: "Teo Depois Sintético" })).prestadorId, k2 = await festaFormal(A, "15:00", "19:00", "2026-01-10");
+      const vt = (await cmd(k2.festaId, { acao: "criar_vaga", versaoId: k2.versao, funcao: "Monitor", data: k2.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      await cmd(k2.festaId, { acao: "designar", versaoId: k2.versao, vagaId: vt, revisao: vaga(await ler(k2.festaId), vt).revisao, prestadorId: teo, valorCentavos: 100, confirmarAvisos: true });
+      await remover(teo, await visto(teo));
+      await cancelarCom(k2.contrato, "Teo Depois Sintético ficou doente");
+      assert.equal(await rastro("Teo Depois"), 0);
+      assert.equal(vaga(await ler(k2.festaId), vt).historico[0].motivoFim, FIXO);
+
+      // Festa sem horário no contrato que ainda não terminou, com o turno dela já terminado. É de amanhã para o teste não depender da hora.
+      const hoje = (await um("SELECT to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo'+interval '1 day','YYYY-MM-DD') AS d")).d, sem = await festaFormal(A, "", "", hoje);
       const vs = (await cmd(sem.festaId, { acao: "criar_vaga", versaoId: sem.versao, funcao: "Monitor", data: hoje, horaInicio: "08:00", horaFim: "10:00", confirmarAvisos: true }) as { vagaId: string }).vagaId;
       const gui = (await novoPrestador({ nome: "Gui Sem Horário Sintético" })).prestadorId;
       await cmd(sem.festaId, { acao: "designar", versaoId: sem.versao, vagaId: vs, revisao: vaga(await ler(sem.festaId), vs).revisao, prestadorId: gui, confirmarAvisos: true });

@@ -1401,7 +1401,11 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       const p = await festaFormal(A), v = await novaVaga(p), v2 = await novaVaga(p);
       const gil = await prestador("Gil Convidado Sintético", gA, "61900007002"), noe = await prestador("Noé Fica Sintético");
       const antes = await oferta(p, v, await reservaAprovada(p, v, gil));
-      await cmd(p, { acao: "revogar_oferta", vagaId: v, ofertaId: antes.ofertaId, motivo: "Gil Convidado Sintético pediu para sair" });
+      await cmd(p, { acao: "revogar_oferta", vagaId: v, ofertaId: antes.ofertaId, motivo: "Contratação cancelada a pedido de Gil Convidado Sintético" });
+      // Revogada à mão com texto igual ao da outra pessoa, e uma revogação automática: só muda a dela, escrita à mão.
+      const igual = "Contratação cancelada: mudança de agenda", v4 = await novaVaga(p), v5 = await novaVaga(p);
+      const dela = await oferta(p, v4, await reservaAprovada(p, v4, gil)), doNoe = await oferta(p, v5, await reservaAprovada(p, v5, noe));
+      for (const [vg, of] of [[v4, dela], [v5, doNoe]] as const) await cmd(p, { acao: "revogar_oferta", vagaId: vg, ofertaId: of.ofertaId, motivo: igual });
       const o = await oferta(p, v2, await reservaAprovada(p, v2, gil));
       await cmd(p, { acao: "adicionar_reserva", vagaId: v, prestadorId: noe }); 
       assert.ok(await rastro("Gil Convidado") > 0);
@@ -1411,7 +1415,9 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       assert.equal(await rastro("Gil Convidado"), 0); assert.ok(await rastro("Noé Fica") > 0);
       assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_reservas WHERE prestador_id = $1::uuid AND removida_em IS NULL", [gil])).n), 0, "fora das listas");
       assert.ok(!JSON.stringify(await ler(p)).includes("Gil Convidado"));
-      assert.equal((await um("SELECT motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [antes.ofertaId])).motivo_fim, "Texto removido a pedido do profissional.");
+      const motivos = async (id: string) => { const r = await um("SELECT o.motivo_fim AS na_oferta,(SELECT e.dados->>'motivo' FROM festa_equipe_convite_eventos e WHERE e.oferta_id=o.id AND e.tipo='OFERTA_REVOGADA') AS no_evento FROM festa_vaga_ofertas o WHERE o.id=$1::uuid", [id]); return [r.na_oferta, r.no_evento]; };
+      const REMOVIDO = "Texto removido a pedido do profissional.", INATIVADO = "O profissional foi inativado.";
+      assert.deepEqual(await Promise.all([antes, dela, doNoe, o].map((x) => motivos(x.ofertaId))), [[REMOVIDO, REMOVIDO], [REMOVIDO, REMOVIDO], [igual, igual], [INATIVADO, INATIVADO]]);
       // Aceitou com compensação combinada e saiu antes da festa: o nome fica para comprovar o que for devido.
       const p2 = await festaFormal(A), v3 = await novaVaga(p2), rita = await prestador("Rita Compensada Sintética"), o3 = await oferta(p2, v3, await reservaAprovada(p2, v3, rita));
       assert.equal((await publico({ acao: "aceitar", segredo: o3.segredo, termos: await termosDe(o3.segredo) })).situacao, "ACEITA");

@@ -1,4 +1,5 @@
 import type { DbExecutor } from '../db/contracts';
+import { SQL_DADOS_REMOVIDOS } from '../contratos/services/equipe-dados-removidos';
 import { NOME_REMOVIDO } from './remocao-dados-regra';
 
 /**
@@ -6,9 +7,7 @@ import { NOME_REMOVIDO } from './remocao-dados-regra';
  * remocao-dados.ts para o serviço da equipe e o aplicativo conferirem sem import circular.
  */
 export const MSG_JA_REMOVIDO = 'Os dados deste profissional já foram removidos a pedido. Para trabalhar de novo, faça um cadastro novo.';
-/** Para usar numa consulta com `prestadores p`. */
-export const SQL_DADOS_REMOVIDOS = `EXISTS(SELECT 1 FROM festa_equipe_eventos r WHERE r.empresa_id=p.empresa_id AND r.prestador_id=p.id
-  AND r.tipo='PRESTADOR_ATUALIZADO' AND r.dados->'remocao' IS NOT NULL)`;
+export { SQL_DADOS_REMOVIDOS };
 /**
  * Nome para históricos e convites: de quem teve os dados removidos, sai o nome trocado. O do cadastro, quando ainda existe, é só do
  * registro do pagamento, que a Gestão consulta na escala da festa e na ficha.

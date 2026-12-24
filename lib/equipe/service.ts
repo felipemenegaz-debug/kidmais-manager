@@ -646,7 +646,7 @@ export async function consultarPrestadores(ctx: Contexto, filtro: { busca?: stri
     const linhas = (await tx.query<PrestadorLinha & { removido: boolean }>(`SELECT ${COLUNAS_PRESTADOR},(NOT p.ativo AND ${SQL_DADOS_REMOVIDOS}) AS removido FROM prestadores p
       WHERE p.empresa_id=$1::uuid AND ($2::boolean OR p.ativo)
         AND ($3::text='' OR (p.nome ILIKE '%'||$3||'%' AND ($5::boolean OR p.ativo OR NOT ${SQL_DADOS_REMOVIDOS})) OR EXISTS(SELECT 1 FROM unnest(p.funcoes) f WHERE f ILIKE '%'||$3||'%') OR ($4::text<>'' AND p.telefone LIKE '%'||$4||'%'))
-      ORDER BY p.ativo DESC,p.nome,p.id LIMIT 200`, [tenant.empresaComprovada, !!filtro.incluirInativos, busca.replace(/[%_\\]/g, ''), digitos, gestao])).rows;
+      ORDER BY p.ativo DESC,CASE WHEN $5::boolean OR p.ativo OR NOT ${SQL_DADOS_REMOVIDOS} THEN p.nome ELSE '${NOME_REMOVIDO}' END,p.id LIMIT 200`, [tenant.empresaComprovada, !!filtro.incluirInativos, busca.replace(/[%_\\]/g, ''), digitos, gestao])).rows;
     await revalidarTenant(tx, tenant);
     return { total: linhas.length, podeOperar: caps.includes('FESTA_OPERAR'), veValores: gestao, prestadores: linhas.map(p => ({ ...prestadorSaida(p, gestao), ...(p.removido ? { dadosRemovidos: true, ...(gestao ? {} : { nome: NOME_REMOVIDO }) } : {}) })) };
   });

@@ -1,3 +1,6 @@
+import { MOTIVO_REMOVIDO } from '../contratos/services/equipe-dados-removidos.ts';
+import { estadoDerivado } from '../festas/domain.ts';
+
 /**
  * Regra da remoção de dados do profissional a pedido (D-EF-8, aprovada por Felipe em 24/12/2026), sem banco.
  *
@@ -7,11 +10,7 @@
  */
 export const ANOS_DO_REGISTRO = 5;
 export const NOME_REMOVIDO = 'Profissional removido';
-export const MOTIVO_REMOVIDO = 'Texto removido a pedido do profissional.';
-
-/** Cancelamento da contratação: o texto da Gestão vai junto para a equipe (lib/contratos/services/equipe-cancelamento.service.ts). */
-export const PREFIXO_CANCELADA = 'Contratação cancelada: ';
-export const MOTIVO_CANCELADA_REMOVIDO = `Contratação cancelada. ${MOTIVO_REMOVIDO}`;
+export { MOTIVO_REMOVIDO };
 
 /** Eventos da equipe em que `motivo` foi escrito por alguém do buffet. Nos demais o motivo é texto fixo do sistema. */
 const MOTIVO_ESCRITO = new Set(['TITULAR_TROCADO', 'TITULAR_REMOVIDO', 'VAGA_ENCERRADA']);
@@ -50,6 +49,18 @@ function trocarNomes(v: unknown, prestadorId: string): unknown {
 }
 
 /**
+ * Convite revogado à mão (`revogar_oferta`): só esse comando grava OFERTA_REVOGADA com `resultado` sem `encerrada`. O motivo é texto livre,
+ * seja qual for a frase. Nas outras revogações o motivo é um texto fixo do sistema, que fica, ou o do cancelamento da contratação.
+ */
+export const revogacaoManual = (tipo: string, dados: Record<string, unknown>) =>
+  tipo === 'OFERTA_REVOGADA' && typeof dados.motivo === 'string' && objeto(dados.resultado) && dados.resultado.encerrada !== true;
+
+/** A escala ainda vale: o turno dela OU a festa não terminou. O estado é o da tela Festas: sem horário no contrato, a festa vai até o fim do dia. */
+export function escalaNaoTerminou(fimDoTurno: Date, evento: { data?: string } | null, agora: Date) {
+  return fimDoTurno > agora || (!!evento?.data && estadoDerivado({ evento }, false, false, agora) !== 'REALIZADA');
+}
+
+/**
  * Devolve os `dados` do evento sem a identificação da pessoa. `motivoAntes` só vem quando havia motivo escrito à mão num evento de que
  * ela participa: na troca, o texto pode falar de quem saiu ou de quem entrou. O chamador troca o mesmo texto na escala de `quemSaiu`. O nome das
  * outras pessoas, no mesmo evento, não muda.
@@ -67,9 +78,9 @@ export function limparDados(tipo: string, dados: Record<string, unknown>, presta
   }
   const participa = [novo.de, novo.para, novo.titular].some(x => objeto(x) && x.prestadorId === prestadorId);
   const saida = [novo.de, novo.titular].find(objeto), quemSaiu = typeof saida?.prestadorId === 'string' ? saida.prestadorId : null;
-  // Convite revogado à mão: o motivo é livre e fica também na oferta. O do cancelamento da contratação é tratado à parte.
-  if (eventoDela && tipo === 'OFERTA_REVOGADA' && typeof novo.motivo === 'string' && !novo.motivo.startsWith('Contratação cancelada')) novo.motivo = MOTIVO_REMOVIDO;
+  const revogadoAMao = eventoDela && revogacaoManual(tipo, dados);
+  if (revogadoAMao) novo.motivo = MOTIVO_REMOVIDO;
   const motivoAntes = MOTIVO_ESCRITO.has(tipo) && participa && typeof novo.motivo === 'string' && novo.motivo !== MOTIVO_REMOVIDO ? novo.motivo : null;
   if (motivoAntes !== null) novo.motivo = MOTIVO_REMOVIDO;
-  return { dados: novo, motivoAntes, quemSaiu, mudou: JSON.stringify(novo) !== JSON.stringify(dados) };
+  return { dados: novo, motivoAntes, quemSaiu, revogadoAMao, mudou: JSON.stringify(novo) !== JSON.stringify(dados) };
 }

@@ -1,13 +1,14 @@
 import { withTransaction } from '../db/postgres';
 import type { DbExecutor } from '../db/contracts';
-import { estadoDerivado, exigir } from '../festas/domain';
+import { exigir } from '../festas/domain';
+import { MOTIVO_CANCELADA_REMOVIDO, PREFIXO_CANCELADA } from '../contratos/services/equipe-dados-removidos';
 import { revalidarTenant } from '../saas/provar-tenant';
 import { abrir, autorizar, evento, hash, MSG_TELA_ANTIGA_PRESTADOR, repeticao, type Contexto } from './service';
 import { eventoApp } from '../equipe-app/sessao';
 import { FUSO, veValores } from './domain';
 import { aceitesInstalados, revogarOfertasDoPrestador } from './aceite-vigencia';
 import { dadosJaRemovidos, MSG_JA_REMOVIDO } from './remocao-marcador';
-import { ANOS_DO_REGISTRO, limparDados, MOTIVO_CANCELADA_REMOVIDO, MOTIVO_REMOVIDO, NOME_REMOVIDO, PREFIXO_CANCELADA, trabalhou } from './remocao-dados-regra';
+import { ANOS_DO_REGISTRO, escalaNaoTerminou, limparDados, MOTIVO_REMOVIDO, NOME_REMOVIDO, trabalhou } from './remocao-dados-regra';
 import { prestadorIdSchema, remocaoSchema } from './schema';
 
 /**
@@ -57,8 +58,7 @@ async function situacao(tx: DbExecutor, empresaId: string, prestadorId: string):
       JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
       LEFT JOIN contrato_fluxos cf ON cf.contrato_id=co.id LEFT JOIN contrato_versoes cv ON cv.id=cf.versao_vigente_id
     WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.fim_vigencia IS NULL`, v)).rows;
-  // O estado é o mesmo da tela Festas: sem horário no contrato, a festa vai até o fim do dia.
-  const escalado = abertas.some(e => new Date(e.fim) > agora || (!!e.evento?.data && estadoDerivado({ evento: e.evento }, false, false, agora) !== 'REALIZADA'));
+  const escalado = abertas.some(e => escalaNaoTerminou(new Date(e.fim), e.evento, agora));
   const fins = (await escalasDaPessoa(tx, empresaId, prestadorId)).map(e => ({
     inicio: new Date(e.inicio), fim: new Date(e.fim), entrouEm: new Date(e.entrou_em), saiuEm: instante(e.saiu_em), canceladaEm: instante(e.cancelada_em),
     comValor: e.com_valor, tipo: e.tipo, avisadoEm: instante(e.avisado_em), contestado: e.contestado,
@@ -90,33 +90,49 @@ export async function consultarRemocao(prestadorId: string, ctx: Contexto) {
   });
 }
 
-type EventoLido = { id: string; tipo: string; vaga_id: string | null; prestador_id: string | null; dados: Record<string, unknown> };
+type EventoLido = { id: string; oferta_id: string | null; tipo: string; vaga_id: string | null; prestador_id: string | null; dados: Record<string, unknown> };
 
-/** Festas canceladas em que ela estava escalada ou convidada: o motivo do cancelamento foi copiado para a equipe toda, e o evento não traz o id dela. */
-const SQL_FESTAS_CANCELADAS = (comConvites: boolean) => `SELECT v.festa_id,d.motivo_fim AS texto FROM festa_designacoes d JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id
-    WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.motivo_fim LIKE '${PREFIXO_CANCELADA}%'
-  ${comConvites ? `UNION SELECT festa_id,motivo_fim FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND motivo_fim LIKE '${PREFIXO_CANCELADA}%'` : ''}`;
+/**
+ * O cancelamento da contratação copia o motivo da Gestão para a equipe toda, num evento da festa que não traz o id de ninguém. As cópias
+ * são reconhecidas pelo que as gravou, não só pelo texto: escala e vaga encerradas à mão têm evento próprio da vaga, e a revogação à mão
+ * tem `resultado` no evento do convite. `c` é o evento do cancelamento.
+ */
+const COPIA_NA_ESCALA = `d.motivo_fim=c.dados->>'motivo' AND NOT EXISTS(SELECT 1 FROM festa_equipe_eventos m WHERE m.empresa_id=d.empresa_id AND m.vaga_id=d.vaga_id
+    AND m.tipo IN ('TITULAR_TROCADO','TITULAR_REMOVIDO','VAGA_ENCERRADA') AND m.dados->>'motivo'=d.motivo_fim AND m.criado_em>=d.fim_vigencia
+    AND d.prestador_id::text IN (m.dados->'de'->>'prestadorId',m.dados->'titular'->>'prestadorId'))`;
+const COPIA_NO_CONVITE = "o.tipo='OFERTA_REVOGADA' AND o.dados->'resultado' IS NULL AND o.dados->>'motivo'=c.dados->>'motivo'";
+const sqlCancelamentosDela = (comConvites: boolean) => `SELECT c.id,c.festa_id FROM festa_equipe_eventos c
+    WHERE c.empresa_id=$1::uuid AND c.tipo='EQUIPE_ENCERRADA_CANCELAMENTO' AND c.dados->>'motivo' LIKE '${PREFIXO_CANCELADA}%' AND (
+      EXISTS(SELECT 1 FROM festa_designacoes d JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id WHERE d.empresa_id=c.empresa_id AND v.festa_id=c.festa_id AND d.prestador_id=$2::uuid AND ${COPIA_NA_ESCALA})
+      ${comConvites ? `OR EXISTS(SELECT 1 FROM festa_equipe_convite_eventos o WHERE o.empresa_id=c.empresa_id AND o.festa_id=c.festa_id AND o.prestador_id=$2::uuid AND ${COPIA_NO_CONVITE})` : ''})`;
 async function limparCancelamentos(tx: DbExecutor, empresaId: string, id: string, comConvites: boolean) {
-  const festas = (await tx.query<{ festa_id: string; texto: string }>(SQL_FESTAS_CANCELADAS(comConvites), [empresaId, id])).rows;
-  for (const f of festas) {
-    const v = [empresaId, f.festa_id, f.texto, MOTIVO_CANCELADA_REMOVIDO];
-    await tx.query('UPDATE festa_designacoes d SET motivo_fim=$4 FROM festa_vagas v WHERE v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND d.empresa_id=$1::uuid AND v.festa_id=$2::uuid AND d.motivo_fim=$3', v);
-    await tx.query('UPDATE festa_vagas SET encerrada_motivo=$4 WHERE empresa_id=$1::uuid AND festa_id=$2::uuid AND encerrada_motivo=$3', v);
-    await tx.query("UPDATE festa_equipe_eventos SET dados=dados||jsonb_build_object('motivo',$4::text) WHERE empresa_id=$1::uuid AND festa_id=$2::uuid AND dados->>'motivo'=$3", v);
-    if (!comConvites) continue;
-    await tx.query('UPDATE festa_vaga_ofertas SET motivo_fim=$4 WHERE empresa_id=$1::uuid AND festa_id=$2::uuid AND motivo_fim=$3', v);
-    await tx.query("UPDATE festa_equipe_convite_eventos SET dados=dados||jsonb_build_object('motivo',$4::text) WHERE empresa_id=$1::uuid AND festa_id=$2::uuid AND dados->>'motivo'=$3", v);
+  const eventos = (await tx.query<{ id: string }>(sqlCancelamentosDela(comConvites), [empresaId, id])).rows;
+  for (const { id: evento } of eventos) {
+    const v = [empresaId, evento, MOTIVO_CANCELADA_REMOVIDO], doEvento = 'c.empresa_id=$1::uuid AND c.id=$2::uuid';
+    await tx.query(`UPDATE festa_designacoes d SET motivo_fim=$3 FROM festa_equipe_eventos c,festa_vagas v WHERE ${doEvento} AND v.empresa_id=c.empresa_id AND v.festa_id=c.festa_id
+      AND d.empresa_id=v.empresa_id AND d.vaga_id=v.id AND ${COPIA_NA_ESCALA}`, v);
+    await tx.query(`UPDATE festa_vagas v SET encerrada_motivo=$3 FROM festa_equipe_eventos c WHERE ${doEvento} AND v.empresa_id=c.empresa_id AND v.festa_id=c.festa_id AND v.encerrada_motivo=c.dados->>'motivo'
+      AND NOT EXISTS(SELECT 1 FROM festa_equipe_eventos m WHERE m.empresa_id=v.empresa_id AND m.vaga_id=v.id AND m.tipo='VAGA_ENCERRADA')`, v);
+    if (comConvites) {
+      await tx.query(`UPDATE festa_vaga_ofertas x SET motivo_fim=$3 FROM festa_equipe_eventos c,festa_equipe_convite_eventos o WHERE ${doEvento} AND o.empresa_id=c.empresa_id AND o.festa_id=c.festa_id
+        AND x.empresa_id=o.empresa_id AND x.id=o.oferta_id AND x.motivo_fim=c.dados->>'motivo' AND ${COPIA_NO_CONVITE}`, v);
+      await tx.query(`UPDATE festa_equipe_convite_eventos o SET dados=o.dados||jsonb_build_object('motivo',$3::text) FROM festa_equipe_eventos c WHERE ${doEvento} AND o.empresa_id=c.empresa_id
+        AND o.festa_id=c.festa_id AND ${COPIA_NO_CONVITE}`, v);
+    }
+    // Por último: as cópias são achadas pelo texto deste evento.
+    await tx.query("UPDATE festa_equipe_eventos SET dados=dados||jsonb_build_object('motivo',$3::text) WHERE empresa_id=$1::uuid AND id=$2::uuid", v);
   }
 }
 
 /** Tira nome e motivos escritos à mão dos históricos. Evento em que ela é "quem saiu" pode ser de outra pessoa: a busca olha o id nos dados. */
 async function limparHistoricos(tx: DbExecutor, empresaId: string, id: string, comConvites: boolean) {
   for (const tabela of ['festa_equipe_eventos', ...(comConvites ? ['festa_equipe_convite_eventos'] : [])]) {
-    const linhas = (await tx.query<EventoLido>(`SELECT id,tipo,vaga_id,prestador_id,dados FROM ${tabela}
+    const linhas = (await tx.query<EventoLido>(`SELECT id,${tabela === 'festa_equipe_convite_eventos' ? 'oferta_id' : 'NULL::uuid AS oferta_id'},tipo,vaga_id,prestador_id,dados FROM ${tabela}
       WHERE empresa_id=$1::uuid AND (prestador_id=$2::uuid OR position($2::text IN dados::text)>0) ORDER BY criado_em,id`, [empresaId, id])).rows;
     for (const e of linhas) {
       const r = limparDados(e.tipo, e.dados, id, e.prestador_id === id);
       if (r.mudou) await tx.query(`UPDATE ${tabela} SET dados=$3::jsonb WHERE id=$1::uuid AND empresa_id=$2::uuid`, [e.id, empresaId, JSON.stringify(r.dados)]);
+      if (r.revogadoAMao && e.oferta_id) await tx.query("UPDATE festa_vaga_ofertas SET motivo_fim=$3 WHERE empresa_id=$1::uuid AND id=$2::uuid AND estado='REVOGADA'", [empresaId, e.oferta_id, MOTIVO_REMOVIDO]);
       if (r.motivoAntes === null || !e.vaga_id) continue;
       const mesmo = [empresaId, e.vaga_id, r.motivoAntes, MOTIVO_REMOVIDO];
       // A justificativa é copiada na escala que ESTE evento encerrou, de quem saiu (na troca, pode ser a outra pessoa). Outra saída na
@@ -126,7 +142,6 @@ async function limparHistoricos(tx: DbExecutor, empresaId: string, id: string, c
       if (e.tipo === 'VAGA_ENCERRADA') await tx.query('UPDATE festa_vagas SET encerrada_motivo=$4 WHERE empresa_id=$1::uuid AND id=$2::uuid AND encerrada_motivo=$3', mesmo);
     }
   }
-  if (comConvites) await tx.query(`UPDATE festa_vaga_ofertas SET motivo_fim=$3 WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado='REVOGADA' AND motivo_fim NOT LIKE 'Contratação cancelada%'`, [empresaId, id, MOTIVO_REMOVIDO]);
   await limparCancelamentos(tx, empresaId, id, comConvites);
   // O valor padrão também fica nos eventos do cadastro (padraoAntes, padraoNovo). Os valores combinados são de outros tipos de evento.
   await tx.query("UPDATE festa_equipe_eventos SET valores=NULL WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND tipo IN ('PRESTADOR_CRIADO','PRESTADOR_ATUALIZADO') AND valores IS NOT NULL", [empresaId, id]);
@@ -173,7 +188,7 @@ export async function removerDados(prestadorId: string, raw: unknown, ctx: Conte
     // Todas as vagas em que a pessoa aparece, por id, antes do cadastro: a mesma ordem de quem escala, convida e aceita.
     const vagas = (await tx.query<{ id: string }>(`SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND id IN (
         SELECT vaga_id FROM festa_designacoes WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid
-        UNION SELECT x.id FROM festa_vagas x JOIN (${SQL_FESTAS_CANCELADAS(comConvites)}) c ON c.festa_id=x.festa_id WHERE x.empresa_id=$1::uuid
+        UNION SELECT x.id FROM festa_vagas x JOIN (${sqlCancelamentosDela(comConvites)}) c ON c.festa_id=x.festa_id WHERE x.empresa_id=$1::uuid
         ${comConvites ? `UNION SELECT vaga_id FROM festa_vaga_reservas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND removida_em IS NULL
         UNION SELECT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado IN ('ABERTA','ESPERA')` : ''}
       ) ORDER BY id FOR UPDATE`, [empresaId, id])).rows.map(r => r.id);
