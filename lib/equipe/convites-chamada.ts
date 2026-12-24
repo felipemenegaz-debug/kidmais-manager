@@ -209,14 +209,17 @@ const afastadaNoGrupo = (vagas: VagaLinha[], ref: RefFesta, o: ComDesignadas) =>
  * Sem trava própria: quem chama já segura as vagas da função por id, e toda mudança destes convites (reabrir, aceitar, recusar,
  * revogar) passa pelas mesmas vagas travadas.
  */
-export async function reabertasNoPrazo(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta) {
+export async function reabertasNoPrazo(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta, em?: Date) {
   if (!vagas.length) return [];
+  // Sem em: o relógio do banco de agora (decisões de gravação). Com em (painel, B1b-2 r3): o instante único da leitura, comparado
+  // ao prazo em milissegundos, como vencida() faz no JavaScript com as mesmas linhas.
+  const noPrazo = em ? "$4::timestamptz<date_trunc('milliseconds',n.prazo)" : 'clock_timestamp()<n.prazo';
   const linhas = (await tx.query<ComDesignadas>(
     `SELECT n.id,n.vaga_id,n.termos_hash,n.valor_centavos::int AS valor_centavos,n.compensacao_centavos::int AS compensacao_centavos,${DESIGNADAS_SQL('n')}
     FROM festa_vaga_ofertas n WHERE n.empresa_id=$1::uuid AND n.vaga_id=ANY($2::uuid[]) AND n.estado='ABERTA'
-      AND n.chamada_id IS NOT NULL AND clock_timestamp()<n.prazo AND EXISTS (SELECT 1 FROM festa_vaga_ofertas a WHERE a.empresa_id=n.empresa_id
+      AND n.chamada_id IS NOT NULL AND ${noPrazo} AND EXISTS (SELECT 1 FROM festa_vaga_ofertas a WHERE a.empresa_id=n.empresa_id
       AND a.reserva_id=n.reserva_id AND a.chamada_id=n.chamada_id AND a.id<>n.id AND a.estado='REVOGADA' AND a.motivo_fim=$3)
-    ORDER BY n.id`, [empresaId, vagas.map(v => v.id), MOTIVO_REABERTO])).rows;
+    ORDER BY n.id`, [empresaId, vagas.map(v => v.id), MOTIVO_REABERTO, ...(em ? [em.toISOString()] : [])])).rows;
   return linhas.filter(r => !afastadaNoGrupo(vagas, ref, r));
 }
 
@@ -224,9 +227,9 @@ export async function reabertasNoPrazo(tx: DbExecutor, empresaId: string, vagas:
  * Vagas livres guardadas para reaberturas da espera (r5), calculadas de uma vez para as vagas dadas (r7, P3 do Astra: o painel
  * fazia duas consultas por vaga): num grupo com reabertura, as livres não passam do número de reaberturas vivas nele.
  */
-export async function vagasGuardadas(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta) {
+export async function vagasGuardadas(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta, em?: Date) {
   const guardadas = new Set<string>();
-  const reabertas = await reabertasNoPrazo(tx, empresaId, vagas, ref);
+  const reabertas = await reabertasNoPrazo(tx, empresaId, vagas, ref, em);
   if (!reabertas.length) return guardadas;
   const titulares = await titularesDe(tx, empresaId, vagas.map(x => x.id));
   for (const r of reabertas) {
@@ -585,7 +588,8 @@ type OfertaDaChamada = { id: string; vaga_id: string; prestador_id: string; cham
  * Chamadas da festa para o painel: por chamada, os convites, a lista de espera (ordem do aceite) e o aviso "Fulana desistiu.
  * Primeira da espera: Beltrana" quando há vaga livre no grupo e alguém esperando. Valores só para a Gestão.
  */
-export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId: string, vagas: VagaLinha[], ref: RefFesta, agora: Date, gestao: boolean) {
+export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId: string, vagas: VagaLinha[], ref: RefFesta, relogio: { agora: Date }, gestao: boolean) {
+  let agora = relogio.agora;
   const ofertas = (await tx.query<OfertaDaChamada>(`SELECT o.id,o.vaga_id,o.prestador_id,o.chamada_id::text AS chamada_id,o.estado,o.prazo,o.encerrada_em,o.motivo_fim,
       o.link_aberto_em::text AS link_aberto_em,o.emissoes,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,
       p.nome,p.telefone,o.criado_em,p.ativo,o.reserva_id,(extract(epoch FROM o.encerrada_em)*1000000)::bigint::text AS ordem_us,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok
@@ -594,15 +598,19 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;
   if (!ofertas.length) return [];
   const menor = await marcarMenores(tx, empresaId, ofertas.filter(o => o.estado === 'ESPERA'));
-  // Estado, prazo e cadastro relidos depois das travas de marcarMenores (r4 do Astra, P2), com o relógio do banco de agora: a
+  // Um só instante do banco depois das travas (B1b-2 r3, P2 do Astra): devolvido a quem chama (o painel usa o mesmo nas vagas e
+  // nas guardas) e usado aqui na releitura e no estado de cada convite, sem um segundo relógio no meio da resposta.
+  agora = (await tx.query<{ agora: Date }>('SELECT clock_timestamp() AS agora')).rows[0].agora;
+  relogio.agora = agora;
+  // Estado, prazo e cadastro relidos depois das travas de marcarMenores (r4 do Astra, P2), com o instante único acima: a
   // primeira que venceu ou foi inativada durante a espera não aparece como a primeira, igual ao reabrir_espera. Desde a B1b-2
   // (P2 do Astra) as ABERTAS também são relidas: uma reaberta que vence nessa espera não segue contando em aguardandoResposta.
   const venceuNaEspera = new Set<string>();
   const daEspera = ofertas.filter(o => o.estado === 'ESPERA' || o.estado === 'ABERTA');
   if (daEspera.length) {
-    const relidas = new Map((await tx.query<{ id: string; estado: string; vencida: boolean; ativo: boolean }>(`SELECT o.id,o.estado,clock_timestamp()>=o.prazo AS vencida,coalesce(p.ativo,false) AS ativo
+    const relidas = new Map((await tx.query<{ id: string; estado: string; vencida: boolean; ativo: boolean }>(`SELECT o.id,o.estado,$3::timestamptz>=date_trunc('milliseconds',o.prazo) AS vencida,coalesce(p.ativo,false) AS ativo
       FROM festa_vaga_ofertas o LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
-      WHERE o.empresa_id=$1::uuid AND o.id=ANY($2::uuid[])`, [empresaId, daEspera.map(o => o.id)])).rows.map(r => [r.id, r] as const));
+      WHERE o.empresa_id=$1::uuid AND o.id=ANY($2::uuid[])`, [empresaId, daEspera.map(o => o.id), agora.toISOString()])).rows.map(r => [r.id, r] as const));
     for (const o of daEspera) {
       const r = relidas.get(o.id);
       if (!r) continue;

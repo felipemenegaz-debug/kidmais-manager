@@ -72,7 +72,7 @@ type DaPessoa = { empresaId: string; festaId: string; vaga: VagaTermos & TurnoEx
 /**
  * Convites de chamada ABERTA ou ESPERA da pessoa cujo grupo inclui a vaga dada: mesma festa e função, e os termos da vaga com
  * o valor e a compensação da própria oferta dão o hash dela. Com noPrazo, só os que ainda não venceram pelo relógio do banco.
- * Desde a B1b-2 (P2 do Astra) também o turno exato: a vaga da oferta e a dada são a mesma ou as duas estão no minuto cheio.
+ * Desde a B1b-2 (P2 do Astra) também o turno exato: a vaga da oferta e a dada são a mesma ou têm início e fim iguais até o microssegundo.
  */
 async function chamadasDaPessoaNoGrupo(tx: DbExecutor, e: DaPessoa, noPrazo: boolean) {
   const linhas = (await tx.query<{ id: string; vaga_id: string; inicio_us: string; fim_us: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }>(

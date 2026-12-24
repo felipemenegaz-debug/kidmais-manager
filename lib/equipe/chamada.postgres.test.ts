@@ -1275,6 +1275,20 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       return emCurso;
     }
 
+    // Pedido feito com o cadastro de um terceiro travado noutra conexão: devolve a resposta e se ficou esperando esse cadastro (4 s).
+    async function semEsperar<T>(prestadorId: string, pedir: () => Promise<T>) {
+      await c3.query("BEGIN");
+      let emCurso: Promise<T> | null = null;
+      let esperou = false;
+      try {
+        await c3.query("SELECT 1 FROM prestadores WHERE id = $1::uuid FOR UPDATE", [prestadorId]);
+        emCurso = pedir(); emCurso.catch(() => undefined);
+        const marca = Symbol("esperou");
+        esperou = (await Promise.race([emCurso, new Promise((ok) => setTimeout(() => ok(marca), 4000))])) === marca;
+      } finally { await c3.query("ROLLBACK"); }
+      return { res: await emCurso!, esperou };
+    }
+
     await t.test("B1b-2 itens 1 e 2: turno pelo minuto exato no grupo, no reabrir, no painel e na designação", async () => {
       const com182 = !!(await um("SELECT 1 AS ok FROM pg_constraint WHERE conname = 'kidmais182_vagas_minuto_check' AND conrelid = 'public.festa_vagas'::regclass"));
       const microssegundo = (vagaId: string) => emTx(async () => {
@@ -1291,10 +1305,10 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         // Sem a 182 (ambiente antes do bloco de Felipe): 22:00:00 e 22:00:00.000001 são turnos diferentes em todos os pontos que agrupam
         // (r5 do Astra na B1b, P2 1 e 2), embora o hash dos termos, em milissegundos, seja o mesmo.
         const p = await festaFormal(A);
-        const [v1, v2] = await grupo(p, 2, { valorCentavos: 15000 });
-        await microssegundo(v2);
-        const ana = await prestador("Ana B1b2 Sintética"), bia = await prestador("Bia B1b2 Sintética"), caio = await prestador("Caio B1b2 Sintético");
-        const r = await chamar(p, v1, [ana, bia, caio]);
+        const [v1, v2, v3] = await grupo(p, 3, { valorCentavos: 15000 });
+        await microssegundo(v2); await microssegundo(v3);
+        const ana = await prestador("Ana B1b2 Sintética"), bia = await prestador("Bia B1b2 Sintética"), caio = await prestador("Caio B1b2 Sintético"), dani = await prestador("Dani B1b2 Sintética");
+        const r = await chamar(p, v1, [ana, bia, caio, dani]);
         assert.deepEqual((await chamadaLida(p, r.chamadaId)).vagas, [v1], "a vaga do microssegundo fica fora do grupo da chamada");
         assert.notEqual((await ler(p)).vagas.find((x) => x.vagaId === v2)!.oQueFazer, MSG_CHAMADA_NO_GRUPO, "o painel não junta a outra vaga à chamada");
         assert.deepEqual(await aceitar(segredoDe(r, ana)), { situacao: "ACEITA" });
@@ -1310,10 +1324,44 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         await eqCmd(p, { acao: "designar", vagaId: v2, revisao: await revisaoDa(v2), prestadorId: caio, confirmarAvisos: true });
         assert.equal(await titular(v2), caio);
         assert.equal(await estado(oCaio), "ABERTA", "a chamada no outro turno segue aberta");
-        // Duas vagas com o MESMO horário fracionário (22:00:00.000001 nas duas) são o mesmo turno (B1b-2 r2, P2 do Astra).
+        // Reserva aprovada no turno do microssegundo de quem tem chamada viva na das 22h em ponto (r2 e r3, P3 do Astra): é indicada
+        // como próxima e o convite individual sai.
+        const v3Lida = async () => (await ler(p)).vagas.find((x) => x.vagaId === v3)!;
+        const { reservaId: rDani } = await cmd(p, { acao: "adicionar_reserva", vagaId: v3, lista: (await v3Lida()).lista, revisao: await revisaoDa(v3), prestadorId: dani }) as { reservaId: string };
+        await cmd(p, { acao: "aprovar_reserva", vagaId: v3, lista: (await v3Lida()).lista, revisao: await revisaoDa(v3), reservaId: rDani, valorCentavos: 18000, compensacaoCentavos: 0 });
+        assert.equal(((await v3Lida()).proxima as { reservaId?: string } | null)?.reservaId, rDani, "a chamada noutro turno não tira a pessoa da próxima");
+        const aprovDani = (await um("SELECT aprovacao_id::text AS a FROM festa_vaga_reservas WHERE id = $1::uuid", [rDani])).a;
+        const indDani = await cmd(p, { acao: "criar_oferta", vagaId: v3, revisao: await revisaoDa(v3), reservaId: rDani, aprovacao: aprovDani, prazoMinutos: 120, confirmarAvisos: true }) as { ofertaId: string; segredo: string };
+        segredos.push(indDani.segredo);
+        assert.equal(await estado(indDani.ofertaId), "ABERTA");
+        assert.equal(await estado(r.convites.find((x) => x.prestadorId === dani)!.ofertaId), "ABERTA", "a chamada das 22h segue aberta");
+        // Reabrir com a âncora de maior id livre e a vaga do microssegundo ocupada (r2 e r3, P3 do Astra): reabre e ocupa a âncora.
+        {
+          const p2 = await festaFormal(A);
+          const ids = [...(await grupo(p2, 2, { valorCentavos: 15000 }))].sort();
+          const [micro, ancora] = ids;
+          await microssegundo(micro);
+          const gui = await prestador("Gui B1b2 Sintético"), hugo = await prestador("Hugo B1b2 Sintético"), ivo = await prestador("Ivo B1b2 Sintético");
+          const r2 = await chamar(p2, ancora, [gui, hugo]);
+          assert.deepEqual((await chamadaLida(p2, r2.chamadaId)).vagas, [ancora]);
+          assert.deepEqual(await aceitar(segredoDe(r2, gui)), { situacao: "ACEITA" });
+          assert.equal((await aceitar(segredoDe(r2, hugo))).situacao, "ESPERA");
+          await eqCmd(p2, { acao: "designar", vagaId: micro, revisao: await revisaoDa(micro), prestadorId: ivo, confirmarAvisos: true });
+          await eqCmd(p2, { acao: "remover_titular", vagaId: ancora, revisao: await revisaoDa(ancora), motivo: "Desistiu (sintético)" });
+          const re2 = await cmd(p2, { acao: "reabrir_espera", vagaId: ancora, ofertaId: r2.convites.find((x) => x.prestadorId === hugo)!.ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as R & { ofertaId: string; segredo: string };
+          segredos.push(re2.segredo);
+          assert.deepEqual(await aceitar(re2.segredo), { situacao: "ACEITA" });
+          assert.equal((await um("SELECT vaga_id::text AS v FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [re2.ofertaId])).v, ancora, "o aceite ocupa a âncora");
+          assert.equal(await titular(micro), ivo);
+        }
+        // Duas vagas com o MESMO horário fracionário são o mesmo turno (B1b-2 r2, P2 do Astra). A cópia do mais_vagas sai do banco
+        // com o microssegundo do modelo (r3, P2 do Astra): só o modelo é ajustado antes.
         const q = await festaFormal(A);
-        const [w1, w2] = await grupo(q, 2, { valorCentavos: 15000 });
-        await microssegundo(w1); await microssegundo(w2);
+        const [w1] = await grupo(q, 1, { valorCentavos: 15000 });
+        await microssegundo(w1);
+        const copia = await eqCmd(q, { acao: "mais_vagas", vagaId: w1, revisao: await revisaoDa(w1), quantidade: 1, confirmarAvisos: true }) as { vagaIds: string[] };
+        const w2 = copia.vagaIds[0];
+        assert.equal(Number((await um("SELECT count(DISTINCT (inicio, fim)) AS n FROM festa_vagas WHERE id = ANY($1::uuid[])", [[w1, w2]])).n), 1, "a cópia tem o mesmo instante exato");
         const eva = await prestador("Eva B1b2 Sintética"), fia = await prestador("Fia B1b2 Sintética");
         const rq = await chamar(q, w1, [eva, fia]);
         assert.deepEqual([...(await chamadaLida(q, rq.chamadaId)).vagas].sort(), [w1, w2].sort(), "mesmo horário exato, mesmo grupo");
@@ -1413,14 +1461,32 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         const r = await chamar(p, v, [gil]);
         await ofertaIndividual(p, v2, hel);
         const termos = await termosDe(segredoDe(r, gil));
-        await c3.query("BEGIN");
-        try {
-          await c3.query("SELECT 1 FROM prestadores WHERE id = $1::uuid FOR UPDATE", [hel]);
-          const res = await Promise.race([publico({ acao: "aceitar", segredo: segredoDe(r, gil), termos }),
-            new Promise((ok) => setTimeout(() => ok("ESPEROU O CADASTRO DA OUTRA VAGA"), 4000))]);
-          assert.deepEqual(res, { situacao: "ACEITA" });
-        } finally { await c3.query("ROLLBACK"); }
+        const { res, esperou } = await semEsperar(hel, () => publico({ acao: "aceitar", segredo: segredoDe(r, gil), termos }));
+        assert.equal(esperou, false, "não espera o cadastro de quem tem convite na outra vaga");
+        assert.deepEqual(res, { situacao: "ACEITA" });
         assert.equal(await titular(v), gil);
+      }
+      // Recusar a chamada não espera o cadastro de quem tem convite individual na vaga candidata (r3, P2 do Astra): a recusa muda
+      // só a própria oferta. A única vaga livre está guardada por uma reabertura.
+      {
+        const p = await festaFormal(A);
+        const [v, v2] = await grupo(p, 2, { valorCentavos: 15000 });
+        const ari = await prestador("Ari Item4d Sintética"), bru = await prestador("Bru Item4d Sintético"), cel = await prestador("Cel Item4d Sintética"),
+          gil = await prestador("Gil Item4d Sintético"), jon = await prestador("Jon Item4d Sintético");
+        const r = await chamar(p, v, [ari, bru, cel, gil]);
+        assert.deepEqual(await aceitar(segredoDe(r, ari)), { situacao: "ACEITA" });
+        assert.deepEqual(await aceitar(segredoDe(r, bru)), { situacao: "ACEITA" });
+        assert.equal((await aceitar(segredoDe(r, cel))).situacao, "ESPERA");
+        const vLivre = (await titular(v)) === bru ? v : v2;
+        await eqCmd(p, { acao: "remover_titular", vagaId: vLivre, revisao: await revisaoDa(vLivre), motivo: "Desistiu (sintético)" });
+        await ofertaIndividual(p, vLivre, jon);
+        const re = await cmd(p, { acao: "reabrir_espera", vagaId: v, ofertaId: r.convites.find((x) => x.prestadorId === cel)!.ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as R & { ofertaId: string; segredo: string };
+        segredos.push(re.segredo);
+        const tGil = await termosDe(segredoDe(r, gil));
+        const { res, esperou } = await semEsperar(jon, () => publico({ acao: "recusar", segredo: segredoDe(r, gil), termos: tGil }));
+        assert.equal(esperou, false, "a recusa não espera o cadastro de terceiro");
+        assert.deepEqual(res, { situacao: "RECUSADA" });
+        assert.equal(await estado(r.convites.find((x) => x.prestadorId === gil)!.ofertaId), "RECUSADA");
       }
 
     });
@@ -1454,6 +1520,40 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         assert.equal(lida.aguardandoResposta, 0, "a reaberta vencida na espera não conta");
         assert.equal(lida.espera.find((x) => x.nome.startsWith("Caio"))?.podeReabrir, true, JSON.stringify(lida.espera));
         assert.notEqual(lida.aviso, null);
+      }
+      // O prazo da reabertura passa enquanto o painel monta a resposta (r3, P2 do Astra): chamadas, vagas e guardas retratam o mesmo
+      // instante, lido uma vez depois das travas. A espera é forçada na segunda leitura do relógio do banco.
+      {
+        const p = await festaFormal(A);
+        const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+        const olga = await prestador("Olga Item5b Sintética"), bia = await prestador("Bia Item5b Sintética"), caio = await prestador("Caio Item5b Sintético");
+        const r = await chamar(p, v, [olga, bia, caio]);
+        assert.deepEqual(await aceitar(segredoDe(r, olga)), { situacao: "ACEITA" });
+        assert.equal((await aceitar(segredoDe(r, bia))).situacao, "ESPERA");
+        assert.equal((await aceitar(segredoDe(r, caio))).situacao, "ESPERA");
+        await eqCmd(p, { acao: "remover_titular", vagaId: v, revisao: await revisaoDa(v), motivo: "Desistiu (sintético)" });
+        const duda = await prestador("Duda Item5b Sintética");
+        const { reservaId } = await cmd(p, { acao: "adicionar_reserva", vagaId: v, lista: (await ler(p)).vagas.find((x) => x.vagaId === v)!.lista, revisao: await revisaoDa(v), prestadorId: duda }) as { reservaId: string };
+        await cmd(p, { acao: "aprovar_reserva", vagaId: v, lista: (await ler(p)).vagas.find((x) => x.vagaId === v)!.lista, revisao: await revisaoDa(v), reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
+        const re = await cmd(p, { acao: "reabrir_espera", vagaId: v, ofertaId: r.convites.find((x) => x.prestadorId === bia)!.ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as R & { ofertaId: string; segredo: string };
+        segredos.push(re.segredo);
+        await prazoCurto(re.ofertaId);
+        const original = c1.query;
+        let dormiu = false, relogios = 0;
+        (c1 as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+          const sql = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+          if (!dormiu && sql === "SELECT clock_timestamp() AS agora" && ++relogios === 2) { dormiu = true; await prazoPassou(re.ofertaId, true); }
+          return (original as (...a: unknown[]) => unknown).apply(c1, args);
+        };
+        let painel: Awaited<ReturnType<typeof ler>>;
+        try { painel = await ler(p); } finally { c1.query = original; }
+        assert.ok(dormiu, "o painel passou pela espera");
+        const lida = painel.chamadas!.find((x) => x.chamadaId === r.chamadaId)!;
+        const vaga = painel.vagas.find((x) => x.vagaId === v)!;
+        assert.equal(lida.convites.find((x) => x.ofertaId === re.ofertaId)?.estado, "VENCIDA", "a chamada vê a reaberta vencida");
+        assert.equal(lida.aguardandoResposta, 0);
+        assert.equal((vaga.proxima as { nome?: string } | null)?.nome, "Duda Item5b Sintética", "e a vaga, no mesmo instante, já indica a próxima");
+        assert.notEqual(vaga.oQueFazer, "Chamada em andamento: acompanhe as respostas na chamada desta função.");
       }
     });
 

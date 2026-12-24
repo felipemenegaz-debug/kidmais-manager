@@ -12,7 +12,8 @@
 -- Recusa (sem corrigir nada) se houver vaga fora do minuto cheio: corrigir é decisão de Felipe.
 -- extract(epoch FROM timestamptz) não depende do fuso da sessão, então o CHECK vale igual em qualquer TimeZone.
 --
--- O código não depende da 182: sem ela, uma vaga fora do minuto cheio forma grupo só com ela mesma (minuto_exato em COLUNAS_VAGA).
+-- O código não depende da 182: sem ela, duas vagas só formam o mesmo turno com início e fim iguais até o microssegundo
+-- (inicio_us e fim_us em COLUNAS_VAGA); horários que diferem só em segundos ou microssegundos ficam em grupos separados.
 --
 -- Rollback: database/rollback/20261224_182_equipe_vaga_minuto_exato_down.sql (só remove o CHECK; nenhum dado depende dele).
 -- =============================================================================

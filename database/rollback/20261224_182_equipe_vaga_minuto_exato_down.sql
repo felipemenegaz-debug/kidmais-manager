@@ -1,5 +1,5 @@
--- Volta da 182 para a anterior: remove o CHECK de minuto cheio de festa_vagas. Nenhum dado depende dele (o código trata vaga fora
--- do minuto cheio como grupo só dela). Recusa quando a 182 tem tentativa ativa no registro (129) ou o registro a usa agora.
+-- Volta da 182 para a anterior: remove o CHECK de minuto cheio de festa_vagas. Nenhum dado depende dele (o código junta vagas só
+-- com início e fim iguais até o microssegundo). Recusa quando a 182 tem tentativa ativa no registro (129) ou o registro a usa agora.
 -- Privilégios de quem roda: posse de festa_vagas e SELECT em operacao_migration_tentativas (129).
 -- Confirmação: SET kidmais.rollback_182 = 'remover-minuto-exato';
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -7,6 +7,8 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 SET LOCAL search_path = public, pg_catalog;
 SET LOCAL row_security = off;
+-- Definição do CHECK comparada como no postcheck (r3, P3 do Astra): com aspas em todos os identificadores ela não bate.
+SET LOCAL quote_all_identifiers = off;
 
 DO $$
 BEGIN

@@ -107,7 +107,9 @@ test("182: ciclo, recusas sem efeito, vaga fora do minuto e down de volta à ant
     } finally { await b.query("SELECT pg_advisory_unlock_all()"); }
   }
   assert.deepEqual(await catalogo(), depois);
-  await a.query(CONFIRMA + DOWN);
+  // Sessão com aspas em todos os identificadores (r3, P3 do Astra): o down confirmado compara a definição como o postcheck e remove.
+  await a.query("SET quote_all_identifiers = on");
+  try { await a.query(CONFIRMA + DOWN); } finally { await a.query("RESET quote_all_identifiers"); }
   assert.deepEqual(await catalogo(), antes, "down volta ao catálogo exato da 181");
   assert.equal(await hashVagas(), trecho182[0].de);
   await a.query(PRE); await a.query(UP); await a.query(POS);

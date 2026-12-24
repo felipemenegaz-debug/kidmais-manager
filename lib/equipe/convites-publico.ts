@@ -400,8 +400,9 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   // sessão. Pela conta, isso vem logo aqui, antes de qualquer estado, detalhe ou gravação (r1 do Astra, P1).
   // Desde a B1b-2 (P2 do Astra) é a vaga candidata: a livre do grupo sem descontar a guarda das reaberturas. Ela não muda enquanto
   // os titulares estão travados; a guarda é relida depois desta espera (uma reabertura pode vencer nela). Cadastros de ofertas de
-  // outras vagas do grupo não são esperados (r2, P2 do Astra).
-  const semTitular = ok.ok && ok.candidata ? [ok.candidata.id] : [];
+  // outras vagas do grupo não são esperados (r2, P2 do Astra). Só o aceite de convite ABERTO pode ocupar a candidata (r3, P2 do
+  // Astra): recusar, abrir ou responder da espera mudam só a própria oferta e travam só o próprio cadastro, sem esperar terceiros.
+  const semTitular = ok.ok && ok.candidata && i.acao === 'aceitar' && o.estado === 'ABERTA' ? [ok.candidata.id] : [];
   let cadastros: { id: string; ativo: boolean }[] | null = null;
   const prender = async () => {
     if (cadastros) return cadastros;
