@@ -107,6 +107,17 @@ test("182: ciclo, recusas sem efeito, vaga fora do minuto e down de volta à ant
     } finally { await b.query("SELECT pg_advisory_unlock_all()"); }
   }
   assert.deepEqual(await catalogo(), depois);
+  // Tentativa ativa da 182 no registro, sem trava ocupada (B1b-3, P3 do Astra na r4 da B1b-2): gravada e confirmada por outra
+  // conexão (b), sem advisory lock; o down por a recusa e o CHECK fica.
+  const tentativa = (await b.query<{ id: string }>(`INSERT INTO operacao_migration_tentativas (tentativa, ambiente, migration, backup, situacao)
+    VALUES (gen_random_uuid(), 'staging', '182', 'backup-sintetico-182', 'INICIADA') RETURNING tentativa::text AS id`)).rows[0].id;
+  try {
+    await recusa(CONFIRMA + DOWN, /182 rollback: a 182 tem tentativa ativa no registro; use restauração \(PITR\)/, "down com tentativa ativa no registro");
+  } finally {
+    await b.query("SET session_replication_role = replica");
+    try { await b.query("DELETE FROM operacao_migration_tentativas WHERE tentativa = $1::uuid", [tentativa]); } finally { await b.query("RESET session_replication_role"); }
+  }
+  assert.deepEqual(await catalogo(), depois, "o CHECK da 182 fica intacto");
   // Sessão com aspas em todos os identificadores (r3, P3 do Astra): o down confirmado compara a definição como o postcheck e remove.
   await a.query("SET quote_all_identifiers = on");
   try { await a.query(CONFIRMA + DOWN); } finally { await a.query("RESET quote_all_identifiers"); }
