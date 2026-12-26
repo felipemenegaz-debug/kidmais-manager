@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { DbExecutor } from "../db/contracts.ts";
 import { ipDaRequisicao } from "../acessos/http.ts";
 import { registrarFalhaDeServico } from "./erros-do-servidor.ts";
+import { chaveDaOrigem } from "./origem-cliente.ts";
 import { CAPACIDADE_EMPRESAS_CONFIRMADAS, idDaEmpresaPublica, type CarregarEmpresasAtivas } from "./empresas-publicas.ts";
 
 /**
@@ -13,6 +14,7 @@ import { CAPACIDADE_EMPRESAS_CONFIRMADAS, idDaEmpresaPublica, type CarregarEmpre
  *
  * Janela fixa em memória, por instância (o web roda com 1 instância; com mais, cada uma conta a sua parte).
  * Sem escrita em banco por pedido. Origem = penúltimo X-Forwarded-For no Render, conferido (lib/acessos/http.ts).
+ * IPv6 conta pela rede /64 (chaveDaOrigem): trocar de endereço dentro dela não zera o limite.
  * Sem origem confiável, NUNCA o limite de um IP aplicado a todos: cada grupo conta pela empresa com teto
  * SEM_ORIGEM_FATOR vezes maior, e o PEDIDO mantém o teto por empresa.
  *
@@ -66,6 +68,9 @@ function contar(baldes: Map<string, Balde>, chave: string, regra: Regra, t: numb
   return null;
 }
 
+/** Origem como chave de limite: IPv4 inteiro, IPv6 pela rede /64. */
+const redeDaOrigem = (origem: string | null) => (origem ? chaveDaOrigem(origem) : null);
+
 export function criarLimitador(agora: () => number = Date.now, maximoEntidades = MAXIMO_ENTIDADES) {
   // Por IP (cresce com as origens; fail-closed no teto) e por entidade canônica (conjunto limitado, contadores juntos).
   const porIp = new Map<string, Balde>();
@@ -96,7 +101,8 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
   }
   return {
     /** Segundos até liberar, ou null. `empresa` é chave canônica (chaveDaEmpresaPublica ou `site:<id>`), nunca texto bruto. */
-    verificar(origem: string | null, grupo: GrupoLimite, empresa: string | null = null): number | null {
+    verificar(ip: string | null, grupo: GrupoLimite, empresa: string | null = null): number | null {
+      const origem = redeDaOrigem(ip);
       const regra = REGRAS[grupo];
       const espera = origem
         ? porOrigem(`${grupo}:${origem}`, regra)
@@ -110,8 +116,8 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
      * LEITURA e num mapa próprio (nunca esgota os baldes das outras rotas): por origem, no total e por campanha; e um teto
      * por campanha que vale com ou sem origem. A campanha só entra na chave depois de validada (UUID) pela rota.
      */
-    ingestao(origem: string | null, campanha: string): number | null {
-      const t = agora();
+    ingestao(ip: string | null, campanha: string): number | null {
+      const t = agora(), origem = redeDaOrigem(ip);
       const contarIngestao = (chave: string, regra: Regra) => {
         if (!ingestao.has(chave) && semEspaco(ingestao, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(regra.janelaMs / 1000);
         return contar(ingestao, chave, regra, t);
@@ -121,14 +127,14 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       return espera;
     },
     /** Protocolo do clique no WhatsApp do site, em mapa próprio. `site` é o id resolvido no servidor, nunca texto do pedido. */
-    protocolo(origem: string | null, site: string): number | null {
-      const t = agora(), chave = `${origem ?? "*"}|${site}`;
+    protocolo(ip: string | null, site: string): number | null {
+      const t = agora(), origem = redeDaOrigem(ip), chave = `${origem ?? "*"}|${site}`;
       if (!protocolos.has(chave) && semEspaco(protocolos, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(PROTOCOLO.janelaMs / 1000);
       return contar(protocolos, chave, origem ? PROTOCOLO : { ...PROTOCOLO, limite: PROTOCOLO.limite * SEM_ORIGEM_FATOR }, t);
     },
     /** Pedido de cadastro do freelancer, em mapa próprio: 10 por hora por origem e 60 por hora por buffet (id obtido no servidor). */
-    cadastroDeEquipe(origem: string | null, empresaId: string): number | null {
-      const t = agora();
+    cadastroDeEquipe(ip: string | null, empresaId: string): number | null {
+      const t = agora(), origem = redeDaOrigem(ip);
       const contarCadastro = (chave: string, regra: Regra) => {
         if (!cadastros.has(chave) && semEspaco(cadastros, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(regra.janelaMs / 1000);
         return contar(cadastros, chave, regra, t);

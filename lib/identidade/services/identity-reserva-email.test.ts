@@ -81,6 +81,16 @@ function montar(opcoes: {
       validacoes.set(id, registro);
       return { ...registro };
     },
+    admitirDesafio: async (desafio: any, limites: any) => {
+      const doCliente = [...validacoes.values()].filter((v) => v.clienteId === desafio.clienteId);
+      const erros = doCliente.reduce((soma, v) => soma + v.tentativas, 0);
+      if (limites && (doCliente.length > limites.porHora || erros >= limites.errosPorDia)) {
+        validacoes.delete(desafio.id);
+        return "LIMITE";
+      }
+      for (const v of doCliente) if (v.id !== desafio.id && v.finalidade === desafio.finalidade && v.status === "PENDENTE") v.status = "CANCELADA";
+      return "ADMITIDO";
+    },
     registrarEnvioOtp: async (id: string) => {
       const v = validacoes.get(id);
       if (opcoes.falharRegistro || !v || v.status !== "PENDENTE" || v.envios >= v.maxEnvios) return null;

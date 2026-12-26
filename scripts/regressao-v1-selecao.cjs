@@ -348,6 +348,8 @@ const ESTADO_POSTGRES = {
   "lib/identidade/identidade-pj.postgres.test.ts": { descartavel: "112", tambem: ["109", "b14-P12"] },
   // 12/11/2026 (LOCAL): reserva por e-mail do código OTP contra as CHECKs da 008/010 (sem migration), corridas reais do botão.
   "lib/identidade/reserva-email.postgres.test.ts": { descartavel: "112" },
+  // 25/12/2026 (LOCAL): tetos por cliente do código de identidade (sem migration), com corrida real; antes e depois da 123.
+  "lib/identidade/limite-por-cliente.postgres.test.ts": { descartavel: "112", tambem: ["123"] },
   // 14/11/2026 (LOCAL): área "Minha festa" F1 (123): entrada, recusas, limites, sair, painel do buffet e travas do banco.
   "lib/area-familia/area-familia.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161"] },
   "lib/area-familia/leitura.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161"] },

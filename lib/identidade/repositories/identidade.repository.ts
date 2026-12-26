@@ -119,7 +119,8 @@ export async function criarDesafioIdentidade(
        max_tentativas,
        max_envios,
        tentativas,
-       envios
+       envios,
+       criado_em
      ) VALUES (
        $1::uuid,
        $2,
@@ -130,7 +131,8 @@ export async function criarDesafioIdentidade(
        $6,
        $7,
        $8,
-       $9
+       $9,
+       clock_timestamp()
      )
      RETURNING ${validacaoColumns}`,
     [
@@ -147,6 +149,69 @@ export async function criarDesafioIdentidade(
   );
 
   return mapValidacao(result.rows[0]);
+}
+
+/** Tetos por cliente, somando os desafios genéricos (fechamento, contrato e "Meu pedido"). */
+export type LimitesPorCliente = { porHora: number; porDia: number; errosPorDia: number };
+
+/**
+ * Confere um desafio recém-gravado ANTES do envio:
+ *  - LIMITE: o cliente passou do teto; o desafio é apagado (nunca foi enviado e não conta) e o código anterior segue valendo;
+ *  - SUPERADO: outro pedido do mesmo cliente e finalidade nasceu depois; só o mais novo é enviado;
+ *  - ADMITIDO: os pendentes anteriores do mesmo cliente e finalidade foram cancelados.
+ *
+ * Gravar primeiro e contar depois dispensa trava e transação (há chamador que usa o pool direto): cada pedido
+ * concorrente enxerga o próprio desafio e os já gravados, então o teto nunca é ultrapassado. No limite exato, dois
+ * pedidos simultâneos podem ser recusados juntos. `limites` nulo (troca de canal) não conta, só encerra os anteriores.
+ * AREA_FAMILIA fica fora: tem teto próprio por pessoa (lib/area-familia/acesso.ts).
+ */
+export async function admitirDesafio(
+  desafio: Pick<ValidacaoIdentidadeRecord, "id" | "clienteId" | "finalidade">,
+  limites: LimitesPorCliente | null,
+  customDb?: DbExecutor,
+): Promise<"ADMITIDO" | "LIMITE" | "SUPERADO"> {
+  const exec = executor(customDb);
+  if (limites) {
+    const uso = (await exec.query<{ hora: number; dia: number; erros: number }>(
+      `SELECT count(*) FILTER (WHERE criado_em > clock_timestamp() - interval '1 hour')::int AS hora,
+              count(*)::int AS dia,
+              coalesce(sum(tentativas), 0)::int AS erros
+         FROM validacoes_identidade_cliente
+        WHERE cliente_id = $1::uuid
+          AND finalidade <> 'AREA_FAMILIA'
+          AND recuperacao_solicitada_em IS NULL
+          AND criado_em > clock_timestamp() - interval '24 hours'`,
+      [desafio.clienteId],
+    )).rows[0];
+    // As contagens incluem o próprio desafio.
+    if (uso.hora > limites.porHora || uso.dia > limites.porDia || uso.erros >= limites.errosPorDia) {
+      await exec.query(
+        `DELETE FROM validacoes_identidade_cliente
+          WHERE id = $1::uuid AND status IN ('PENDENTE', 'CANCELADA') AND envios = 0 AND tentativas = 0`,
+        [desafio.id],
+      );
+      return "LIMITE";
+    }
+  }
+
+  // Só o mais novo fica pendente; o próprio desafio também sai se já houver um depois dele.
+  await exec.query(
+    `UPDATE validacoes_identidade_cliente v
+        SET status = 'CANCELADA'
+      WHERE v.cliente_id = $1::uuid
+        AND v.finalidade = $2
+        AND v.status = 'PENDENTE'
+        AND EXISTS (
+          SELECT 1 FROM validacoes_identidade_cliente n
+           WHERE n.cliente_id = v.cliente_id
+             AND n.finalidade = v.finalidade
+             AND n.status = 'PENDENTE'
+             AND (n.criado_em, n.id) > (v.criado_em, v.id)
+        )`,
+    [desafio.clienteId, desafio.finalidade],
+  );
+  const atual = await buscarValidacaoPorId(desafio.id, customDb);
+  return atual?.status === "PENDENTE" ? "ADMITIDO" : "SUPERADO";
 }
 
 export async function registrarEnvioOtp(
@@ -189,14 +254,15 @@ export async function cancelarValidacaoPendente(
 
 /**
  * Reserva por e-mail (P2 do Astra, 12/11): quando o envio pelo e-mail falha, o desafio do WhatsApp que acabou de ser
- * cancelado volta a valer. Só reabre o que ainda pode ser pendente (sem prova, sem consumo, código não expirado).
+ * cancelado volta a valer. Só reabre o que ainda pode ser pendente (sem prova, sem consumo, código não expirado) e se
+ * o cliente não pediu outro código nesse meio-tempo.
  */
 export async function reabrirValidacaoCancelada(
   validacaoId: string,
   customDb?: DbExecutor,
 ): Promise<ValidacaoIdentidadeRecord | null> {
   const result = await executor(customDb).query<ValidacaoIdentidadeRow>(
-    `UPDATE validacoes_identidade_cliente
+    `UPDATE validacoes_identidade_cliente v
         SET status = 'PENDENTE'
       WHERE id = $1::uuid
         AND status = 'CANCELADA'
@@ -205,6 +271,10 @@ export async function reabrirValidacaoCancelada(
         AND token_prova_hash IS NULL
         AND consumido_em IS NULL
         AND recuperacao_solicitada_em IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM validacoes_identidade_cliente n
+           WHERE n.cliente_id = v.cliente_id AND n.finalidade = v.finalidade AND n.status = 'PENDENTE'
+        )
       RETURNING ${validacaoColumns}`,
     [validacaoId],
   );
