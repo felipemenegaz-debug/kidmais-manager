@@ -203,6 +203,11 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   fornecedores: { versao: 1, sha256: "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272", em: "2026-12-26" },
   // 26/12/2026 (Felipe: "Aprovo o artigo"): aplicativo do freelancer, só para staging enquanto ele estiver desligado em production.
   "app-do-freelancer": { versao: 1, sha256: "52f7156c3d40716c300d737efe62ef176bbccc0efa69d715abf41dec4c3b282f", em: "2026-12-26" },
+  // 26/12/2026 (Felipe: "Aprovo os 4"): lote 2, dinheiro. O prazo do Pix parcelado fica só em staging até a migration 176 ir a production.
+  "pre-reserva-e-sinal": { versao: 1, sha256: "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827", em: "2026-12-26" },
+  "pix-automatico": { versao: 1, sha256: "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89", em: "2026-12-26" },
+  "descontos-e-promocoes": { versao: 1, sha256: "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa", em: "2026-12-26" },
+  "prazo-do-pix-parcelado": { versao: 1, sha256: "d31d86ceb9adccf94332df0876ef6e1a1c2830e350a09f89fa73fafc4f63c121", em: "2026-12-26" },
   // 07/12/2026 (Felipe: "Aprovo as duas"): mesmo texto do plano automático na assinatura.
   "financeiro-recebimentos": { versao: 5, sha256: "2700c118131f7b4cabc4e8babb669fee1413953e4c8212f676b0c54749342232", em: "2026-12-25" },
   // 08/12/2026 (Felipe: "Sim, aprovar artigos"): a tela virou Documentos, com o contrato do buffet no topo.

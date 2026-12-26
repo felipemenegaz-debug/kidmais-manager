@@ -26,6 +26,7 @@ export const ARTIGO_DA_ROTA: Readonly<Record<string, string>> = {
     '/admin/financeiro/contas-pagar': 'contas-a-pagar-e-caixa',
     '/admin/financeiro/fluxo-caixa': 'contas-a-pagar-e-caixa',
     '/admin/financeiro/relatorios': 'contas-a-pagar-e-caixa',
+    '/admin/financeiro/devolucoes-pre-reserva': 'pre-reserva-e-sinal',
     '/admin/conexoes-ia': 'assistentes-externos',
     '/admin/configuracoes/perfil-empresa': 'perfil-da-empresa',
     '/admin/configuracoes/agenda': 'agenda-e-horarios',
@@ -37,6 +38,7 @@ export const ARTIGO_DA_ROTA: Readonly<Record<string, string>> = {
     '/admin/configuracoes/acessos': 'usuarios-e-acessos',
     '/admin/configuracoes/whatsapp': 'conectar-whatsapp',
     '/admin/configuracoes/meta': 'conectar-whatsapp',
+    '/admin/configuracoes/descontos': 'descontos-e-promocoes',
     '/admin/configuracoes/creditos': 'creditos-de-ia',
 };
 
