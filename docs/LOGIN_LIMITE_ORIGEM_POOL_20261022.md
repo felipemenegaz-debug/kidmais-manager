@@ -161,7 +161,7 @@ Origem `null` não vira mais uma chave única com o teto de um IP em nenhum flux
 | Recuperação — redefinir | 10 / 900 s por IP | 10 / 900 s **por link** |
 | Cadastro — pedido | 10 / 3600 s por IP | teto global alto, 300 / 3600 s; limite por e-mail continua |
 | Cadastro — confirmar | 30 / 900 s por IP | 30 / 900 s **por link** |
-| Webhook do Asaas | 300 / 60 s por IP; registro de recusas 10 / 600 s | baldes **separados por resultado do token** (válido × inválido, 3000 / 60 s cada); registro de recusas 10 / 600 s. Uma enxurrada com token errado não trava as entregas autênticas |
+| Webhook do Asaas (IPv6 pela rede /64 desde 26/12/2026, também no do Pix das parcelas) | 300 / 60 s por IP; registro de recusas 10 / 600 s | baldes **separados por resultado do token** (válido × inválido, 3000 / 60 s cada); registro de recusas 10 / 600 s. Uma enxurrada com token errado não trava as entregas autênticas |
 | Limite público em memória (cotação, fechamento, agenda, identidade) e formulário do site | 120/min, 10/h, 20/h por IP; PEDIDO também 60/h por empresa | balde **por endereço de empresa** (chave comum só quando não há empresa) com teto **10×**; PEDIDO mantém 60/h por empresa |
 
 - `lib/acessos/limite-origem.ts` é **idêntico** ao do clone `kidmais-manager-acessos-scrypt-20261022` (mesmo `consumirOrigem`, mesmas namespaces `<fluxo>-sem-origem`, mesmos tetos de 300). As chamadas em convites/recuperação/cadastro foram escritas como lá, para a integração não divergir. Ao integrar aquele clone, **manter a regra de origem desta branch** (o clone ainda seleciona o último XFF).
