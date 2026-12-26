@@ -84,7 +84,7 @@ async function linhas(db: Client, cpf: string) {
   return (await db.query<Linha>(
     `SELECT v.id::text AS id, v.canal, v.status, v.tentativas, v.envios, v.max_tentativas, v.max_envios
        FROM validacoes_identidade_cliente v JOIN clientes c ON c.id = v.cliente_id
-      WHERE c.cpf = $1 ORDER BY v.criado_em, v.canal DESC`, [cpf])).rows;
+      WHERE c.cpf = $1 ORDER BY v.criado_em, v.canal DESC, v.status`, [cpf])).rows;
 }
 
 test.before(async () => {
