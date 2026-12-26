@@ -379,3 +379,37 @@ test('sem IP confiável: enxurrada com token errado não bloqueia a entrega aut�
     for (let i = 0; i < 300; i += 1) await receberWebhookAsaas(req({}, 'x'.repeat(40)), comIp.deps);
     assert.equal((await receberWebhookAsaas(req({}, 'x'.repeat(40)), comIp.deps)).status, 429);
 });
+
+test('IPv6 conta pela rede /64 (cota e registro de recusas); outra rede e IPv4 seguem independentes; auditoria guarda o IP completo', async () => {
+    const { banco, deps, limites } = ambiente();
+    banco.assinaturas.set(EMP_A, novaAssinatura(EMP_A));
+    const ipsAuditados: unknown[] = [];
+    deps.withTransaction = async (t) => t({
+        query: (sql: string, params?: unknown[]) => {
+            if (/INSERT INTO auditoria/.test(sql)) ipsAuditados.push(params?.[2]);
+            return banco.query(sql, params as never);
+        },
+    } as never);
+    const recusado = async (ip: string) => {
+        deps.ip = ip;
+        return (await receberWebhookAsaas(req({}, 'x'.repeat(40)), deps)).status;
+    };
+    const valido = async (ip: string, id: string) => {
+        deps.ip = ip;
+        return (await receberWebhookAsaas(req(evento(id, 'PAYMENT_RECEIVED', 'sub_1', EMP_A)), deps)).status;
+    };
+    assert.equal(await valido('2804:14c:65:a1::1', 'evt_v6'), 200, 'token válido por IPv6 é aceito');
+    // 299 endereços diferentes da mesma /64 completam os 300 da janela.
+    for (let i = 0; i < 299; i += 1)
+        assert.equal(await recusado(`2804:14c:65:a1::${(i + 2).toString(16)}`), 401);
+    assert.equal(ipsAuditados.length, 10, 'o registro de recusas também é por /64');
+    assert.deepEqual(ipsAuditados.slice(0, 2), ['2804:14c:65:a1::2', '2804:14c:65:a1::3']);
+    assert.equal(await recusado('2804:14c:65:a1:ffff:1:2:3'), 429, 'mesma /64, cota já gasta');
+    assert.equal(await valido('2804:14c:65:a2::1', 'evt_outra_rede'), 200, 'outra /64 tem a própria cota');
+    assert.equal(await valido('177.10.20.30', 'evt_v4'), 200);
+    assert.equal(await valido('177.10.20.31', 'evt_v4b'), 200);
+    assert.deepEqual([...limites].filter(([k]) => k.startsWith('WEBHOOK_ASAAS|')), [
+        ['WEBHOOK_ASAAS|2804:14c:65:a1::/64', 301], ['WEBHOOK_ASAAS|2804:14c:65:a2::/64', 1],
+        ['WEBHOOK_ASAAS|177.10.20.30', 1], ['WEBHOOK_ASAAS|177.10.20.31', 1],
+    ]);
+});
