@@ -128,8 +128,11 @@ function executorFrom(client: Pool | PoolClient, via: ViaDaConsulta): DbExecutor
   };
 }
 
+/** Marca o executor do pool, que não garante a mesma conexão entre consultas. Lida por quem precisa de UMA transação. */
+const DO_POOL = Symbol.for("kidmais.executor-do-pool");
+
 export function db(): DbExecutor {
-  return executorFrom(getPool(), "pool");
+  return Object.assign(executorFrom(getPool(), "pool"), { [DO_POOL]: true });
 }
 
 export async function withTransaction<T>(

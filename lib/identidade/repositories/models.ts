@@ -66,6 +66,8 @@ export type CreateDesafioIdentidadeInput = {
   /** Reserva por e-mail: o desafio novo herda as tentativas e os envios já gastos no anterior. */
   tentativas?: number;
   envios?: number;
+  /** Troca de canal: a hora do desafio de origem, para os dois contarem como UMA emissão nos tetos por cliente. */
+  criadoEm?: string;
 };
 
 export type ConfirmarValidacaoInput = {

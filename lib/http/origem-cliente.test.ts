@@ -61,6 +61,9 @@ test('origem: normalização e agrupamento IPv6 por /64', () => {
     assert.equal(chaveDaOrigem('2804:14c:65:a1::1'), '2804:14c:65:a1::/64');
     assert.equal(chaveDaOrigem('2804:14c:65:a1:ffff:1:2:3'), '2804:14c:65:a1::/64');
     assert.equal(chaveDaOrigem('2804:14c::9'), '2804:14c:0:0::/64');
+    // A mesma rede em grafia mista (final em IPv4 decimal) e em hexadecimal.
+    assert.equal(chaveDaOrigem('2600::a:b:c:1.2.3.4'), chaveDaOrigem('2600::a:b:c:102:304'));
+    assert.equal(chaveDaOrigem('2600::a:b:c:1.2.3.4'), '2600:0:0:a::/64');
     assert.notEqual(chaveDaOrigem('2804:14c:65:a1::1'), chaveDaOrigem('2804:14c:65:a2::1'));
 });
 
@@ -148,7 +151,7 @@ test('P3-R3-3: marca repetida mil vezes gera no máximo MARCAS_POR_JANELA linhas
 
 test('causa do 500 vai ao log sem mensagem: nome, código e local no código (r5)', () => {
     const c = causaDoErro(Object.assign(new Error('timeout exceeded when trying to connect para pessoa@exemplo.test'), { code: 'ETIMEDOUT' }));
-    assert.deepEqual(c, { nome: 'Error', codigo: 'ETIMEDOUT', onde: 'lib/http/origem-cliente.test.ts:150' });
+    assert.deepEqual(c, { nome: 'Error', codigo: 'ETIMEDOUT', onde: 'lib/http/origem-cliente.test.ts:153' });
     assert.ok(!JSON.stringify(c).includes('exemplo.test'));
     assert.deepEqual(causaDoErro(undefined), { nome: 'undefined', codigo: null, onde: null });
 });

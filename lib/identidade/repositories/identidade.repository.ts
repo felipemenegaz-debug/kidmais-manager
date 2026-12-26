@@ -1,5 +1,5 @@
 import type { DbExecutor } from "../../db/contracts";
-import { db } from "../../db/postgres";
+import { db, withTransaction } from "../../db/postgres";
 import type {
   ConfirmarValidacaoInput,
   ConsumirProvaIdentidadeContratoInput,
@@ -132,7 +132,7 @@ export async function criarDesafioIdentidade(
        $7,
        $8,
        $9,
-       clock_timestamp()
+       COALESCE($10::timestamptz, clock_timestamp())
      )
      RETURNING ${validacaoColumns}`,
     [
@@ -145,6 +145,7 @@ export async function criarDesafioIdentidade(
       input.maxEnvios ?? 3,
       input.tentativas ?? 0,
       input.envios ?? 0,
+      input.criadoEm ?? null,
     ],
   );
 
@@ -155,63 +156,104 @@ export async function criarDesafioIdentidade(
 export type LimitesPorCliente = { porHora: number; porDia: number; errosPorDia: number };
 
 /**
- * Confere um desafio recém-gravado ANTES do envio:
- *  - LIMITE: o cliente passou do teto; o desafio é apagado (nunca foi enviado e não conta) e o código anterior segue valendo;
- *  - SUPERADO: outro pedido do mesmo cliente e finalidade nasceu depois; só o mais novo é enviado;
- *  - ADMITIDO: os pendentes anteriores do mesmo cliente e finalidade foram cancelados.
- *
- * Gravar primeiro e contar depois dispensa trava e transação (há chamador que usa o pool direto): cada pedido
- * concorrente enxerga o próprio desafio e os já gravados, então o teto nunca é ultrapassado. No limite exato, dois
- * pedidos simultâneos podem ser recusados juntos. `limites` nulo (troca de canal) não conta, só encerra os anteriores.
- * AREA_FAMILIA fica fora: tem teto próprio por pessoa (lib/area-familia/acesso.ts).
+ * Um envio em curso segura pedidos novos do mesmo cliente e finalidade, para os códigos não chegarem fora de ordem sem
+ * prender conexão durante a chamada externa. Maior que o prazo dos provedores; só dura isso se o processo cair no meio.
  */
-export async function admitirDesafio(
-  desafio: Pick<ValidacaoIdentidadeRecord, "id" | "clienteId" | "finalidade">,
-  limites: LimitesPorCliente | null,
-  customDb?: DbExecutor,
-): Promise<"ADMITIDO" | "LIMITE" | "SUPERADO"> {
-  const exec = executor(customDb);
-  if (limites) {
-    const uso = (await exec.query<{ hora: number; dia: number; erros: number }>(
-      `SELECT count(*) FILTER (WHERE criado_em > clock_timestamp() - interval '1 hour')::int AS hora,
-              count(*)::int AS dia,
-              coalesce(sum(tentativas), 0)::int AS erros
-         FROM validacoes_identidade_cliente
-        WHERE cliente_id = $1::uuid
-          AND finalidade <> 'AREA_FAMILIA'
-          AND recuperacao_solicitada_em IS NULL
-          AND criado_em > clock_timestamp() - interval '24 hours'`,
-      [desafio.clienteId],
-    )).rows[0];
-    // As contagens incluem o próprio desafio.
-    if (uso.hora > limites.porHora || uso.dia > limites.porDia || uso.erros >= limites.errosPorDia) {
-      await exec.query(
-        `DELETE FROM validacoes_identidade_cliente
-          WHERE id = $1::uuid AND status IN ('PENDENTE', 'CANCELADA') AND envios = 0 AND tentativas = 0`,
-        [desafio.id],
-      );
-      return "LIMITE";
-    }
-  }
+const ENVIO_EM_CURSO = "interval '60 seconds'";
 
-  // Só o mais novo fica pendente; o próprio desafio também sai se já houver um depois dele.
-  await exec.query(
-    `UPDATE validacoes_identidade_cliente v
-        SET status = 'CANCELADA'
-      WHERE v.cliente_id = $1::uuid
-        AND v.finalidade = $2
-        AND v.status = 'PENDENTE'
-        AND EXISTS (
-          SELECT 1 FROM validacoes_identidade_cliente n
-           WHERE n.cliente_id = v.cliente_id
-             AND n.finalidade = v.finalidade
-             AND n.status = 'PENDENTE'
-             AND (n.criado_em, n.id) > (v.criado_em, v.id)
-        )`,
-    [desafio.clienteId, desafio.finalidade],
-  );
-  const atual = await buscarValidacaoPorId(desafio.id, customDb);
-  return atual?.status === "PENDENTE" ? "ADMITIDO" : "SUPERADO";
+const DO_POOL = Symbol.for("kidmais.executor-do-pool");
+
+/** Sem executor, ou com o do pool (`db()`), abre uma transação própria; qualquer outro já é a transação de quem chama. */
+function naTransacao<T>(customDb: DbExecutor | undefined, work: (tx: DbExecutor) => Promise<T>): Promise<T> {
+  return !customDb || DO_POOL in customDb ? withTransaction(work) : work(customDb);
+}
+
+/**
+ * Serializa por cliente tudo o que decide qual código vale: emissão, troca de canal, desistência da troca e confirmação.
+ * Transação curta, nunca aberta durante o envio. AREA_FAMILIA fica fora: tem trava e teto por pessoa (lib/area-familia/acesso.ts).
+ */
+export function comTravaDoCliente<T>(
+  clienteId: string,
+  customDb: DbExecutor | undefined,
+  work: (tx: DbExecutor) => Promise<T>,
+): Promise<T> {
+  return naTransacao(customDb, async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:codigo-identidade:' || $1::text, 0))", [clienteId]);
+    return work(tx);
+  });
+}
+
+/**
+ * Uso do cliente nas últimas 24 horas. O desafio da troca de canal leva a hora e os erros do desafio de origem: os dois
+ * são uma emissão só, com os erros contados uma vez.
+ */
+export async function usoDeCodigosDoCliente(clienteId: string, customDb?: DbExecutor) {
+  return (await executor(customDb).query<{ hora: number; dia: number; erros: number }>(
+    `SELECT count(*) FILTER (WHERE criado_em > clock_timestamp() - interval '1 hour')::int AS hora,
+            count(*)::int AS dia,
+            coalesce(sum(erros), 0)::int AS erros
+       FROM (SELECT criado_em, max(tentativas) AS erros
+               FROM validacoes_identidade_cliente
+              WHERE cliente_id = $1::uuid
+                AND finalidade <> 'AREA_FAMILIA'
+                AND recuperacao_solicitada_em IS NULL
+                AND criado_em > clock_timestamp() - interval '24 hours'
+              GROUP BY finalidade, criado_em) emissoes`,
+    [clienteId],
+  )).rows[0];
+}
+
+/**
+ * Emissão de um código: confere envio em curso e tetos e, só se admitida, cancela o pendente anterior e grava o novo.
+ * Recusada, não grava nada e o código anterior segue valendo.
+ */
+export async function abrirDesafio(
+  input: CreateDesafioIdentidadeInput & { finalidade: ValidacaoIdentidadeRecord["finalidade"] },
+  limites: LimitesPorCliente,
+  customDb?: DbExecutor,
+): Promise<ValidacaoIdentidadeRecord | "LIMITE" | "ENVIANDO"> {
+  return comTravaDoCliente(input.clienteId, customDb, async (tx) => {
+    const emCurso = await tx.query(
+      `SELECT 1 FROM validacoes_identidade_cliente
+        WHERE cliente_id = $1::uuid AND finalidade = $2 AND status = 'PENDENTE' AND ultimo_envio_em IS NULL
+          AND atualizado_em > clock_timestamp() - ${ENVIO_EM_CURSO} LIMIT 1`,
+      [input.clienteId, input.finalidade],
+    );
+    if (emCurso.rows.length) return "ENVIANDO";
+    const uso = await usoDeCodigosDoCliente(input.clienteId, tx);
+    if (uso.hora >= limites.porHora || uso.dia >= limites.porDia || uso.erros >= limites.errosPorDia) return "LIMITE";
+    await tx.query(
+      "UPDATE validacoes_identidade_cliente SET status = 'CANCELADA' WHERE cliente_id = $1::uuid AND finalidade = $2 AND status = 'PENDENTE'",
+      [input.clienteId, input.finalidade],
+    );
+    return criarDesafioIdentidade(input, tx);
+  });
+}
+
+/**
+ * Troca de canal: cancela o desafio de origem e grava o novo no lugar, com os erros, envios e a hora dele. Devolve null se
+ * a origem já não estava pendente (pedido mais novo, outro clique ou código já usado).
+ */
+export async function trocarDesafio(
+  origemId: string,
+  input: CreateDesafioIdentidadeInput,
+  customDb?: DbExecutor,
+): Promise<ValidacaoIdentidadeRecord | null> {
+  return comTravaDoCliente(input.clienteId, customDb, async (tx) => {
+    const origem = await cancelarValidacaoPendente(origemId, tx);
+    if (!origem) return null;
+    const { tentativas, envios, maxTentativas, maxEnvios, criadoEm } = origem;
+    return criarDesafioIdentidade({ ...input, tentativas, envios, maxTentativas, maxEnvios, criadoEm }, tx);
+  });
+}
+
+/** O envio da troca falhou: a origem só volta a valer se o desafio da troca ainda era o código corrente. */
+export async function desfazerTroca(
+  troca: { clienteId: string; origemId: string; novoId: string },
+  customDb?: DbExecutor,
+): Promise<ValidacaoIdentidadeRecord | null> {
+  return comTravaDoCliente(troca.clienteId, customDb, async (tx) =>
+    (await cancelarValidacaoPendente(troca.novoId, tx)) ? reabrirValidacaoCancelada(troca.origemId, tx) : null);
 }
 
 export async function registrarEnvioOtp(
@@ -254,15 +296,14 @@ export async function cancelarValidacaoPendente(
 
 /**
  * Reserva por e-mail (P2 do Astra, 12/11): quando o envio pelo e-mail falha, o desafio do WhatsApp que acabou de ser
- * cancelado volta a valer. Só reabre o que ainda pode ser pendente (sem prova, sem consumo, código não expirado) e se
- * o cliente não pediu outro código nesse meio-tempo.
+ * cancelado volta a valer. Só reabre o que ainda pode ser pendente (sem prova, sem consumo, código não expirado).
  */
 export async function reabrirValidacaoCancelada(
   validacaoId: string,
   customDb?: DbExecutor,
 ): Promise<ValidacaoIdentidadeRecord | null> {
   const result = await executor(customDb).query<ValidacaoIdentidadeRow>(
-    `UPDATE validacoes_identidade_cliente v
+    `UPDATE validacoes_identidade_cliente
         SET status = 'PENDENTE'
       WHERE id = $1::uuid
         AND status = 'CANCELADA'
@@ -271,10 +312,6 @@ export async function reabrirValidacaoCancelada(
         AND token_prova_hash IS NULL
         AND consumido_em IS NULL
         AND recuperacao_solicitada_em IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM validacoes_identidade_cliente n
-           WHERE n.cliente_id = v.cliente_id AND n.finalidade = v.finalidade AND n.status = 'PENDENTE'
-        )
       RETURNING ${validacaoColumns}`,
     [validacaoId],
   );

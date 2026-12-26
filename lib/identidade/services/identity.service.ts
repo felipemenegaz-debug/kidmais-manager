@@ -17,18 +17,20 @@ import {
 } from "../../clientes/repositories";
 import { classificarDocumentoIdentidade, pareceCpf, type DocumentoIdentidade } from "../documento";
 import {
-  admitirDesafio,
+  abrirDesafio,
   buscarProvaConfirmadaPorTokenHash,
   buscarValidacaoPorId,
   cancelarValidacaoPendente,
   confirmarValidacao,
   consumirProvaIdentidade,
   consumirProvaIdentidadeParaContrato,
-  criarDesafioIdentidade,
+  comTravaDoCliente,
   criarRecuperacaoPendente,
-  reabrirValidacaoCancelada,
+  desfazerTroca,
   registrarEnvioOtp,
   registrarTentativaInvalida,
+  trocarDesafio,
+  usoDeCodigosDoCliente,
   type ValidacaoIdentidadeCanal,
   type ValidacaoIdentidadeFinalidade,
   type ValidacaoIdentidadeRecord,
@@ -56,7 +58,7 @@ const DEFAULT_MAX_ENVIOS = 3;
 const DEFAULT_RESERVA_EMAIL_ESPERA_MS = 60 * 1000;
 /**
  * Por cliente, venha de onde vier o pedido: cada desafio aceita 5 erros, e sem estes tetos bastava pedir outro código.
- * A troca de canal conta como um desafio e repete os erros herdados; por isso há folga sobre o uso normal.
+ * A troca de canal faz parte da mesma emissão. O teto de erros vale ao pedir e ao confirmar.
  */
 const LIMITES_POR_CLIENTE = { porHora: 6, porDia: 12, errosPorDia: 15 } as const;
 
@@ -313,8 +315,8 @@ export async function consultarCpfPublico(
  * - token de prova possui alta entropia e só seu SHA-256 é persistido;
  * - cliente canônico é sempre resolvido no backend.
  */
-/** Contadores do desafio anterior que o desafio novo (troca para o e-mail) precisa respeitar. */
-type LimitesHerdados = Pick<ValidacaoIdentidadeRecord, "tentativas" | "envios" | "maxTentativas" | "maxEnvios">;
+/** Troca para o e-mail: o desafio novo entra no lugar do de origem e herda os contadores dele (P1 do Astra, 12/11). */
+type TrocaDeCanal = { origemId: string; motivo: Parameters<typeof registrarReservaEmail>[0] };
 
 export function criarIdentityService(options: IdentityServiceOptions) {
   validarConfiguracao(options);
@@ -373,13 +375,17 @@ export function criarIdentityService(options: IdentityServiceOptions) {
         error instanceof IdentityServiceError &&
         error.code === "FALHA_ENVIO_OTP" &&
         error.details?.etapa === "ENVIO";
-      if (!falhouNoEnvio || input.canal !== "WHATSAPP" || !emailReserva) throw error;
+      if (!falhouNoEnvio || input.canal !== "WHATSAPP" || !emailReserva) {
+        await descartarNaoEnviado(error, customDb);
+        throw error;
+      }
 
-      registrarReservaEmail("FALHA_WHATSAPP");
-      // O desafio do WhatsApp nunca foi enviado; encerrá-lo evita dois códigos pendentes. O do e-mail herda os limites.
-      const anterior = await cancelarValidacaoPendente(String(error.details?.validacaoId), customDb);
-      if (!anterior) throw pedidoSuperado();
-      const emitido = await emitirOuDescartar(cliente, finalidade, "EMAIL", emailReserva, customDb, anterior);
+      // O desafio do WhatsApp nunca foi enviado: o do e-mail entra no lugar dele.
+      const troca: TrocaDeCanal = { origemId: String(error.details?.validacaoId), motivo: "FALHA_WHATSAPP" };
+      const emitido = await emitirDesafio(cliente, finalidade, "EMAIL", emailReserva, customDb, troca).catch(async (falha) => {
+        await descartarNaoEnviado(falha, customDb);
+        throw falha;
+      });
       return { ...desafioPublico(emitido, "EMAIL", emailReserva), reserva: "FALHA_WHATSAPP" };
     }
   }
@@ -404,7 +410,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     canal: ValidacaoIdentidadeCanal,
     destino: string,
     customDb?: DbExecutor,
-    herdado?: LimitesHerdados | null,
+    troca?: TrocaDeCanal,
   ) {
     const codigo = gerarOtp();
     if (!validarFormatoOtp(codigo)) {
@@ -422,31 +428,26 @@ export function criarIdentityService(options: IdentityServiceOptions) {
       codigoExpiraEm: expiraEm,
     });
 
-    const validacao = await criarDesafioIdentidade(
-      {
-        clienteId: cliente.id,
-        finalidade,
-        canal,
-        codigoHash,
-        codigoExpiraEm: expiraEm,
-        // P1 do Astra (12/11): trocar de canal não zera tentativas nem envios do desafio anterior.
-        maxTentativas: herdado?.maxTentativas ?? maxTentativas,
-        maxEnvios: herdado?.maxEnvios ?? maxEnvios,
-        tentativas: herdado?.tentativas ?? 0,
-        envios: herdado?.envios ?? 0,
-      },
-      customDb,
-    );
-
-    const admissao = await admitirDesafio(validacao, herdado ? null : LIMITES_POR_CLIENTE, customDb);
-    if (admissao === "LIMITE") {
-      throw new IdentityServiceError(
-        "LIMITE_ENVIOS_OTP",
-        "Muitos códigos ou tentativas para este cadastro. Aguarde e tente mais tarde, ou fale com o buffet.",
-        429,
-      );
+    const dados = { clienteId: cliente.id, finalidade, canal, codigoHash, codigoExpiraEm: expiraEm };
+    let validacao: ValidacaoIdentidadeRecord;
+    if (troca) {
+      const trocada = await trocarDesafio(troca.origemId, dados, customDb);
+      if (!trocada) throw pedidoSuperado();
+      validacao = trocada;
+      registrarReservaEmail(troca.motivo);
+    } else {
+      const aberto = await abrirDesafio({ ...dados, maxTentativas, maxEnvios }, LIMITES_POR_CLIENTE, customDb);
+      if (typeof aberto === "string") {
+        throw new IdentityServiceError(
+          "LIMITE_ENVIOS_OTP",
+          aberto === "ENVIANDO"
+            ? "Já estamos enviando um código para este cadastro. Aguarde alguns segundos."
+            : "Muitos códigos ou tentativas para este cadastro. Aguarde e tente mais tarde, ou fale com o buffet.",
+          429,
+        );
+      }
+      validacao = aberto;
     }
-    if (admissao === "SUPERADO") throw pedidoSuperado();
 
     // `etapa` separa a falha do provedor (ENVIO, elegível à reserva) da falha ao registrar um envio já feito.
     let etapa: "ENVIO" | "REGISTRO" = "ENVIO";
@@ -466,6 +467,8 @@ export function criarIdentityService(options: IdentityServiceOptions) {
       );
 
       if (!envioRegistrado) {
+        // Só depois do prazo de envio em curso outro pedido pode ter tomado o lugar deste.
+        if ((await buscarValidacaoPorId(validacao.id, customDb))?.status === "CANCELADA") throw pedidoSuperado();
         throw new IdentityServiceError(
           "CONFIGURACAO_IDENTIDADE_INVALIDA",
           "Não foi possível registrar o envio do código de validação.",
@@ -481,6 +484,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
         liberaReservaEm: adicionarMs(baseReserva, reservaEmailEsperaMs).toISOString(),
       };
     } catch (error) {
+      if (error instanceof IdentityServiceError && error.code === "VALIDACAO_NAO_PENDENTE") throw error;
       throw new IdentityServiceError(
         "FALHA_ENVIO_OTP",
         "Não foi possível enviar o código de validação.",
@@ -494,22 +498,16 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     }
   }
 
-  /** Emite o desafio; se falhar, cancela o que chegou a ser criado (nunca fica um código pendente sem envio). */
-  async function emitirOuDescartar(
-    cliente: ClienteRecord,
-    finalidade: ValidacaoIdentidadeFinalidade,
-    canal: ValidacaoIdentidadeCanal,
-    destino: string,
-    customDb: DbExecutor | undefined,
-    herdado: LimitesHerdados | null,
-  ) {
-    try {
-      return await emitirDesafio(cliente, finalidade, canal, destino, customDb, herdado);
-    } catch (error) {
-      const criada = error instanceof IdentityServiceError ? error.details?.validacaoId : undefined;
-      if (typeof criada === "string") await cancelarValidacaoPendente(criada, customDb).catch(() => null);
-      throw error;
-    }
+  /** Id do desafio gravado por uma emissão que falhou no envio; undefined quando nada foi gravado. */
+  function desafioDaFalha(error: unknown) {
+    const id = error instanceof IdentityServiceError ? error.details?.validacaoId : undefined;
+    return typeof id === "string" ? id : undefined;
+  }
+
+  /** Nunca fica um código pendente sem envio (também liberaria o próximo pedido só depois do prazo de envio em curso). */
+  async function descartarNaoEnviado(error: unknown, customDb?: DbExecutor) {
+    const id = desafioDaFalha(error);
+    if (id) await cancelarValidacaoPendente(id, customDb).catch(() => null);
   }
 
   /**
@@ -580,23 +578,14 @@ export function criarIdentityService(options: IdentityServiceOptions) {
       );
     }
 
-    // Só um pedido vence (cliques repetidos ou abas paralelas): o perdedor recebe VALIDACAO_NAO_PENDENTE.
-    const cancelada = await cancelarValidacaoPendente(validacao.id, customDb);
-    if (!cancelada) {
-      throw new IdentityServiceError(
-        "VALIDACAO_NAO_PENDENTE",
-        "Esta validação não está mais pendente.",
-        409,
-      );
-    }
-
-    registrarReservaEmail("PEDIDO_CLIENTE");
+    // Só um pedido vence (cliques repetidos, abas paralelas ou código mais novo): o perdedor recebe VALIDACAO_NAO_PENDENTE.
     let emitido: Awaited<ReturnType<typeof emitirDesafio>>;
     try {
-      emitido = await emitirOuDescartar(cliente, finalidadeGenerica, "EMAIL", email, customDb, cancelada);
+      emitido = await emitirDesafio(cliente, finalidadeGenerica, "EMAIL", email, customDb, { origemId: validacao.id, motivo: "PEDIDO_CLIENTE" });
     } catch (error) {
       // P2 do Astra (12/11): se o e-mail falha, o código do WhatsApp volta a valer (mesmo id, mesmo acesso da tela).
-      await reabrirValidacaoCancelada(validacao.id, customDb).catch(() => null);
+      const novoId = desafioDaFalha(error);
+      if (novoId) await desfazerTroca({ clienteId: cliente.id, origemId: validacao.id, novoId }, customDb).catch(() => null);
       throw error;
     }
     return { ...desafioPublico(emitido, "EMAIL", email), reserva: "PEDIDO_CLIENTE" };
@@ -606,17 +595,32 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     input: ConfirmarCodigoIdentidadeInput,
     customDb?: DbExecutor,
   ): Promise<ProvaIdentidadePublica> {
-    const codigo = input.codigo.trim();
-    const validacao = await buscarValidacaoPorId(input.validacaoId, customDb);
+    const alvo = await buscarValidacaoPorId(input.validacaoId, customDb);
 
     // A área "Minha festa" (123) confirma pelo fluxo próprio (código certo vira sessão no mesmo commit); aqui ela é
     // "não encontrada", igual a um id que não existe, e nenhuma tentativa é gasta.
-    if (!validacao || validacao.finalidade === "AREA_FAMILIA") {
+    if (!alvo || alvo.finalidade === "AREA_FAMILIA") {
       throw new IdentityServiceError(
         "VALIDACAO_NAO_ENCONTRADA",
         "Validação de identidade não encontrada.",
         404,
       );
+    }
+
+    // O erro que gasta tentativa é DEVOLVIDO, não lançado: a contagem precisa do COMMIT.
+    const resultado = await comTravaDoCliente(alvo.clienteId, customDb, (tx) => conferirCodigo(input, tx));
+    if (resultado instanceof IdentityServiceError) throw resultado;
+    return resultado;
+  }
+
+  async function conferirCodigo(
+    input: ConfirmarCodigoIdentidadeInput,
+    tx: DbExecutor,
+  ): Promise<ProvaIdentidadePublica | IdentityServiceError> {
+    const codigo = input.codigo.trim();
+    const validacao = await buscarValidacaoPorId(input.validacaoId, tx);
+    if (!validacao) {
+      throw new IdentityServiceError("VALIDACAO_NAO_ENCONTRADA", "Validação de identidade não encontrada.", 404);
     }
 
     assertValidacaoPendente(validacao);
@@ -642,6 +646,15 @@ export function criarIdentityService(options: IdentityServiceOptions) {
       );
     }
 
+    const saldoDoDia = LIMITES_POR_CLIENTE.errosPorDia - (await usoDeCodigosDoCliente(validacao.clienteId, tx)).erros;
+    if (saldoDoDia <= 0) {
+      throw new IdentityServiceError(
+        "CODIGO_BLOQUEADO",
+        "Muitas tentativas para este cadastro. Aguarde e tente mais tarde, ou fale com o buffet.",
+        429,
+      );
+    }
+
     const candidatoHash = validarFormatoOtp(codigo)
       ? hashOtp(codigo, options.otpPepper, {
           clienteId: validacao.clienteId,
@@ -653,11 +666,11 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     if (!hashesIguais(validacao.codigoHash, candidatoHash)) {
       const aposTentativa = await registrarTentativaInvalida(
         validacao.id,
-        customDb,
+        tx,
       );
 
-      if (aposTentativa?.status === "BLOQUEADA") {
-        throw new IdentityServiceError(
+      if (aposTentativa?.status === "BLOQUEADA" || saldoDoDia === 1) {
+        return new IdentityServiceError(
           "CODIGO_BLOQUEADO",
           "O limite de tentativas desta validação foi atingido.",
           429,
@@ -666,12 +679,12 @@ export function criarIdentityService(options: IdentityServiceOptions) {
 
       const tentativasRestantes = aposTentativa
         ? Math.max(
-            aposTentativa.maxTentativas - aposTentativa.tentativas,
+            Math.min(aposTentativa.maxTentativas - aposTentativa.tentativas, saldoDoDia - 1),
             0,
           )
         : 0;
 
-      throw new IdentityServiceError(
+      return new IdentityServiceError(
         "CODIGO_INVALIDO",
         "Código de validação inválido.",
         400,
@@ -695,7 +708,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
         tokenProvaHash: hashProvaIdentidadeToken(provaToken),
         provaExpiraEm,
       },
-      customDb,
+      tx,
     );
 
     if (!confirmada) {
