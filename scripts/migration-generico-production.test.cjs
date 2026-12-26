@@ -94,7 +94,7 @@ const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcad
 
 test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146, 154 e 156 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -146,7 +146,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -330,8 +330,8 @@ test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por o
 });
 
 test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = postcheck da 125 com o CHECK da 160; ausente = histórico; parcial = recusa', async () => {
-  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO).sort(), ['125', '167', '171', '175']);
-  assert.ok(!Array.isArray(g.SUCESSORA_DE_TRECHO['125']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['171']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['175']), 'só a 167 tem mais de uma via');
+  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO).sort(), ['125', '167', '170', '171', '175']);
+  assert.ok(!Array.isArray(g.SUCESSORA_DE_TRECHO['125']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['171']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['170']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['175']), 'só a 167 tem mais de uma via');
   const t = g.SUCESSORA_DE_TRECHO['125'];
   assert.equal(t.via, '160');
   const raiz = path.resolve(__dirname, '..');
@@ -362,7 +362,7 @@ test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = 
 test('167 com as sucessoras de trecho 170 (P2-5 do Astra, M02-F1c.2 r2) e 182 (B1b-2): cada trecho só com a sua via presente; qualquer via parcial = recusa; registro delega igual', async () => {
   const lista = g.SUCESSORA_DE_TRECHO['167'];
   assert.ok(Array.isArray(lista) && Object.isFrozen(lista) && lista.every(Object.isFrozen));
-  assert.deepEqual(lista.map(t => t.via), ['170', '182']);
+  assert.deepEqual(lista.map(t => t.via), ['170', '182', '185']);
   const [t170, t182] = lista;
   const raiz = path.resolve(__dirname, '..');
   const pos167 = g.carregar(raiz, '167').postcheck, pos170 = g.carregar(raiz, '170').postcheck, pos182 = g.carregar(raiz, '182').postcheck;
@@ -383,39 +383,66 @@ test('167 com as sucessoras de trecho 170 (P2-5 do Astra, M02-F1c.2 r2) e 182 (B
   }; ler.lidas = lidas; return ler; };
   const volta = (pc, ts) => ts.reduce((acc, t) => acc.replace(t.para, t.de), pc);
   // 170 e 182 presentes: os dois trechos.
-  const ambas = lerCom({'170': 'presente', '182': 'presente'});
+  const ambas = lerCom({'170': 'presente', '182': 'presente', '185': 'ausente'});
   const com = await g.corposVigentes(ambas, raiz, '167');
-  assert.equal(com.via, '170,182'); assert.deepEqual(ambas.lidas, ['170', '182']);
+  assert.equal(com.via, '170,182'); assert.deepEqual(ambas.lidas, ['170', '182', '185']);
   assert.ok(!com.corpos.postcheck.includes(t170.de) && !com.corpos.postcheck.includes(t182.de));
   assert.equal(volta(com.corpos.postcheck, [t170, t182]), pos167, 'o resto das provas da 167 continua igual');
   // Só a 170: só o trecho dela (o hash de festa_vagas continua o histórico da 167).
-  const so170 = await g.corposVigentes(lerCom({'170': 'presente', '182': 'ausente'}), raiz, '167');
+  const so170 = await g.corposVigentes(lerCom({'170': 'presente', '182': 'ausente', '185': 'ausente'}), raiz, '167');
   assert.equal(so170.via, '170');
   assert.ok(so170.corpos.postcheck.includes(t182.de) && !so170.corpos.postcheck.includes(t170.de));
   assert.equal(volta(so170.corpos.postcheck, [t170]), pos167);
   // Só a 182: só o trecho dela (o hash de festa_equipe_eventos continua o histórico da 167).
-  const so182 = await g.corposVigentes(lerCom({'170': 'ausente', '182': 'presente'}), raiz, '167');
+  const so182 = await g.corposVigentes(lerCom({'170': 'ausente', '182': 'presente', '185': 'ausente'}), raiz, '167');
   assert.equal(so182.via, '182');
   assert.ok(so182.corpos.postcheck.includes(t170.de) && !so182.corpos.postcheck.includes(t182.de));
   assert.equal(volta(so182.corpos.postcheck, [t182]), pos167);
   // Nenhuma: o histórico.
-  const sem = await g.corposVigentes(lerCom({'170': 'ausente', '182': 'ausente'}), raiz, '167');
+  const sem = await g.corposVigentes(lerCom({'170': 'ausente', '182': 'ausente', '185': 'ausente'}), raiz, '167');
   assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos167);
   // Qualquer via parcial recusa, com a outra presente ou ausente.
-  for (const sits of [{'170': 'presente', '182': 'parcial'}, {'170': 'ausente', '182': 'parcial'}]) {
+  for (const sits of [{'170': 'presente', '182': 'parcial', '185': 'ausente'}, {'170': 'ausente', '182': 'parcial', '185': 'ausente'}]) {
     const p = await g.corposVigentes(lerCom(sits), raiz, '167');
     assert.match(p.falha, /^SUCESSORA_PARCIAL 182 \(falta kidmais182_vagas_minuto_check \(definição exata, validada\)\)/); assert.equal(p.corpos, undefined);
   }
-  for (const sits of [{'170': 'parcial', '182': 'presente'}, {'170': 'parcial', '182': 'ausente'}]) {
+  for (const sits of [{'170': 'parcial', '182': 'presente', '185': 'ausente'}, {'170': 'parcial', '182': 'ausente', '185': 'ausente'}]) {
     const p = await g.corposVigentes(lerCom(sits), raiz, '167');
     assert.match(p.falha, /^SUCESSORA_PARCIAL 170 /); assert.equal(p.corpos, undefined);
   }
   // Registro: o mesmo resolvedor.
   const reg = require('./registro-migrations-banco.cjs');
-  const r = await reg._teste.corposVigentes(lerCom({'170': 'presente', '182': 'presente'}), raiz, '167', g.carregar(raiz, '167'));
+  const r = await reg._teste.corposVigentes(lerCom({'170': 'presente', '182': 'presente', '185': 'ausente'}), raiz, '167', g.carregar(raiz, '167'));
   assert.equal(r.via, '170,182'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
 });
 
+test('167 e 170 com a sucessora de trecho 185 (limpeza por prazo): na 167 o trecho parte do hash da 170; parcial = recusa; 185 sem a 170 = recusa', async () => {
+  const raiz = path.resolve(__dirname, '..');
+  const pos = id => g.carregar(raiz, id).postcheck;
+  const t170 = g.SUCESSORA_DE_TRECHO['170'], [da170,, da185] = g.SUCESSORA_DE_TRECHO['167'];
+  assert.deepEqual([t170.via, da185.via], ['185', '185']);
+  const [colunas, restricoes] = g.trechosDe(da185);
+  assert.deepEqual([restricoes.de, restricoes.para], [t170.de, t170.para]); assert.equal(restricoes.de, da170.para, 'encadeia no hash que a 170 deixou');
+  for (const [id, hash, prova] of [['167', colunas.de, 'colunas de festa_equipe_eventos'], ['185', colunas.para, 'colunas de festa_equipe_eventos'],
+    ['170', restricoes.de, 'restrições de festa_equipe_eventos'], ['185', restricoes.para, 'restrições de festa_equipe_eventos']]) {
+    assert.equal(pos(id).split(hash).length, 2, id + ' ' + prova);
+    assert.match(pos(id).slice(pos(id).indexOf(hash)), new RegExp("^[^\\n]*\\n\\s*RAISE EXCEPTION '" + id + ": " + prova + " divergentes"), id);
+  }
+  const ler = sits => async sql => { const id = sql.match(/^\/\* estado-(\d+) \*\//)[1]; assert.ok(Object.hasOwn(sits, id), id); return linhaEstado(id, sits[id]); };
+  const com = await g.corposVigentes(ler({'170': true, '182': true, '185': true}), raiz, '167');
+  assert.equal(com.via, '170,182,185');
+  assert.ok(com.corpos.postcheck.includes(colunas.para) && com.corpos.postcheck.includes(restricoes.para));
+  assert.ok(![colunas.de, restricoes.de, da170.de].some(h => com.corpos.postcheck.includes(h)));
+  // Production hoje: sem o aplicativo (182 ausente), com a 170 e a 185.
+  assert.equal((await g.corposVigentes(ler({'170': true, '182': false, '185': true}), raiz, '167')).via, '170,185');
+  const so = await g.corposVigentes(ler({'185': true}), raiz, '170');
+  assert.equal(so.via, '185'); assert.equal(so.corpos.postcheck.replace(t170.para, t170.de), pos('170'), 'o resto das provas da 170 continua igual');
+  const sem = await g.corposVigentes(ler({'185': false}), raiz, '170');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos('170'));
+  assert.match((await g.corposVigentes(ler({'185': i => i === 0}), raiz, '170')).falha, /^SUCESSORA_PARCIAL 185 \(falta kidmais185_eventos_autor_check \(definição exata, validada\)\)/);
+  assert.match((await g.corposVigentes(ler({'170': true, '182': true, '185': i => i === 0}), raiz, '167')).falha, /^SUCESSORA_PARCIAL 185 /);
+  await assert.rejects(g.corposVigentes(ler({'170': false, '182': true, '185': true}), raiz, '167'), /TRECHO_DA_SUCESSORA_AUSENTE 167/);
+});
 test('175 com a sucessora de trecho 181 (B1b r1, P2 do Astra): presente = os dois hashes de restrições da 181; ausente = histórico; parcial = recusa; registro delega igual', async () => {
   const t = g.SUCESSORA_DE_TRECHO['175'];
   assert.equal(t.via, '181'); assert.equal(g.trechosDe(t).length, 2);
@@ -500,7 +527,7 @@ test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente 
 
 test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -1191,6 +1218,18 @@ test('183: colunas e CHECKs do aplicativo do freelancer; nome certo com outra de
   assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE|CREATE)\b/im);
 });
 
+test('185: só o CHECK de autor em festa_equipe_eventos (nome e definição exata validada) e o NOT NULL solto; nenhuma linha muda', () => {
+  const d = g.MIGRATIONS['185'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['kidmais185_eventos_autor_check', 'kidmais185_eventos_autor_check (definição exata, validada)']);
+  assert.deepEqual([d.removidos.length, d.origem.length, d.proibidos.length], [0, 0, 0]);
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema], [['festa_equipe_eventos'], [], [], false]);
+  assert.match(d.escopo, /exige a 167 e a 170/); assert.match(d.escopo, /desligada por padrão/);
+  const {migration} = g.carregar(path.resolve(__dirname, '..'), '185');
+  assert.equal(g.lerEstado('185', linhaEstado('185', false)).situacao, 'ausente'); assert.equal(g.lerEstado('185', linhaEstado('185', true)).situacao, 'presente');
+  assert.equal(g.lerEstado('185', linhaEstado('185', i => i === 0)).situacao, 'parcial');
+  assert.equal(migration.match(/ALTER COLUMN/g).length, 1); assert.match(migration, /ALTER COLUMN usuario_id DROP NOT NULL/);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE|CREATE)\b/im);
+});
 test('171 com a sucessora de trecho 183: presente = os quatro hashes da 183, cada um na prova certa; ausente = histórico; parcial = recusa', async () => {
   const t = g.SUCESSORA_DE_TRECHO['171'];
   assert.equal(t.via, '183'); assert.equal(g.trechosDe(t).length, 4);

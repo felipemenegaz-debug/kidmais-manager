@@ -119,11 +119,11 @@ export default function Profissionais({ comAplicativo = false, pessoaInicial = n
       const abertoEste = aberto === p.id;
       return <li key={p.id} className={styles.item} data-aberto={abertoEste || undefined}>
         <button type="button" id={`profissional-${p.id}`} className={styles.linha} aria-expanded={abertoEste} onClick={() => { setAberto(abertoEste ? null : p.id); setForm(null); setAviso(''); }}>
-          <span><span className={styles.nome}>{p.nome}</span><span className={styles.detalhe}>{p.dadosRemovidos ? 'Removido a pedido da pessoa' : p.funcoes.join(', ') || 'Função não informada'}</span></span>
+          <span><span className={styles.nome}>{p.nome}</span><span className={styles.detalhe}>{p.dadosRemovidos ? 'Dados removidos' : p.funcoes.join(', ') || 'Função não informada'}</span></span>
           <span className={styles.lado}>{notaDaPessoa(p.id) !== undefined && <span className={styles.selo}>Nota {notaEscrita(notaDaPessoa(p.id)!)}</span>}{comNotas?.esperandoResposta.includes(p.id) && <span className={`${styles.selo} ${styles.ruim}`}>Contestação para responder</span>}{p.tipo === 'FORNECEDOR' && <span className={styles.selo}>Fornecedor</span>}{usam.includes(p.id) && <span className={styles.selo}>Usa o aplicativo</span>}{!p.ativo && <span className={styles.selo}>{p.dadosRemovidos ? 'Dados removidos' : 'Inativo'}</span>}<span className={styles.detalhe}>{abertoEste ? 'Fechar' : 'Abrir'}</span></span>
         </button>
         {abertoEste && <div className={styles.ficha}>
-          {p.dadosRemovidos ? <p>Dados removidos a pedido da pessoa. Se ela voltar a trabalhar com você, faça um cadastro novo.</p> : form === p.id ? <Formulario key={p.revisao} p={p} veValores={dados.veValores} aoSalvar={salvo} aoCancelar={() => setForm(null)} /> : <>
+          {p.dadosRemovidos ? <p>Os dados saíram a pedido da pessoa ou pelo fim do prazo de guarda. Se ela voltar a trabalhar com você, faça um cadastro novo.</p> : form === p.id ? <Formulario key={p.revisao} p={p} veValores={dados.veValores} aoSalvar={salvo} aoCancelar={() => setForm(null)} /> : <>
             <p>Telefone: {p.telefone ? telefoneBr(p.telefone) : 'não informado'}</p>
             {dados.veValores && <p>Valor padrão: {p.valorPadraoCentavos == null ? 'não informado' : reais(p.valorPadraoCentavos)}</p>}
             {dados.podeOperar && <button type="button" className={styles.leve} onClick={() => setForm(p.id)}>Alterar dados</button>}

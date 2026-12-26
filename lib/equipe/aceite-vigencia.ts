@@ -73,10 +73,12 @@ export async function encerrarAceiteSeTermosMudaram(tx: DbExecutor, e: { empresa
  * (por id, em ordem) ANTES do profissional, na ordem do aceite público. Chamar antes de travar o cadastro do profissional.
  * Devolve quantas ofertas mudaram. Sem `usuarioId`, quem encerra é a própria pessoa, pela conta do aplicativo (exclusão da conta): só
  * os convites sem resposta (ABERTA; quem está na espera já respondeu e continua nela), com a origem SESSAO_APP (181) e o motivo dado.
+ * Com `sistema`, quem encerra é a limpeza por prazo (limpeza-prazo.ts): todos os convites, sem autor, com a origem SISTEMA (168).
  */
-export async function revogarOfertasDoPrestador(tx: DbExecutor, e: { empresaId: string; prestadorId: string; usuarioId: string } | { empresaId: string; prestadorId: string; usuarioId: null; motivo: string }) {
+export async function revogarOfertasDoPrestador(tx: DbExecutor, e: { empresaId: string; prestadorId: string; usuarioId: string } | { empresaId: string; prestadorId: string; usuarioId: null; motivo: string; sistema?: true }) {
   if (!(await aceitesInstalados(tx))) return 0;
-  const estados = e.usuarioId === null ? ['ABERTA'] : ['ABERTA', 'ESPERA'];
+  const peloApp = e.usuarioId === null && !e.sistema;
+  const estados = peloApp ? ['ABERTA'] : ['ABERTA', 'ESPERA'];
   const vagas = (await tx.query<{ vaga_id: string }>(`SELECT DISTINCT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado=ANY($3::text[])`,
     [e.empresaId, e.prestadorId, estados])).rows.map(r => r.vaga_id);
   if (!vagas.length) return 0;
@@ -92,7 +94,7 @@ export async function revogarOfertasDoPrestador(tx: DbExecutor, e: { empresaId: 
     await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados,criado_em)
       VALUES($1,$2,$3,$4,$5,$6,$7,$11,$8,$9::jsonb,$10::timestamptz)`,
     [e.empresaId, o.festa_id, o.vaga_id, o.reserva_id, o.id, e.prestadorId, o.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', e.usuarioId,
-      JSON.stringify({ motivo: o.motivo_fim }), o.em, e.usuarioId === null ? 'SESSAO_APP' : 'PAINEL']);
+      JSON.stringify({ motivo: o.motivo_fim }), o.em, peloApp ? 'SESSAO_APP' : e.usuarioId === null ? 'SISTEMA' : 'PAINEL']);
   }
   return linhas.length;
 }
