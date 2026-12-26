@@ -429,6 +429,45 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "d31d86ceb9adccf94332df0876ef6e1a1c2830e350a09f89fa73fafc4f63c121"
+    },
+    {
+      "arquivo": "fechamento-negociado.md",
+      "id": "fechamento-negociado",
+      "titulo": "Fechamento negociado",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "3a171497434f6d6e5c7abd04bb2efab68ccb8793aa745607433469aee8267365"
+    },
+    {
+      "arquivo": "cancelar-fechamento.md",
+      "id": "cancelar-fechamento",
+      "titulo": "Cancelar um fechamento",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "970b53c063b62e5a6c4f3d78df65526cbdc10d74aadee370c46db787a402bf07"
+    },
+    {
+      "arquivo": "lista-da-porta.md",
+      "id": "lista-da-porta",
+      "titulo": "Lista da porta",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "d5adf97513eb3502718998848fdd690e147269413eb229c732404ca69e7d4028"
     }
   ]
 }
