@@ -72,6 +72,17 @@ export async function register() {
       log: (m) => console.info(m),
     });
   }
+  // Limpeza por prazo dos profissionais da Equipe (D-EF-8): só com EQUIPE_LIMPEZA_PRAZO ("contar" só conta; "apagar" remove).
+  const { modoDaLimpeza, iniciarLimpeza } = await import('./lib/equipe/limpeza-prazo-embutida');
+  if (modoDaLimpeza(process.env)) {
+    const [{ withTransaction, withTransacaoLeitura }, { processarLimpeza }] = await Promise.all([
+      import('./lib/db/postgres'), import('./lib/equipe/limpeza-prazo'),
+    ]);
+    iniciarLimpeza(process.env, {
+      processar: (modo, inicio) => processarLimpeza({ modo, inicio, transacao: withTransaction, leitura: withTransacaoLeitura }),
+      agendar: (fn, ms) => setTimeout(fn, ms),
+    });
+  }
 }
 
 /** Erro que escapou de página, rota, ação ou proxy: uma linha sanitizada (lib/http/erros-do-servidor.ts), sem query nem objeto cru. */
