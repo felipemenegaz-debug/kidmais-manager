@@ -705,6 +705,42 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.ok(!(await listaDo(tokenIvo)).convites.some((c) => c.id === oIvo), "escalado no mesmo turno: some da lista");
       assert.equal((await publico({ acao: "ver", segredo: doConvite(chX, ivo).segredo! })).situacao, pub.CONVITE_ENCERRADO.situacao, "o link também encerra");
     }
+    // B2b-3, r1 do Astra (P2): o grupo é o do link (mesmos termos, com tarefas). (4) Vaga do mesmo turno com outras tarefas, livre,
+    // não tira o aviso de espera; (5) a pessoa escalada nessa vaga continua com o convite na lista, como no link.
+    {
+      const leo = await prestador("Leo Adulto Sintético"), mia = await prestador("Mia Adulta Sintética");
+      const tokenMia = await contaDoApp(mia, "Mia Adulta Sintética", "1992-03-03");
+      const fY = await festaFormal(A);
+      const vy1 = await novaVaga(fY, "09:00", "13:00");
+      const vyT = (await eqCmd(fY, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Pintura de rosto", data: fY.data, horaInicio: "09:00", horaFim: "13:00", confirmarAvisos: true })).vagaId as string;
+      const chY = await chamar(fY, vy1, [leo, mia]);
+      const oMia = doConvite(chY, mia).ofertaId;
+      assert.equal((await aceitarPeloLink(doConvite(chY, leo).segredo!)).situacao, "ACEITA");
+      assert.equal((await publico({ acao: "ver", segredo: doConvite(chY, mia).segredo! })).cheia, true, "o link já diz cheia");
+      assert.deepEqual((await listaDo(tokenMia)).convites.filter((c) => c.id === oMia).map((c) => c.cheia ?? false), [true], "vaga de outras tarefas não conta como livre");
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por,inicio_vigencia)
+          SELECT o.empresa_id,$2::uuid,$3::uuid,o.valor_centavos,false,o.criado_por,clock_timestamp() FROM festa_vaga_ofertas o WHERE o.id=$1::uuid`, [oMia, vyT, mia]);
+      });
+      assert.notEqual((await publico({ acao: "ver", segredo: doConvite(chY, mia).segredo! })).situacao, pub.CONVITE_ENCERRADO.situacao, "o link segue aberto");
+      assert.deepEqual((await listaDo(tokenMia)).convites.filter((c) => c.id === oMia).map((c) => c.cheia ?? false), [true], "escalada em vaga de outras tarefas: continua na lista");
+    }
+    // (6) A única vaga livre do grupo está guardada para a reabertura de outra pessoa: o link diz cheia e a lista avisa a espera.
+    {
+      const otto = await prestador("Otto Adulto Sintético"), pedro = await prestador("Pedro Adulto Sintético"), quim = await prestador("Quim Adulto Sintético");
+      const tokenQuim = await contaDoApp(quim, "Quim Adulto Sintético", "1989-05-05");
+      const fZ = await festaFormal(A);
+      const vz = await novaVaga(fZ, "09:00", "13:00");
+      const chZ = await chamar(fZ, vz, [otto, pedro, quim]);
+      const oQuim = doConvite(chZ, quim).ofertaId;
+      assert.equal((await aceitarPeloLink(doConvite(chZ, otto).segredo!)).situacao, "ACEITA");
+      assert.equal((await aceitarPeloLink(doConvite(chZ, pedro).segredo!)).situacao, "ESPERA");
+      await eqCmd(fZ, { acao: "remover_titular", vagaId: vz, revisao: await revisaoDa(vz), motivo: "Desistiu (sintético)" });
+      await cmd(fZ, { acao: "reabrir_espera", vagaId: vz, ofertaId: doConvite(chZ, pedro).ofertaId, prazoMinutos: 120, confirmarAvisos: true });
+      assert.equal((await publico({ acao: "ver", segredo: doConvite(chZ, quim).segredo! })).cheia, true, "o link guarda a vaga para a reabertura");
+      assert.deepEqual((await listaDo(tokenQuim)).convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "vaga guardada não conta como livre");
+    }
     // Duas contas do mesmo buffet: o convite da outra pessoa responde o mesmo 404 de um convite inexistente.
     const msg404 = async (ofertaId: string, token: string, acao = "ver") => {
       try { await peloApp(acao === "ver" ? { acao, ofertaId } : { acao, ofertaId, termos: "0".repeat(64) }, token); } catch (e) { return [(e as { status?: number }).status, (e as Error).message]; }
