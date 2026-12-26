@@ -225,6 +225,8 @@ const MODELOS = {
   "182": { banco: "kidmais_v1_modelo_182", ate: "182", sem: ["098"] },
   // Excluir a conta do aplicativo (183, LOCAL 24/12/2026): o inventário inteiro até a 183 (a suíte da migration parte do modelo 182).
   "183": { banco: "kidmais_v1_modelo_183", ate: "183", sem: ["098"] },
+  // Evento da limpeza por prazo sem autor (185, LOCAL 25/12/2026): o inventário inteiro até a 185 (a suíte da migration parte do modelo 183).
+  "185": { banco: "kidmais_v1_modelo_185", ate: "185", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

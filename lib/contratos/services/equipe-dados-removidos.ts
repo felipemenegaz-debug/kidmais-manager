@@ -1,8 +1,8 @@
 /**
- * Dados do profissional removidos a pedido (D-EF-8): o que o cancelamento da contratação e o módulo da equipe usam juntos. Fica do lado de
+ * Dados do profissional removidos, a pedido ou pelo prazo (D-EF-8): o que o cancelamento da contratação e o módulo da equipe usam juntos. Fica do lado de
  * contratos porque a equipe já depende daqui e o contrário criaria um ciclo entre os módulos.
  */
-export const MOTIVO_REMOVIDO = 'Texto removido a pedido do profissional.';
+export const MOTIVO_REMOVIDO = 'Texto removido com os dados do profissional.';
 
 /** Cancelamento da contratação: o motivo escrito pela Gestão vai junto para a equipe (equipe-cancelamento.service.ts). */
 export const PREFIXO_CANCELADA = 'Contratação cancelada: ';

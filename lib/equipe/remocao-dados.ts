@@ -25,10 +25,11 @@ const MSG_ESCALADO = 'Esta pessoa ainda está escalada em festa que não termino
 const MSG_NO_APLICATIVO = 'Esta pessoa ainda tem acesso ao aplicativo. Encerre o acesso antes de remover os dados.';
 const MSG_MUDOU = 'A situação desta pessoa mudou. Confira de novo antes de remover.';
 
-const existe = async (tx: DbExecutor, tabela: string) =>
+export const existe = async (tx: DbExecutor, tabela: string) =>
   (await tx.query<{ ok: boolean }>('SELECT to_regclass($1) IS NOT NULL AS ok', [`public.${tabela}`])).rows[0]?.ok === true;
 
-type Situacao = { removido: boolean; escalado: boolean; noAplicativo: boolean; nomeFicaAte: string | null };
+/** `ultimoTrabalho`: fim da última festa trabalhada ou com compensação combinada; null = nunca trabalhou. `nomeFicaAte`: null = os 5 anos já passaram, ou nunca trabalhou. */
+export type Situacao = { removido: boolean; escalado: boolean; noAplicativo: boolean; ultimoTrabalho: Date | null; nomeFicaAte: string | null };
 
 type EscalaLida = {
   inicio: Date; fim: Date; entrou_em: Date; saiu_em: Date | null; cancelada_em: Date | null; com_valor: boolean;
@@ -49,7 +50,7 @@ async function escalasDaPessoa(tx: DbExecutor, empresaId: string, prestadorId: s
 }
 const instante = (d: Date | null) => d && new Date(d);
 
-const agoraDoBanco = async (tx: DbExecutor) => new Date((await tx.query<{ t: Date }>('SELECT clock_timestamp() AS t')).rows[0].t);
+export const agoraDoBanco = async (tx: DbExecutor) => new Date((await tx.query<{ t: Date }>('SELECT clock_timestamp() AS t')).rows[0].t);
 
 /**
  * Escalas em que a pessoa ainda está: enquanto o turno dela OU a festa não terminou (quem sai mais cedo ainda está na festa em andamento).
@@ -66,7 +67,7 @@ export async function escalasNaoTerminadas(tx: DbExecutor, empresaId: string, pr
   return abertas.filter(e => escalaNaoTerminou(new Date(e.fim), e.evento, instanteAgora)).map(e => ({ funcao: e.funcao, inicio: new Date(e.inicio), fim: new Date(e.fim) }));
 }
 
-async function situacao(tx: DbExecutor, empresaId: string, prestadorId: string): Promise<Situacao> {
+export async function situacao(tx: DbExecutor, empresaId: string, prestadorId: string): Promise<Situacao> {
   const v = [empresaId, prestadorId], agora = await agoraDoBanco(tx);
   const escalado = (await escalasNaoTerminadas(tx, empresaId, prestadorId, agora)).length > 0;
   const fins = (await escalasDaPessoa(tx, empresaId, prestadorId)).map(e => ({
@@ -82,7 +83,7 @@ async function situacao(tx: DbExecutor, empresaId: string, prestadorId: string):
   // Só o vínculo é acesso vivo. Link ainda não usado é encerrado junto com a remoção.
   const noAplicativo = await existe(tx, 'equipe_pessoa_vinculos') && (await tx.query<{ ok: boolean }>(
     'SELECT EXISTS(SELECT 1 FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL) AS ok', v)).rows[0].ok;
-  return { removido: await dadosJaRemovidos(tx, empresaId, prestadorId), escalado, noAplicativo, nomeFicaAte };
+  return { removido: await dadosJaRemovidos(tx, empresaId, prestadorId), escalado, noAplicativo, ultimoTrabalho: ultimo, nomeFicaAte };
 }
 
 /** O que vai acontecer, para a tela mostrar antes de confirmar. */
@@ -176,12 +177,35 @@ async function retirarReservas(tx: DbExecutor, e: { empresaId: string; prestador
 }
 
 /** Link do aplicativo ainda não usado: deixa de valer com a remoção. O cadastro já está travado, na ordem de quem emite e de quem ativa. */
-async function encerrarLinks(tx: DbExecutor, e: { empresaId: string; prestadorId: string; usuarioId: string }) {
+async function encerrarLinks(tx: DbExecutor, e: { empresaId: string; prestadorId: string; usuarioId: string | null }) {
   if (!(await existe(tx, 'equipe_app_links'))) return;
-  const motivo = 'ENCERRADO_PELO_BUFFET';
+  const motivo = e.usuarioId === null ? 'PROFISSIONAL_INATIVADO' : 'ENCERRADO_PELO_BUFFET';
   const linhas = (await tx.query<{ id: string }>(`UPDATE equipe_app_links SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
     WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING id`, [e.empresaId, e.prestadorId, e.usuarioId, motivo])).rows;
-  for (const l of linhas) await eventoApp(tx, { origem: 'PAINEL', ...e, linkId: l.id, tipo: 'LINK_ENCERRADO', dados: { motivo } });
+  for (const l of linhas) await eventoApp(tx, { origem: e.usuarioId === null ? 'SISTEMA' : 'PAINEL', ...e, linkId: l.id, tipo: 'LINK_ENCERRADO', dados: { motivo } });
+}
+
+/** Todas as vagas em que a pessoa aparece, por id. */
+export async function vagasDaPessoa(tx: DbExecutor, empresaId: string, id: string, comConvites: boolean, travar = false) {
+  return (await tx.query<{ id: string }>(`SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND id IN (
+      SELECT vaga_id FROM festa_designacoes WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid
+      UNION SELECT x.id FROM festa_vagas x JOIN (${sqlCancelamentosDela(comConvites)}) c ON c.festa_id=x.festa_id WHERE x.empresa_id=$1::uuid
+      ${comConvites ? `UNION SELECT vaga_id FROM festa_vaga_reservas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND removida_em IS NULL
+      UNION SELECT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado IN ('ABERTA','ESPERA')` : ''}
+    ) ORDER BY id${travar ? ' FOR UPDATE' : ''}`, [empresaId, id])).rows.map(r => r.id);
+}
+/** Travadas antes do cadastro: a mesma ordem de quem escala, convida e aceita. */
+export const travarVagasDaPessoa = (tx: DbExecutor, empresaId: string, id: string, comConvites: boolean) => vagasDaPessoa(tx, empresaId, id, comConvites, true);
+
+/**
+ * A limpeza em si, igual a pedido e por prazo: links, históricos e cadastro. Com `usuarioId` null é a limpeza por prazo. Chamar com as
+ * vagas e o cadastro travados e a situação conferida; o chamador grava o evento, que é o marcador da remoção.
+ */
+export async function limparPessoa(tx: DbExecutor, e: { empresaId: string; prestadorId: string; usuarioId: string | null; comConvites: boolean; nomeFica: boolean }) {
+  await encerrarLinks(tx, { empresaId: e.empresaId, prestadorId: e.prestadorId, usuarioId: e.usuarioId });
+  await limparHistoricos(tx, e.empresaId, e.prestadorId, e.comConvites);
+  return (await tx.query<{ revisao: number }>(`UPDATE prestadores SET nome=CASE WHEN $3 THEN nome ELSE $4 END,telefone=NULL,funcoes='{}'::text[],valor_padrao_centavos=NULL,
+    ativo=false,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1::uuid AND empresa_id=$2::uuid RETURNING revisao`, [e.prestadorId, e.empresaId, e.nomeFica, NOME_REMOVIDO])).rows[0].revisao;
 }
 
 export async function removerDados(prestadorId: string, raw: unknown, ctx: Contexto) {
@@ -195,13 +219,7 @@ export async function removerDados(prestadorId: string, raw: unknown, ctx: Conte
     const replay = await repeticao(tx, empresaId, i.chave, payloadHash, s, null);
     if (replay) { await revalidarTenant(tx, tenant); return replay; }
     const comConvites = await aceitesInstalados(tx);
-    // Todas as vagas em que a pessoa aparece, por id, antes do cadastro: a mesma ordem de quem escala, convida e aceita.
-    const vagas = (await tx.query<{ id: string }>(`SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND id IN (
-        SELECT vaga_id FROM festa_designacoes WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid
-        UNION SELECT x.id FROM festa_vagas x JOIN (${sqlCancelamentosDela(comConvites)}) c ON c.festa_id=x.festa_id WHERE x.empresa_id=$1::uuid
-        ${comConvites ? `UNION SELECT vaga_id FROM festa_vaga_reservas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND removida_em IS NULL
-        UNION SELECT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado IN ('ABERTA','ESPERA')` : ''}
-      ) ORDER BY id FOR UPDATE`, [empresaId, id])).rows.map(r => r.id);
+    const vagas = await travarVagasDaPessoa(tx, empresaId, id, comConvites);
     const convitesRevogados = await revogarOfertasDoPrestador(tx, { empresaId, prestadorId: id, usuarioId });
     const p = (await tx.query<{ revisao: number }>('SELECT revisao FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [id, empresaId])).rows[0];
     exigir(p, 'Profissional não encontrado.', 404);
@@ -212,11 +230,8 @@ export async function removerDados(prestadorId: string, raw: unknown, ctx: Conte
     exigir(!st.noAplicativo, MSG_NO_APLICATIVO);
     exigir(st.nomeFicaAte === i.nomeFicaAte, MSG_MUDOU);
     const reservasRetiradas = comConvites ? await retirarReservas(tx, { empresaId, prestadorId: id, usuarioId, vagas }) : 0;
-    await encerrarLinks(tx, { empresaId, prestadorId: id, usuarioId });
-    await limparHistoricos(tx, empresaId, id, comConvites);
-    const novo = (await tx.query<{ revisao: number }>(`UPDATE prestadores SET nome=CASE WHEN $3 THEN nome ELSE $4 END,telefone=NULL,funcoes='{}'::text[],valor_padrao_centavos=NULL,
-      ativo=false,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1::uuid AND empresa_id=$2::uuid RETURNING revisao`, [id, empresaId, st.nomeFicaAte !== null, NOME_REMOVIDO])).rows[0];
-    const resultado = { prestadorId: id, revisao: novo.revisao, nomeFicaAte: st.nomeFicaAte };
+    const revisao = await limparPessoa(tx, { empresaId, prestadorId: id, usuarioId, comConvites, nomeFica: st.nomeFicaAte !== null });
+    const resultado = { prestadorId: id, revisao, nomeFicaAte: st.nomeFicaAte };
     await evento(tx, { empresaId, festaId: null, prestadorId: id, tipo: 'PRESTADOR_ATUALIZADO', usuarioId, chave: i.chave, payloadHash,
       dados: { remocao: { nomeFicaAte: st.nomeFicaAte }, convitesRevogados, reservasRetiradas, resultado } });
     await revalidarTenant(tx, tenant);

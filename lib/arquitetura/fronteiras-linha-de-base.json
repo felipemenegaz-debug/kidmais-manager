@@ -191,6 +191,7 @@
     "enderecos -> http",
     "enderecos -> integracoes",
     "enderecos -> marketing",
+    "equipe -> agenda",
     "equipe -> assinatura",
     "equipe -> autenticacao",
     "equipe -> config",
