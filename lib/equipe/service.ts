@@ -133,22 +133,35 @@ export async function turnoReal(tx: DbExecutor, data: string, horaInicio: string
   return { inicio: new Date(r.inicio), fim: new Date(r.fim) };
 }
 
-/** Conflitos do profissional na MESMA empresa (qualquer unidade), em vagas abertas de festas não removidas e de contratação não cancelada. */
-export async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: Intervalo, excetoVagaId: string | null) {
-  return (await tx.query<{ designacao_id: string; festa_id: string; inicio: Date; fim: Date; funcao: string }>(
-    `SELECT d.id AS designacao_id,v.festa_id,v.inicio,v.fim,v.funcao FROM festa_designacoes d
+/** Turno da consulta de conflitos: um intervalo calculado ou o de uma vaga que já existe, lido direto do banco. */
+export type TurnoDosConflitos = Intervalo | { vagaId: string };
+
+/**
+ * Conflitos do profissional na MESMA empresa (qualquer unidade), em vagas abertas de festas não removidas e de contratação não cancelada.
+ * Com `{ vagaId }`, o início e o fim são os da própria vaga no PostgreSQL, sem passar por Date (B1b-3, P2 do Astra na r4 da B1b-2):
+ * sem a 182, um fim às 22:00:00.000001 continua sobrepondo uma escala que começa às 22:00:00.
+ */
+export async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: TurnoDosConflitos, excetoVagaId: string | null) {
+  const vagaId = 'vagaId' in turno ? turno.vagaId : null;
+  return (await tx.query<{ designacao_id: string; vaga_id: string; festa_id: string; inicio: Date; fim: Date; inicio_us: string; fim_us: string; funcao: string }>(
+    `WITH alvo AS (SELECT $4::timestamptz AS inicio,$5::timestamptz AS fim WHERE $6::uuid IS NULL
+        UNION ALL SELECT a.inicio,a.fim FROM festa_vagas a WHERE $6::uuid IS NOT NULL AND a.empresa_id=$1::uuid AND a.id=$6::uuid)
+     SELECT d.id AS designacao_id,v.id AS vaga_id,v.festa_id,v.inicio,v.fim,(extract(epoch FROM v.inicio)*1000000)::bigint::text AS inicio_us,
+       (extract(epoch FROM v.fim)*1000000)::bigint::text AS fim_us,v.funcao FROM festa_designacoes d
        JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
        JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
        JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
+       CROSS JOIN alvo
       WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.fim_vigencia IS NULL
-        AND ($3::uuid IS NULL OR d.vaga_id<>$3::uuid) AND v.inicio<$5 AND $4<v.fim
-      ORDER BY v.inicio`, [empresaId, prestadorId, excetoVagaId, turno.inicio, turno.fim])).rows;
+        AND ($3::uuid IS NULL OR d.vaga_id<>$3::uuid) AND v.inicio<alvo.fim AND alvo.inicio<v.fim
+      ORDER BY v.inicio`, [empresaId, prestadorId, excetoVagaId, vagaId ? null : (turno as Intervalo).inicio, vagaId ? null : (turno as Intervalo).fim, vagaId])).rows;
 }
 
 export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null,
-  comIds = false) {
+  comIds = false, pelaVaga = false) {
   const avisos: Aviso[] = [];
-  if (prestadorId) for (const c of await conflitos(tx, empresaId, prestadorId, turno, vagaId)) {
+  // pelaVaga: conflitos pelo turno da própria vaga no banco (convite de vaga que já existe); o aviso de horário segue pelo `turno`.
+  if (prestadorId) for (const c of await conflitos(tx, empresaId, prestadorId, pelaVaga && vagaId ? { vagaId } : turno, vagaId)) {
     avisos.push({ tipo: 'CONFLITO', ...(comIds ? { conflitoVisto: tokenConflito(c) } : {}), festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
       mensagem: `O profissional já está escalado como ${c.funcao} de ${diaEHora(local(c.inicio))} a ${diaEHora(local(c.fim))}.` });
   }
@@ -156,6 +169,10 @@ export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: In
   return avisos;
 }
 export function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
+
+/** Os extremos do turno mudam em microssegundos (o turno novo vem em minuto cheio; sem a leitura em us, conta como mudança). */
+const extremosMudam = (v: { inicio_us?: string; fim_us?: string }, turno: { inicio: Date; fim: Date }) => v.inicio_us == null || v.fim_us == null
+  || BigInt(v.inicio_us) !== BigInt(turno.inicio.getTime()) * 1000n || BigInt(v.fim_us) !== BigInt(turno.fim.getTime()) * 1000n;
 
 export async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
   usuarioId: string; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
@@ -514,7 +531,8 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const resultado = { vagaId: v.id };
     await evento(tx, { ...base, vagaId: v.id, prestadorId: encerra ? t!.prestador_id : null, tipo: 'VAGA_ATUALIZADA', dados: {
       antes: { funcao: v.funcao, tarefas: v.tarefas ?? '', turno: turnoJson(turnoAtual) }, depois: { funcao: i.funcao, tarefas: i.tarefas, turno: turnoJson(turno) },
-      avisos: avisos.map(x => x.tipo), ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
+      avisos: avisos.map(x => x.tipo), turnoMudou: mudou && extremosMudam(v, turno),
+      ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
     }, valores: mudaValor ? { vagaAntes: v.valor_centavos, vagaDepois: i.valorCentavos ?? null } : null });
     return resultado;
   }
@@ -588,7 +606,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const resultado = { vagaId: v.id };
     await evento(tx, { ...base, vagaId: v.id, prestadorId: encerra ? t!.prestador_id : null, tipo: 'TURNO_REVISADO', dados: {
       antes: { festa: refDaVaga(v), turno: turnoJson(turnoAtual) }, mudou: mudancas(refDaVaga(v), ref),
-      depois: { festa: ref, turno: turnoJson(turno) }, avisos: avisos.map(x => x.tipo),
+      depois: { festa: ref, turno: turnoJson(turno) }, avisos: avisos.map(x => x.tipo), turnoMudou: extremosMudam(v, turno),
       ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
     } });
     return resultado;

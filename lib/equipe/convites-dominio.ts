@@ -83,12 +83,13 @@ export type SituacaoVaga = 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | '
  * Situação da vaga no painel: titular por aceite = ACEITA; titular direto = COBERTA; oferta aberta no prazo = AGUARDANDO;
  * última oferta recusada ou vencida (inclusive aberta com prazo passado) = RECUSADA/VENCIDA; senão DESCOBERTA.
  */
-export function situacaoDaVaga(e: { encerrada: boolean; titular: boolean; titularPorAceite: boolean; ultima: { estado: EstadoOferta; prazo: Date | string } | null }, agora: Date): SituacaoVaga {
+export function situacaoDaVaga(e: { encerrada: boolean; titular: boolean; titularPorAceite: boolean; ultima: { estado: EstadoOferta; prazo: Date | string; vencida?: boolean } | null }, agora: Date): SituacaoVaga {
   if (e.encerrada) return 'ENCERRADA';
   if (e.titular) return e.titularPorAceite ? 'ACEITA' : 'COBERTA';
   const u = e.ultima;
   if (!u) return 'DESCOBERTA';
-  if (u.estado === 'ABERTA') return vencida(u.prazo, agora) ? 'VENCIDA' : 'AGUARDANDO';
+  // vencida dada: comparada no banco em microssegundos por quem chama (painel, B1b-3); sem ela, a conta em milissegundos.
+  if (u.estado === 'ABERTA') return (u.vencida ?? vencida(u.prazo, agora)) ? 'VENCIDA' : 'AGUARDANDO';
   if (u.estado === 'RECUSADA') return 'RECUSADA';
   if (u.estado === 'VENCIDA') return 'VENCIDA';
   return 'DESCOBERTA';
@@ -117,9 +118,19 @@ export { linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao, textoVal
  * comparam este texto: a mesma escala em outro horário é outro conflito. Instantes em ISO UTC (precisão de milissegundo,
  * a mesma do turno gravado pela F1, que só aceita minutos).
  */
-export const tokenConflito = (c: { designacao_id: string; inicio: Date | string; fim: Date | string }) =>
+/**
+ * Token do conflito: a designação e os dois extremos em microssegundos desde a época, como o banco guarda (B1b-3: sem a 182,
+ * mudar a escala em um microssegundo muda o token). Compacto (até 76 bytes, com sinal negativo antes de 1970): 50 tokens cabem no CHECK da 168 (50 x 87 bytes).
+ * Token com instantes ISO é da versão anterior (tokenLegado): o aceite só o honra se a vaga do conflito não teve o turno mudado
+ * depois do convite (r2 e r3 da B1b-3, P2 do Astra).
+ */
+const extremoDoToken = (d: Date | string, us?: string) => us ?? String(BigInt(new Date(d).getTime()) * 1000n);
+export const tokenConflito = (c: { designacao_id: string; inicio: Date | string; fim: Date | string; inicio_us?: string; fim_us?: string }) =>
+  `${c.designacao_id}|${extremoDoToken(c.inicio, c.inicio_us)}|${extremoDoToken(c.fim, c.fim_us)}`;
+/** Token como a versão anterior gravava: instantes ISO truncados no milissegundo. */
+export const tokenLegado = (c: { designacao_id: string; inicio: Date | string; fim: Date | string }) =>
   `${c.designacao_id}|${new Date(c.inicio).toISOString()}|${new Date(c.fim).toISOString()}`;
-export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|(?:-?\d{1,18}\|-?\d{1,18}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/;
 
 /**
  * O que fazer agora em cada vaga (texto curto para a tela).

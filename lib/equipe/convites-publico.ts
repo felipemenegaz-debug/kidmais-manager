@@ -3,7 +3,7 @@ import type { DbExecutor } from '../db/contracts';
 import { contrato as contratoDaFesta } from '../festas/repository';
 import { localSaoPaulo, mudancas } from './domain';
 import { COLUNAS_VAGA, conflitos, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, type VagaLinha } from './service';
-import { hashSegredo, hashTermos, termosDaVaga, tokenConflito } from './convites-dominio';
+import { hashSegredo, hashTermos, termosDaVaga, tokenConflito, tokenLegado } from './convites-dominio';
 import { respostaPublicaSchema } from './convites-schema';
 import { chamadaInstalada, convitesInstalados, eventoConvite, vencerSePassou } from './convites-eventos';
 import { conferirVagasDaChamada, MOTIVO_JA_ESCALADA, MOTIVO_REABERTO, vagaGuardadaParaReaberta } from './convites-chamada';
@@ -64,14 +64,14 @@ export const MENOR_NOTURNO = { situacao: 'INDISPONIVEL' as const, mensagem: MSG_
 type OfertaPublica = {
   id: string; empresa_id: string; festa_id: string; vaga_id: string; reserva_id: string; prestador_id: string; vaga_revisao: number; termos_hash: string;
   token_hash: string; valor_centavos: number | null; compensacao_centavos: number | null; prazo: Date; estado: string; criado_por: string;
-  link_aberto_em: string | null; link_emitido_em: string; vencida: boolean; termos: Record<string, unknown>; conflitos_autorizados: string[];
+  link_aberto_em: string | null; link_emitido_em: string; vencida: boolean; termos: Record<string, unknown>; conflitos_autorizados: string[]; criado_em: string;
   /** Chamada em lote (175), lida por to_jsonb: a mesma consulta serve com e sem a migration. */
   chamada_id: string | null;
   motivo_fim: string | null;
 };
 const COLUNAS = `o.id,o.empresa_id,o.festa_id,o.vaga_id,o.reserva_id,o.prestador_id,o.vaga_revisao,o.termos_hash,o.token_hash,o.valor_centavos::int AS valor_centavos,
   o.compensacao_centavos::int AS compensacao_centavos,o.prazo,o.estado,o.criado_por,o.link_aberto_em::text AS link_aberto_em,o.link_emitido_em::text AS link_emitido_em,
-  clock_timestamp()>=o.prazo AS vencida,o.motivo_fim,o.termos,o.conflitos_autorizados::text[] AS conflitos_autorizados,to_jsonb(o)->>'chamada_id' AS chamada_id`;
+  clock_timestamp()>=o.prazo AS vencida,o.motivo_fim,o.termos,o.conflitos_autorizados::text[] AS conflitos_autorizados,to_jsonb(o)->>'chamada_id' AS chamada_id,o.criado_em::text AS criado_em`;
 
 type Conferida = { ok: true; v: VagaLinha; buffet: string; pessoa: string } | { ok: false; remarcada: boolean; guardada?: boolean };
 
@@ -173,6 +173,26 @@ async function vencerPropria(tx: DbExecutor, o: OfertaPublica) {
   await eventoConvite(tx, { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: v.em });
   return true;
+}
+
+/**
+ * Conflitos que o buffet não confirmou ao convidar. Confirmado = o token visto (designação e intervalo) E, quando o token vem em
+ * milissegundos, a escala sem edição de horário depois do convite (B1b-3 r2, P2 do Astra): sem a 182, um token em milissegundos
+ * (o formato de antes desta fatia) não prova o microssegundo, e uma edição podia levar a escala a outro intervalo com o mesmo texto.
+ * Token com microssegundos já prova o intervalo. Escala em minuto cheio e sem edição continua aceita como antes.
+ */
+async function conflitosNovos(tx: DbExecutor, o: OfertaPublica, vagaId: string) {
+  const autorizados = new Set(o.conflitos_autorizados);
+  const todos = await conflitos(tx, o.empresa_id, o.prestador_id, { vagaId }, vagaId);
+  // Token atual (seis dígitos) vale como está; token legado (milissegundo) só vale se a vaga do conflito não foi editada depois
+  // do convite: o intervalo confirmado podia ter microssegundos que o token antigo não guardou (r2 da B1b-3, P2 do Astra).
+  // Edição que não mudou os extremos (turnoMudou false) não conta; evento antigo, sem a marca, conta (r3, P2 do Astra).
+  const soLegado = todos.filter(c => !autorizados.has(tokenConflito(c)) && autorizados.has(tokenLegado(c)));
+  const emMs = soLegado.map(c => c.vaga_id);
+  const editadas = emMs.length ? new Set((await tx.query<{ vaga_id: string }>(
+    `SELECT DISTINCT vaga_id FROM festa_equipe_eventos WHERE empresa_id=$1::uuid AND vaga_id=ANY($2::uuid[]) AND tipo IN ('VAGA_ATUALIZADA','TURNO_REVISADO')
+      AND criado_em>$3::timestamptz AND coalesce((dados->>'turnoMudou')::boolean,true)`, [o.empresa_id, emMs, o.criado_em])).rows.map(r => r.vaga_id)) : new Set<string>();
+  return todos.filter(c => !autorizados.has(tokenConflito(c)) && !(autorizados.has(tokenLegado(c)) && !editadas.has(c.vaga_id)));
 }
 
 async function respostaAoConflito(tx: DbExecutor, o: OfertaPublica) {
@@ -355,9 +375,7 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
     // Conflito com outra escala da mesma empresa: só os confirmados pelo buffet ao convidar passam; conflito novo não aceita
     // sozinho (quem decide é o buffet) e o convite segue aberto. Confirmado = mesma designação E mesmo intervalo que o buffet
     // viu (r5, P2 do Astra): a escala confirmada que mudou de horário depois do convite é conflito novo.
-    const autorizados = new Set(o.conflitos_autorizados);
-    const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { inicio: new Date(ok.v.inicio), fim: new Date(ok.v.fim) }, ok.v.id))
-      .filter(c => !autorizados.has(tokenConflito(c)));
+    const novos = await conflitosNovos(tx, o, ok.v.id);
     // r7 (P2 do Astra): o prazo pode ter vencido durante a espera pelo profissional ou pela leitura dos conflitos. Antes de
     // responder "não confirmado" (que deixa o convite aberto), o relógio do banco é conferido de novo: vencido, a oferta vira
     // VENCIDA com o evento na mesma transação e a resposta é a de convite encerrado, igual à que o painel já mostraria.
@@ -402,7 +420,9 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   // os titulares estão travados; a guarda é relida depois desta espera (uma reabertura pode vencer nela). Cadastros de ofertas de
   // outras vagas do grupo não são esperados (r2, P2 do Astra). Só o aceite de convite ABERTO pode ocupar a candidata (r3, P2 do
   // Astra): recusar, abrir ou responder da espera mudam só a própria oferta e travam só o próprio cadastro, sem esperar terceiros.
-  const semTitular = ok.ok && ok.candidata && i.acao === 'aceitar' && o.estado === 'ABERTA' ? [ok.candidata.id] : [];
+  // Convite já lido como vencido não ocupa nada (B1b-3, P2 do Astra na r4 da B1b-2): trava só o próprio cadastro e, pela conta,
+  // confere a sessão antes de gravar o vencimento.
+  const semTitular = ok.ok && ok.candidata && i.acao === 'aceitar' && o.estado === 'ABERTA' && !o.vencida ? [ok.candidata.id] : [];
   let cadastros: { id: string; ativo: boolean }[] | null = null;
   const prender = async () => {
     if (cadastros) return cadastros;
@@ -512,9 +532,7 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
     await eventoConvite(tx, { ...ev, tipo: 'OFERTA_EM_ESPERA', dados: {}, criadoEm: em });
     return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
   }
-  const autorizados = new Set(o.conflitos_autorizados);
-  const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { inicio: new Date(livre.inicio), fim: new Date(livre.fim) }, livre.id))
-    .filter(c => !autorizados.has(tokenConflito(c)));
+  const novos = await conflitosNovos(tx, o, livre.id);
   if (novos.length) return respostaAoConflito(tx, o);
   const em = await transicao('ACEITA', null);
   if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
