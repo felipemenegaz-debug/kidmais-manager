@@ -110,6 +110,14 @@ test('schemas: segredo só no formato certo; aceitar e recusar exigem os termos 
   const ids = (n: number) => Array.from({ length: n }, (_, k) => tokenConflito({ designacao_id: crypto.randomUUID(), inicio: new Date(Date.UTC(2027, 0, 1, 15)), fim: new Date(Date.UTC(2027, 0, 1, 19, k)) }));
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: [crypto.randomUUID()] }).success, false, 'só o id da designação');
   assert.match(ids(1)[0], TOKEN_CONFLITO_RE);
+  // P3 da r4 do Astra: turno antes de 1970 tem instantes negativos em microssegundos; o token que o servidor gera tem de passar no próprio validador.
+  const antigo = tokenConflito({ designacao_id: crypto.randomUUID(), inicio: new Date(Date.UTC(1969, 11, 30, 15)), fim: new Date(Date.UTC(1969, 11, 30, 19)) });
+  assert.match(antigo, /\|-\d+\|-\d+$/);
+  assert.match(antigo, TOKEN_CONFLITO_RE);
+  const cruza = tokenConflito({ designacao_id: crypto.randomUUID(), inicio: new Date(Date.UTC(1969, 11, 31, 22)), fim: new Date(Date.UTC(1970, 0, 1, 2)), inicio_us: '-7200000000', fim_us: '7200000000' });
+  assert.match(cruza, TOKEN_CONFLITO_RE);
+  assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: [antigo, cruza] }).success, true, 'conflito antes de 1970');
+  assert.doesNotMatch(antigo.replace(/\|-/g, '|--'), TOKEN_CONFLITO_RE, 'sinal duplo');
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: ids(50) }).success, true, '50 conflitos');
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: ids(51) }).success, false, '51 conflitos');
 });
