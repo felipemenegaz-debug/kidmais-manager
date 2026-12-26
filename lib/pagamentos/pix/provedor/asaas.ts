@@ -384,6 +384,26 @@ export function devolucoesComDataNula(bruto: unknown, limitPedido: number): 0 {
 }
 
 /**
+ * Quanto foi devolvido, para o aviso "Precisa conferir" (só texto: nenhuma decisão usa). Soma só com a página provada pela régua única, inteira
+ * (hasMore=false) e com todo item concluído (DONE) e de valor positivo legível. Qualquer dúvida = null: o aviso segue sem número.
+ */
+export function somaDevolvida(bruto: unknown): number | null {
+  try {
+    const { itens, fim } = criarReguaDePaginas().pagina(bruto, 0, PAGINA_PIX);
+    // Item repetido (a devolução do Asaas pode vir sem id) contaria o mesmo dinheiro duas vezes.
+    if (!fim || itens.length === 0 || new Set(itens.map((i) => JSON.stringify(i))).size !== itens.length) return null;
+    let soma = 0;
+    for (const item of itens) {
+      const d = item as { status?: unknown; value?: unknown } | null;
+      const valor = d?.status === 'DONE' ? centavos(d.value) : 0;
+      if (valor <= 0) return null;
+      soma += valor;
+    }
+    return Number.isSafeInteger(soma) ? soma : null;
+  } catch { return null; }
+}
+
+/**
  * r18 P2: CPF ou CNPJ só é LEGÍVEL quando o texto INTEIRO casa um destes formatos; nada é removido antes de conferir
  * (máscara, espaço, pontuação parcial ou mista = não legível).
  */
@@ -658,7 +678,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (duvidosa || new Set(lidos.map((c) => c.id)).size !== lidos.length) throw new ProvedorPixError('INCERTO', lidos);
       return lidos;
     },
-    async devolucoes(cobranca) {
+    async devolucoes(cobranca, aoValor) {
       // Número: o maior entre totalCount válido e o tamanho da 1ª página. Ausência (0) só com a página vazia E hasMore=false
       // (r8 nº 4: página vazia dizendo que há mais, ou total positivo sem itens, nunca vira zero). Limite: sem totalCount,
       // devolução além da 1ª página só aparece por aviso. totalCount inválido com itens na página: há devolução, não é falha
@@ -677,7 +697,11 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         throw new ProvedorPixError('INCERTO');
       }
       const maior = Math.max(total ?? 0, n);
-      if (maior > 0) return maior;
+      if (maior > 0) {
+        const soma = aoValor ? somaDevolvida(r) : null;
+        if (soma !== null) aoValor?.(soma);
+        return maior;
+      }
       const { fim } = criarReguaDePaginas().pagina(r, 0, PAGINA_PIX);
       if (fim) return 0;
       throw new ProvedorPixError('INCERTO');

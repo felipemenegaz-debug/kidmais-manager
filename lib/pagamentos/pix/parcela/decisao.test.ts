@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, fatosNovos, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
+import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, evidenciasDe, fatosNovos, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
 import type { CobrancaProvedor } from '../provedor/contrato.ts';
 
 const AGORA = new Date('2026-12-17T15:00:00.000Z');
@@ -368,4 +368,30 @@ test('fatos novos: a mesma devolução é uma só em qualquer status e fonte; co
   const vista = { principal: p, busca: [{ ...p }], devolucao: new Map() };
   assert.deepEqual(decidirEncerrada(aberta, vista), { acao: 'CONFERIR', evidencias: ['pay_P:DEVOLUCAO_1'] });
   assert.deepEqual(decidir({ ...aberta, estado: 'ATIVA' }, vista, AGORA), { acao: 'CONFERIR', evidencias: ['pay_P:DEVOLUCAO_1'] });
+});
+
+test('valor devolvido: entra na evidência só com a leitura completa e igual nas duas fontes; não muda a decisão nem reabre o conferido', () => {
+  const p: CobrancaProvedor = { id: 'pay_P', status: 'RECEIVED', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: VALOR - 99, referencia: NOSSA, vencimento: ONTEM,
+    pagoEm: ONTEM, pagoClienteEm: ONTEM, pagoProvedorEm: ONTEM, excluida: false };
+  const c = { id: NOSSA, estado: 'PAGA', idExterno: 'pay_P', valorCentavos: VALOR, criadaEm: AGORA, temQr: true, vencimento: ONTEM };
+  const base = { principal: p, busca: [{ ...p }], devolucao: new Map([['pay_P', 1]]) };
+  const com = { ...base, devolvido: new Map([['pay_P', 921]]) };
+  const texto = `pay_P:RECEIVED:${VALOR}:DEVOLUCAO_1`;
+  assert.deepEqual(decidirEncerrada(c, com), { acao: 'CONFERIR', evidencias: [`${texto}:DEVOLVIDO_921`] });
+  assert.deepEqual(decidirEncerrada(c, base), { acao: 'CONFERIR', evidencias: [texto] });
+  for (const estado of ['ATIVA', 'CANCELADA']) {
+    const [a, b] = [base, com].map((o) => decidir({ ...c, estado }, o, AGORA).acao);
+    assert.equal(a, b, estado);
+  }
+  const comNumero = (o: Observacao) => evidenciasDe(c, o).some((e) => e.includes('DEVOLVIDO'));
+  assert.equal(comNumero(com), true);
+  assert.equal(comNumero({ ...com, busca: 'FALHOU', buscaParcial: [{ ...p }] }), false, 'uma fonte sem resposta');
+  assert.equal(comNumero({ ...com, busca: [{ ...p, status: 'REFUNDED' }] }), false, 'fontes diferentes');
+  assert.equal(comNumero({ ...com, principal: 'AUSENTE' }), false, 'uma fonte diz que não existe');
+  assert.equal(comNumero({ ...com, devolvido: new Map([['pay_P', VALOR + 1]]) }), false, 'mais do que foi pago');
+  // Conferida antes de o valor existir (ou com outro valor): não volta. Outra devolução volta.
+  assert.deepEqual(fatosNovos([`${texto}:DEVOLVIDO_921`], [texto]), []);
+  assert.deepEqual(fatosNovos([texto], [`${texto}:DEVOLVIDO_921`]), []);
+  const segunda = `pay_P:RECEIVED:${VALOR}:DEVOLUCAO_2:DEVOLVIDO_1500`;
+  assert.deepEqual(fatosNovos([segunda], [`${texto}:DEVOLVIDO_921`]), [segunda]);
 });

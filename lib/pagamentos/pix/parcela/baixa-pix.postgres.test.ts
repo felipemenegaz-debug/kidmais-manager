@@ -625,7 +625,7 @@ test("releitura: devolução (parcial ou total) depois da confirmação abre CON
       assert.deepEqual(await conciliarEmpresa(R.deps(), E.id), ["CONFERIR"]);
       const l = (await linhaAberta(R.db, p.c.parcelas[0]))!;
       assert.equal(l.tipo, "CONFERIR");
-      assert.match(l.evidencias.join(), /DEVOLUCAO_1/);
+      assert.match(l.evidencias.join(), new RegExp(`:DEVOLUCAO_1:DEVOLVIDO_${valor * 100}(:|$)`), "o valor devolvido fica na linha");
       assert.deepEqual(await recebimentos(R.db, p.c.pagamento), gravados, "o recebimento fica como a equipe gravou");
       assert.equal((await cobrancas(R.db, p.c.parcelas[0]))[0].estado, "PAGA");
       ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: l.id, revisao: l.revisao }));
@@ -638,7 +638,7 @@ test("releitura: devolução (parcial ou total) depois da confirmação abre CON
         R.sim.estornar(cred, p.externo, 10);
         await naVez(R.db, p.cob.id);
         await conciliarEmpresa(R.deps(), E.id);
-        assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /DEVOLUCAO_2/);
+        assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /:DEVOLUCAO_2:DEVOLVIDO_5000(:|$)/, "a soma das duas");
       }
     }
   } finally {
@@ -3698,6 +3698,43 @@ test("segundo id chega enquanto a conciliação já viu o crédito no primeiro: 
     assert.equal(l.tipo, "CONFERIR", "a observação incompleta não vira PRONTO");
     assert.ok(l.evidencias.some((x) => x.startsWith(b + ":")), "o segundo id está na linha");
     assert.deepEqual(await recebimentos(R.db, c.pagamento), []);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("falhas raras do clique: a disputa vista e não guardada (sessão que cai, resposta ilegível) nunca grava dinheiro e aparece na leitura seguinte", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-clique-raro";
+    const { E } = await R.empresa(cred);
+    // A sessão é revogada enquanto o clique consulta o Asaas, que já mostra a disputa: nada é guardado, nada é gravado.
+    const p = await R.pronta(E, cred);
+    const F = await novaSessao(R.db, E);
+    R.durante({ metodo: "GET", caminho: "/payments/" + p.externo, h: async () => {
+      await R.db.query(`UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE id = $1::uuid`, [F.sessao.id]);
+      R.sim.disputar(cred, p.externo);
+    } });
+    await assert.rejects(R.clicar(F, p.linha), /não comprova/);
+    assert.deepEqual(await recebimentos(R.db, p.c.pagamento), []);
+    const antes = (await linhaAberta(R.db, p.c.parcelas[0]))!;
+    assert.deepEqual([antes.tipo, antes.revisao], ["PRONTO", p.linha.revisao], "até a próxima leitura a linha segue pronta");
+    await conciliarCobranca(R.deps(), E.id, p.cob.id);
+    const depois = (await linhaAberta(R.db, p.c.parcelas[0]))!;
+    assert.equal(depois.tipo, "CONFERIR");
+    assert.ok(depois.evidencias.includes(`${p.externo}:CHARGEBACK_REQUESTED:10000`), JSON.stringify(depois.evidencias));
+    // Resposta ilegível no clique: recusa e desce sem dizer o que houve; a leitura seguinte, legível, acrescenta a disputa.
+    const q = await R.pronta(E, cred);
+    const cru = R.sim.pagamentos(cred).find((x) => x.id === q.externo)! as unknown as { status: unknown };
+    cru.status = 123;
+    assert.deepEqual(await R.clicar(E, q.linha), { ok: false, motivo: "OBSERVACAO_DIFERENTE" });
+    assert.deepEqual(await recebimentos(R.db, q.c.pagamento), []);
+    const semNome = (await linhaAberta(R.db, q.c.parcelas[0]))!;
+    assert.equal(semNome.tipo, "CONFERIR");
+    assert.doesNotMatch(semNome.evidencias.join(), /CHARGEBACK/);
+    R.sim.disputar(cred, q.externo);
+    await conciliarCobranca(R.deps(), E.id, q.cob.id);
+    assert.match((await linhaAberta(R.db, q.c.parcelas[0]))!.evidencias.join(), /CHARGEBACK_REQUESTED/);
   } finally {
     await R.fechar();
   }

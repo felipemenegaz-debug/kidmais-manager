@@ -326,3 +326,21 @@ test('aviso no contrato e na festa: usa a lista filtrada, a mesma frase, só lev
   const festa = ler('components/festas/FestaConsole.tsx');
   assert.ok(festa.indexOf('<AvisoPixContrato') > 0 && festa.indexOf('<AvisoPixContrato') < festa.indexOf('aria-label="Seções da Festa"'));
 });
+
+test('valor devolvido no aviso: com número só quando certo; na dúvida, o texto de sempre', () => {
+  assert.equal(motivoParaConferir(['pay_1:RECEIVED:1000:DEVOLUCAO_1:DEVOLVIDO_921'], 'PAGA'),
+    'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução de R$ 9,21. Veja no Asaas e confira se o estorno já está registrado na parcela com esse valor.');
+  assert.equal(motivoParaConferir(['pay_1:RECEIVED:1000:DEVOLUCAO_1:DEVOLVIDO_921']), 'O Asaas mostra uma devolução de R$ 9,21 neste pagamento. Veja no Asaas antes de dar baixa.');
+  assert.match(motivoParaConferir(['pay_1:RECEIVED:10000:DEVOLUCAO_2:DEVOLVIDO_5000:DEVOLUCAO_NA_COBRANCA'], 'PAGA'), /mostra 2 devoluções, que somam R\$ 50,00\. /);
+  // A leitura mais nova vale; a antiga, sem valor ou com menos devoluções, não atrapalha.
+  assert.match(motivoParaConferir(['pay_1:RECEIVED:10000:DEVOLUCAO_1:DEVOLVIDO_4000', 'AVISO:evt_1', 'pay_1:RECEIVED:10000:DEVOLUCAO_2:DEVOLVIDO_5000'], 'PAGA'), /somam R\$ 50,00/);
+  assert.match(motivoParaConferir(['pay_1:RECEIVED:10000:DEVOLUCAO_1', 'pay_1:RECEIVED:10000:DEVOLUCAO_1:DEVOLVIDO_4000'], 'PAGA'), /de R\$ 40,00\./);
+  // Dúvida: a mais nova sem valor, dois valores para a mesma contagem, dois pagamentos.
+  for (const e of [['pay_1:RECEIVED:10000:DEVOLUCAO_1:DEVOLVIDO_4000', 'pay_1:RECEIVED:10000:DEVOLUCAO_2'],
+    ['pay_1:RECEIVED:10000:DEVOLUCAO_1:DEVOLVIDO_4000', 'pay_1:RECEIVED:10000:DEVOLUCAO_1:DEVOLVIDO_3000'],
+    ['pay_1:RECEIVED:10000:DEVOLUCAO_1:DEVOLVIDO_4000', 'pay_2:RECEIVED:10000:DEVOLUCAO_1']]) {
+    assert.equal(motivoParaConferir(e, 'PAGA'), 'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução. Veja no Asaas e confira se o estorno já está registrado na parcela.');
+    assert.equal(motivoParaConferir(e), 'O Asaas mostra uma devolução neste pagamento. Veja no Asaas antes de dar baixa.');
+  }
+  assert.doesNotMatch(motivoParaConferir(['pay_1:CHARGEBACK_REQUESTED:10000:DEVOLUCAO_1:DEVOLVIDO_4000']), /R\$/, 'a disputa vem antes');
+});

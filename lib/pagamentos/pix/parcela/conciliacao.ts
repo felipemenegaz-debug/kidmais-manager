@@ -272,10 +272,11 @@ export async function observar(provedor: ProvedorPix, c: Pick<LinhaCobrancaPix, 
   const ligados = new Set([...(c.id_externo ? [c.id_externo] : []), ...outros]);
   const { busca, buscaParcial } = buscaDaCobranca(c.id, ligados, bruta, parcial);
   const devolucao = new Map<string, number | 'FALHOU'>();
-  const o: Observacao = { principal, avisados: consultados, avisadosDemais: outros.length > AVISADOS_MAX, busca, buscaParcial, devolucao };
+  const devolvido = new Map<string, number>();
+  const o: Observacao = { principal, avisados: consultados, avisadosDemais: outros.length > AVISADOS_MAX, busca, buscaParcial, devolucao, devolvido };
   for (const p of pagamentosDe(o))
     if (versoesDe(o).some((v) => v.id === p.id && STATUS_CREDITO.has(v.status)))
-      devolucao.set(p.id, await provedor.devolucoes(p.id).catch(() => 'FALHOU' as const));
+      devolucao.set(p.id, await provedor.devolucoes(p.id, (centavos) => devolvido.set(p.id, centavos)).catch(() => 'FALHOU' as const));
   return o;
 }
 

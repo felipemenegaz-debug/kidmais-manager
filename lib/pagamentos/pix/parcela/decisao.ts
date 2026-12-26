@@ -40,6 +40,8 @@ export type Observacao = {
   buscaParcial?: readonly CobrancaProvedor[];
   /** Número de devoluções do pagamento (para a decisão só vale 0 ou mais de 0). */
   devolucao: ReadonlyMap<string, number | 'FALHOU'>;
+  /** Quanto foi devolvido (centavos), quando certo. Só vai para o texto da evidência; nenhuma decisão usa. */
+  devolvido?: ReadonlyMap<string, number>;
 };
 
 export type DadosCredito = { taxaCentavos: number; recebidoEm: string };
@@ -123,16 +125,19 @@ export function completa(o: Observacao) {
     && versoesDe(o).every((p) => !STATUS_CREDITO.has(p.status) || typeof o.devolucao.get(p.id) === 'number');
 }
 
-/** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404), DEVOLUCAO_1 (em aberto, mas com devolução mostrada na própria cobrança) ou '<status>:<valor>' com os sufixos que houver. */
-export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: number | 'FALHOU' | undefined) {
+/** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404), DEVOLUCAO_1 (em aberto, mas com devolução mostrada na própria cobrança) ou '<status>:<valor>' com os sufixos que houver. DEVOLVIDO_<centavos> segue DEVOLUCAO_<n> quando a soma é certa e cabe no valor pago. */
+export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: number | 'FALHOU' | undefined, devolvido?: number) {
+  const soma = devolvido !== undefined && devolvido <= p.valorCentavos ? `:DEVOLVIDO_${devolvido}` : '';
   if (emAberto(p.status)) return p.devolucoesVistas === 'SIM' ? `${p.id}:DEVOLUCAO_1` : `${p.id}:SEM_PAGAMENTO`;
-  return `${p.id}:${p.status}:${p.valorCentavos}${p.excluida ? ':EXCLUIDA' : ''}${typeof devolucao === 'number' && devolucao > 0 ? `:DEVOLUCAO_${devolucao}` : ''}`
+  return `${p.id}:${p.status}:${p.valorCentavos}${p.excluida ? ':EXCLUIDA' : ''}${typeof devolucao === 'number' && devolucao > 0 ? `:DEVOLUCAO_${devolucao}${soma}` : ''}`
     + `${p.devolucoesVistas === 'SIM' ? ':DEVOLUCAO_NA_COBRANCA' : ''}${p.devolucoesVistas === 'ILEGIVEL' ? ':DEVOLUCAO_ILEGIVEL' : ''}`
     + `${p.billingType !== 'PIX' ? ':NAO_PIX' : ''}${p.referencia !== referencia ? ':OUTRA_REFERENCIA' : ''}`;
 }
 
 export function evidenciasDe(c: CobrancaObservada, o: Observacao) {
-  const r = new Set(versoesDe(o).map((p) => evidenciaDe(p, c.id, o.devolucao.get(p.id))));
+  // O valor devolvido só entra com a leitura completa e sem divergência entre as fontes.
+  const certo = completa(o) && divergentes(o).length === 0 && !principalContradito(c, o);
+  const r = new Set(versoesDe(o).map((p) => evidenciaDe(p, c.id, o.devolucao.get(p.id), certo ? o.devolvido?.get(p.id) : undefined)));
   for (const id of divergentes(o)) r.add(`${id}:DIVERGENTE`);
   if (o.principal === 'AUSENTE' && c.idExterno) r.add(`${c.idExterno}:SEM_PAGAMENTO`);
   if (principalContradito(c, o)) r.add(`${c.idExterno}:DIVERGENTE`);
@@ -181,13 +186,14 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
 
 /**
  * O que a equipe já viu desta cobrança, para a releitura não reabrir o que ela conferiu nem esconder o que é novo:
- * - devolução: vale a MAIOR contagem já vista por pagamento, qualquer que seja o status e a fonte; só uma contagem maior é nova;
+ * - devolução: vale a MAIOR contagem já vista por pagamento, qualquer que seja o status e a fonte; só uma contagem maior é nova (o valor
+ *   devolvido não conta: a linha conferida antes de ele existir não reabre);
  * - disputa: fato à parte, mesmo num pagamento já devolvido em parte;
  * - o pagamento em si (valor, apagada, não Pix, outra referência, ainda só confirmado): comparado sempre, com ou sem devolução;
  * - o resto: o próprio texto, sem os marcadores de devolução (o ilegível não descreve nada).
  */
 function lerFato(fato: string) {
-  const texto = fato.replace(/:DEVOLUCAO_(\d+|NA_COBRANCA|ILEGIVEL)/g, '');
+  const texto = fato.replace(/:DEVOLUCAO_(\d+|NA_COBRANCA|ILEGIVEL)|:DEVOLVIDO_\d+/g, '');
   const [id, status = '', ...resto] = texto.split(':');
   const contagem = Number(/:DEVOLUCAO_(\d+)/.exec(fato)?.[1] ?? 0);
   const devolucoes = contagem || (fato.includes(':DEVOLUCAO_NA_COBRANCA') || /^(REFUND|PARTIALLY_REFUNDED)/.test(status) ? 1 : 0);
