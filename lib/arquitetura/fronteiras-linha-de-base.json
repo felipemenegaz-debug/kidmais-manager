@@ -355,6 +355,7 @@
     "pagamentos -> disponibilidade",
     "pagamentos -> fechamentos",
     "pagamentos -> financeiro",
+    "pagamentos -> http",
     "pagamentos -> identidade",
     "pagamentos -> log",
     "pagamentos -> oportunidades",

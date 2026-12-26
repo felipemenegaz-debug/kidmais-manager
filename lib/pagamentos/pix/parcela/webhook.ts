@@ -10,6 +10,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts';
 import { CABECALHO_TOKEN, CorpoInvalido, lerCorpoLimitado, type ConsumirLimite } from '../../../assinatura/webhook-asaas.ts';
+import { chaveDaOrigem } from '../../../http/origem-cliente.ts';
 import { extrairEventoPix } from './evento.ts';
 import { escopoPix, pixProvedorInstalado, sha256, travarContaPix, type ContaPix } from './banco.ts';
 
@@ -37,7 +38,8 @@ export async function receberWebhookPix(request: Request, codigo: string, deps: 
 
   const triagem = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return { status: 404 } as const;
-    if (!await deps.consumirLimite(tx, 'ORIGEM', deps.ip ?? 'SEM_ORIGEM', REGRA_IP_PIX)) return { status: 429 } as const;
+    // IPv6 conta pela rede /64: trocar de endereço dentro dela não abre cota nova.
+    if (!await deps.consumirLimite(tx, 'ORIGEM', deps.ip ? chaveDaOrigem(deps.ip) : 'SEM_ORIGEM', REGRA_IP_PIX)) return { status: 429 } as const;
     const rota = (await tx.query<{ empresa_id: string; conexao_id: string }>('SELECT empresa_id::text, conexao_id::text FROM kidmais166_rota_webhook($1)', [hash])).rows[0];
     if (!rota) return { status: 404 } as const;
     if (!await deps.consumirLimite(tx, 'IDENTIFICADOR', hash, REGRA_CODIGO_PIX)) return { status: 429 } as const;
