@@ -364,6 +364,45 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272"
+    },
+    {
+      "arquivo": "pre-reserva-e-sinal.md",
+      "id": "pre-reserva-e-sinal",
+      "titulo": "Pré-reserva e sinal",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827"
+    },
+    {
+      "arquivo": "pix-automatico.md",
+      "id": "pix-automatico",
+      "titulo": "Pix automático pelo Asaas",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89"
+    },
+    {
+      "arquivo": "descontos-e-promocoes.md",
+      "id": "descontos-e-promocoes",
+      "titulo": "Descontos e promoções",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa"
     }
   ]
 }
