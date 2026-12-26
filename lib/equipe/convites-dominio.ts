@@ -120,7 +120,7 @@ export { linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao, textoVal
  */
 /**
  * Token do conflito: a designação e os dois extremos em microssegundos desde a época, como o banco guarda (B1b-3: sem a 182,
- * mudar a escala em um microssegundo muda o token). Compacto (até 74 bytes): 50 tokens cabem no CHECK da 168 (50 x 87 bytes).
+ * mudar a escala em um microssegundo muda o token). Compacto (até 76 bytes, com sinal negativo antes de 1970): 50 tokens cabem no CHECK da 168 (50 x 87 bytes).
  * Token com instantes ISO é da versão anterior (tokenLegado): o aceite só o honra se a vaga do conflito não teve o turno mudado
  * depois do convite (r2 e r3 da B1b-3, P2 do Astra).
  */
