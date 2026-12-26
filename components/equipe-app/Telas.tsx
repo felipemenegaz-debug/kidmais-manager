@@ -43,20 +43,24 @@ export function Agenda({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: EscalaDoA
     </main></>;
 }
 
-export function Detalhe({ f, voltar }: { f: ConviteDoApp | EscalaDoApp; voltar: () => void }) {
+/**
+ * `resposta`: a parte de responder ao convite (ResponderConvite), montada pelo aplicativo com a sessão dele.
+ * `respondido`: a pessoa já respondeu nesta tela; o prazo sai de cima.
+ */
+export function Detalhe({ f, voltar, resposta, respondido }: { f: ConviteDoApp | EscalaDoApp; voltar: () => void; resposta?: ReactNode; respondido?: boolean }) {
   const convite = 'prazo' in f, onde = lugar(f.local);
   return <><Topo titulo={f.funcao} sub={f.buffet} voltar={voltar} />
     <main className={e.corpo}>
       {!convite && f.mudou && <section className={e.aviso}><h2>O horário desta festa está em revisão</h2><p>A festa foi remarcada e o buffet ainda vai confirmar com você. Fale com ele antes de ir.</p></section>}
       <section className={e.card}><div className={e.entre}><div><p className={e.nota}>Você recebe</p><p className={f.valorCentavos === null ? e.valor : e.valorGrande}>{textoValor(f.valorCentavos)}</p></div>
-        {convite && <span className={e.chip}>{prazo(f.prazo)}</span>}</div></section>
+        {convite && !respondido && <span className={e.chip}>{prazo(f.prazo)}</span>}</div></section>
       <section className={e.card}><h2>O combinado</h2><dl className={e.lista}>
         <Dado nome="Quando">{quando(f.inicio, f.fim)}</Dado>
         <Dado nome="Onde">{onde || 'O buffet ainda vai confirmar o lugar.'}</Dado>
         {f.tarefas && <Dado nome="O que você vai fazer">{f.tarefas}</Dado>}
         {(convite || f.compensacaoCentavos !== null) && <Dado nome="Se o buffet dispensar você na chegada">{f.compensacaoCentavos ? 'O buffet combina pagar ' + textoCompensacao(f.compensacaoCentavos) + '.' : 'O combinado não prevê pagamento.'}</Dado>}
       </dl></section>
-      {convite && <section className={e.card}><h2>Para responder</h2><p>Abra a mensagem que o buffet mandou com o link deste convite. Lá você aceita ou diz que não pode.</p><p className={e.nota}>Não achou a mensagem? Peça ao buffet para mandar de novo.</p></section>}
+      {convite && resposta}
     </main></>;
 }
 
