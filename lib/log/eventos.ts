@@ -220,6 +220,9 @@ const SO_FALHA: readonly ChaveDoEvento[] = ["falha"];
 const CHAVES_6B1: readonly ChaveDoEvento[] = ["metodo", "status", "ms", "erro"];
 
 /** A tabela. A ordem é a do arquivo de origem; o par `prefixo + evento` não se repete. */
+/** Limpeza por prazo dos profissionais: uma linha por resultado do ciclo, só com a contagem (lib/equipe/limpeza-prazo-embutida.ts). */
+export const RESULTADOS_LIMPEZA_EQUIPE = ["ANALISADOS", "EMPRESAS", "FALHAS", "NO_PRAZO", "ESCALADO", "CONVITE_ABERTO", "NO_APLICATIVO", "NUNCA_TRABALHOU", "TRABALHOU"] as const;
+
 export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   // 6b-1: eventos que já existiam (lib/log/rota.ts e os funis de lib/http/erros-do-servidor.ts).
   { prefixo: "[Kidmais requisição]", evento: "lenta", chaves: CHAVES_6B1, aceitaNulo: true },
@@ -414,6 +417,14 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
     motivos: ["ERRO_INTERNO", "TRAVA_CONFIGURACAO_AUSENTE"],
     aceitaSqlstate: true,
   },
+
+  // Limpeza por prazo dos profissionais (D-EF-8). Nunca nome, id de pessoa ou de empresa.
+  { prefixo: "[Kidmais equipe]", evento: "limpeza por prazo ligada", chaves: ["motivo"], motivos: ["contar", "apagar"] },
+  { prefixo: "[Kidmais equipe]", evento: "limpeza por prazo contada", chaves: ["motivo", "quantidade"], motivos: RESULTADOS_LIMPEZA_EQUIPE },
+  { prefixo: "[Kidmais equipe]", evento: "limpeza por prazo feita", chaves: ["motivo", "quantidade"], motivos: RESULTADOS_LIMPEZA_EQUIPE },
+  { prefixo: "[Kidmais equipe]", evento: "falha na limpeza por prazo", chaves: ["falha"] },
+  { prefixo: "[Kidmais equipe]", evento: "limpeza por prazo sem a migration no banco", chaves: ["motivo"], motivos: ["contar", "apagar"] },
+  { prefixo: "[Kidmais equipe]", evento: "ciclo da limpeza por prazo falhou", chaves: ["falha"] },
 
   // 6c-1: consulta lenta do web (lib/log/consulta-lenta.ts, pelo observador de lib/db/observador-de-consulta.ts).
   { prefixo: "[db]", evento: "consulta lenta", chaves: ["ms", "via", "tipo", "consulta", "resultado"] },

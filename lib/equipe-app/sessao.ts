@@ -72,7 +72,8 @@ export async function exigirSessaoApp(tx: DbExecutor, token: string | null | und
 
 export type EventoApp = {
   tipo: 'LINK_EMITIDO' | 'LINK_ENCERRADO' | 'LINK_ATIVADO' | 'CADASTRO_CRIADO' | 'VINCULO_CRIADO' | 'VINCULO_ENCERRADO' | 'SESSAO_ENCERRADA' | 'DADOS_ATUALIZADOS';
-  origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SESSAO_APP'; empresaId?: string | null; prestadorId?: string | null; pessoaId?: string | null; linkId?: string | null;
+  /** SISTEMA: a limpeza por prazo, sem autor. */
+  origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SESSAO_APP' | 'SISTEMA'; empresaId?: string | null; prestadorId?: string | null; pessoaId?: string | null; linkId?: string | null;
   sessaoId?: string | null; usuarioId?: string | null; dados?: Record<string, unknown>;
 };
 /** Histórico do aplicativo. `dados` nunca leva segredo, CPF, nascimento, telefone nem e-mail. */
