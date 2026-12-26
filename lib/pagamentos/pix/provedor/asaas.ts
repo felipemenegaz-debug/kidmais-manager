@@ -290,6 +290,7 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     // Só o booleano do contrato; "true", 1 ou ausente na nossa = INCERTO. Alheia: neutro "não excluída" (segue pagável).
     excluida: campo(() => { if (typeof p.deleted !== 'boolean') throw new ProvedorPixError('INCERTO'); return p.deleted; }, false),
     ...(devolucoes ? { devolucoesVistas: devolucoes } : {}),
+    ...(devolucoes === 'SIM' ? { devolvidoCentavos: somaDosItens(p.refunds as unknown[]) } : {}),
     ...(cliente !== null ? { cliente } : {}),
     ...(fatura !== null ? { fatura } : {}),
   };
@@ -389,26 +390,32 @@ export function devolucoesComDataNula(bruto: unknown, limitPedido: number): 0 {
  */
 function devolucoesDistintas(itens: readonly unknown[]) {
   if (itens.length === 1) return true;
-  const campos = (['id', 'endToEndIdentifier'] as const).map((campo) => itens.map((i) => (i as Record<string, unknown> | null)?.[campo]).filter((v) => typeof v === 'string' && v !== ''));
+  const campos = (['id', 'endToEndIdentifier'] as const).map((campo) => itens.map((i) => (i as Record<string, unknown> | null)?.[campo]).filter((v) => typeof v === 'string' && ID_PROVEDOR.test(v)));
   return campos.every((v) => new Set(v).size === v.length) && campos.some((v) => v.length === itens.length);
 }
 
 /**
- * Quanto foi devolvido, para o aviso "Precisa conferir" (só texto: nenhuma decisão usa). Soma só com a página provada pela régua única, inteira
- * (hasMore=false) e com todo item concluído (DONE) e de valor positivo legível. Qualquer dúvida = null: o aviso segue sem número.
+ * Quanto foi devolvido, para o aviso "Precisa conferir" (só texto: nenhuma decisão usa): toda devolução concluída (DONE), com valor positivo
+ * legível e distinta das outras. Qualquer dúvida = null: o aviso segue sem número.
  */
+function somaDosItens(itens: readonly unknown[]): number | null {
+  if (itens.length === 0 || !devolucoesDistintas(itens)) return null;
+  let soma = 0;
+  for (const item of itens) {
+    const d = item as { status?: unknown; value?: unknown } | null;
+    let valor = 0;
+    try { valor = d?.status === 'DONE' ? centavos(d.value) : 0; } catch { /* ilegível: sem número */ }
+    if (valor <= 0) return null;
+    soma += valor;
+  }
+  return Number.isSafeInteger(soma) ? soma : null;
+}
+
+/** A soma da lista /refunds, só com a página provada pela régua única e inteira (hasMore=false). */
 export function somaDevolvida(bruto: unknown): number | null {
   try {
     const { itens, fim } = criarReguaDePaginas().pagina(bruto, 0, PAGINA_PIX);
-    if (!fim || itens.length === 0 || !devolucoesDistintas(itens)) return null;
-    let soma = 0;
-    for (const item of itens) {
-      const d = item as { status?: unknown; value?: unknown } | null;
-      const valor = d?.status === 'DONE' ? centavos(d.value) : 0;
-      if (valor <= 0) return null;
-      soma += valor;
-    }
-    return Number.isSafeInteger(soma) ? soma : null;
+    return fim ? somaDosItens(itens) : null;
   } catch { return null; }
 }
 

@@ -3777,3 +3777,44 @@ test("valor devolvido: a linha aberta mostra sempre o da última leitura (some n
     await R.fechar();
   }
 });
+
+test("valor devolvido: fato e valor aparecem juntos em cada revisão; aviso novo tira o antigo; resumo cheio não perde a disputa", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-valor-junto";
+    const { E, conexao } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    ok(await R.clicar(E, p.linha));
+    const ler = async () => { await naVez(R.db, p.cob.id); await conciliarEmpresa(R.deps(), E.id); };
+    const linha = async () => (await linhaAberta(R.db, p.c.parcelas[0]))!;
+    R.sim.estornar(cred, p.externo, 9.21);
+    await ler();
+    // Cada transação confirmada é o que a equipe poderia ver: nunca a contagem nova com o valor antigo.
+    R.sim.estornar(cred, p.externo, 1);
+    const visto: string[][] = [];
+    const deps = R.deps();
+    const espia: Deps = { ...deps, transacao: async (f) => { const r = await deps.transacao(f); const l = await linhaAberta(R.db, p.c.parcelas[0]); if (l) visto.push(l.evidencias); return r; } };
+    await naVez(R.db, p.cob.id);
+    await conciliarEmpresa(espia, E.id);
+    const comSegunda = visto.filter((e) => /DEVOLUCAO_2/.test(e.join()));
+    assert.ok(comSegunda.length > 0);
+    for (const e of comSegunda) assert.equal(e[0], "VALOR_DEVOLVIDO:2:1021");
+    // Aviso novo, antes da leitura: o valor anterior sai junto com a chegada do fato.
+    assert.equal((await R.avisar(conexao, "evt_valor_junto", "PAYMENT_REFUNDED", p.externo)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    assert.doesNotMatch((await linha()).evidencias.join(), /VALOR_DEVOLVIDO/);
+    await ler();
+    assert.equal((await linha()).evidencias[0], "VALOR_DEVOLVIDO:2:1021");
+    // Resumo cheio com a disputa na última posição: o valor não entra e ela fica.
+    const l = await linha();
+    const cheias = [`${p.externo}:RECEIVED:10000:DEVOLUCAO_2`, ...Array.from({ length: 18 }, (_, i) => `AVISO:evt_cheia_${i}`), `${p.externo}:CHARGEBACK_REQUESTED:10000`];
+    await R.db.query("BEGIN");
+    await R.db.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [E.id]);
+    await R.db.query("UPDATE pix_a_conferir SET evidencias = $2::text[], evidencias_total = 30, revisao = revisao + 1 WHERE id = $1::uuid", [l.id, cheias]);
+    await R.db.query("COMMIT");
+    await ler();
+    assert.deepEqual((await linha()).evidencias, cheias);
+  } finally {
+    await R.fechar();
+  }
+});

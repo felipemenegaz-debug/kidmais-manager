@@ -339,4 +339,7 @@ test('valor devolvido no aviso: com número só quando a última leitura provou;
     assert.equal(motivoParaConferir(e), 'O Asaas mostra uma devolução neste pagamento. Veja no Asaas antes de dar baixa.');
   }
   assert.doesNotMatch(motivoParaConferir(['VALOR_DEVOLVIDO:1:921', 'pay_1:CHARGEBACK_REQUESTED:1000:DEVOLUCAO_1']), /R\$/, 'a disputa vem antes');
+  assert.doesNotMatch(motivoParaConferir(['VALOR_DEVOLVIDO:1:921', 'pay_1:CHARGEBACK_REQUESTED:1000:DEVOLUCAO_1'], 'PAGA'), /R\$/);
+  for (const estado of [undefined, 'PAGA', 'CANCELADA']) assert.equal(motivoParaConferir(['VALOR_DEVOLVIDO:1:921', 'AVISO:x'], estado), motivoParaConferir(['AVISO:x'], estado), 'sem devolução na linha');
+  for (const estado of ['CANCELADA', 'EXPIRADA']) assert.match(motivoParaConferir(uma, estado), /^O Asaas mostra uma devolução de R\$ 9,21 neste pagamento\./);
 });

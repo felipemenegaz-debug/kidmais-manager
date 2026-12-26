@@ -1511,7 +1511,18 @@ test("valor devolvido: soma só com a lista inteira, toda concluída e com valor
     ["repetida com os campos em outra ordem", 2, { hasMore: false, totalCount: 2, data: [r("r1", 9.21), { value: 9.21, status: "DONE", id: "r1" }] }],
     ["sem identidade", 2, envelope([{ status: "DONE", value: 5 }, { status: "DONE", value: 4 }])],
     ["identidade só em uma", 2, envelope([semId(5, "E1"), { status: "DONE", value: 5 }])],
+    ["identidade em branco", 2, { hasMore: false, totalCount: 2, data: [r(" ", 9.21), r("  ", 9.21)] }],
     ["mesmo endToEndIdentifier", 2, envelope([semId(5, "E1"), semId(4, "E1")])],
     ["total ilegível", 1, { hasMore: false, totalCount: "1", data: [r("r1", 9.21)] }],
   ] as const) assert.deepEqual(await ler(corpo), [n, null], rotulo);
+});
+
+test("valor devolvido: a própria cobrança mostra a soma das devoluções dela, só para conferir", () => {
+  const ler = (refunds: unknown) => lerCobrancaLida(lerJsonPix(JSON.stringify({ ...cobrancaCrua("pay_1"), refunds })));
+  assert.equal(ler([{ id: "r1", status: "DONE", value: 9.21 }]).devolvidoCentavos, 921);
+  for (const ruim of [[{ id: "r1", status: "CANCELLED", value: 9.21 }], [{ status: "DONE", value: "9.21" }], [null], [1]]) {
+    const c = ler(ruim);
+    assert.deepEqual([c.devolucoesVistas, c.devolvidoCentavos], ["SIM", null]);
+  }
+  for (const nada of [null, [], undefined, {}]) assert.equal("devolvidoCentavos" in ler(nada), false);
 });

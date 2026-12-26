@@ -27,6 +27,8 @@ export type CobrancaProvedor = {
    * 'ILEGIVEL' = presente fora do formato (não é lista nem null): na dúvida não confirma.
    */
   devolucoesVistas?: 'SIM' | 'ILEGIVEL';
+  /** Só com devolucoesVistas 'SIM': a soma que a própria cobrança mostra, ou null na dúvida. Só para conferir o valor exibido; fora da assinatura. */
+  devolvidoCentavos?: number | null;
   /**
    * r21 P1 (G3): identificadores do recurso que a resposta traz além do id, só para a comparação entre fontes (assinatura):
    * `cliente` = campo `customer` (a quem a cobrança pertence) e `fatura` = `invoiceNumber` (número da cobrança na conta).

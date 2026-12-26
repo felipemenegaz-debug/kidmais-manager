@@ -175,7 +175,8 @@ export async function registrarLinha(tx: DbExecutor, c: Pick<LinhaCobrancaPix, '
     const tipo = aberta.tipo === 'PRONTO' && mesmoCredito ? 'PRONTO' : 'CONFERIR';
     const avisos = tipo === 'PRONTO' ? s!.avisos : aberta.sugestao_avisos;
     if (!novas.length && tipo === aberta.tipo && avisos === aberta.sugestao_avisos) return false;
-    const resumo = [...novas, ...aberta.evidencias.filter((e) => !gravadas.has(e))].slice(0, EVIDENCIAS_RESUMO);
+    // Fato novo tira o valor devolvido da leitura anterior (anotarValorDevolvido põe o desta, na mesma transação).
+    const resumo = [...novas, ...aberta.evidencias.filter((e) => !gravadas.has(e) && !(novas.length && e.startsWith(MARCA_VALOR_DEVOLVIDO)))].slice(0, EVIDENCIAS_RESUMO);
     await tx.query(`UPDATE pix_a_conferir SET tipo = $2, evidencias = $3::text[], evidencias_total = evidencias_total + $4, sugestao_avisos = $5::bigint,
                            revisao = revisao + 1 WHERE id = $1::uuid`, [aberta.id, tipo, resumo, novas.length, avisos]);
   } else if (novas.length) {
@@ -205,7 +206,8 @@ async function registrarEncerrada(tx: DbExecutor, c: LinhaCobrancaPix, evidencia
 
 /**
  * O valor devolvido na linha CONFERIR aberta (cobrança travada) é sempre o da última leitura: troca o anterior ou, sem certeza, tira. Não é
- * fato: não abre linha, não vai a pix_cobranca_vistos e não reabre o conferido. Mudou o número na tela = revisão nova.
+ * fato: não abre linha, não vai a pix_cobranca_vistos e não reabre o conferido. Mudou o número na tela = revisão nova. Resumo cheio: sem
+ * número (nunca toma o lugar de um fato). evidencias_total (não aparece na tela) nunca desce, pela trava da 166: pode contar a marca uma vez.
  */
 async function anotarValorDevolvido(tx: DbExecutor, c: LinhaCobrancaPix, valor: string | null) {
   await escopoPix(tx, c.empresa_id);
@@ -213,7 +215,7 @@ async function anotarValorDevolvido(tx: DbExecutor, c: LinhaCobrancaPix, valor: 
     `SELECT id::text, evidencias FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' AND tipo = 'CONFERIR' FOR UPDATE`, [c.id])).rows[0];
   if (!l) return;
   const fatos = l.evidencias.filter((e) => !e.startsWith(MARCA_VALOR_DEVOLVIDO));
-  const novas = (valor ? [valor, ...fatos] : fatos).slice(0, EVIDENCIAS_RESUMO);
+  const novas = valor && fatos.length < EVIDENCIAS_RESUMO ? [valor, ...fatos] : fatos;
   if (!fatos.length || novas.join('\n') === l.evidencias.join('\n')) return;
   await tx.query(`UPDATE pix_a_conferir SET evidencias = $2::text[], evidencias_total = greatest(evidencias_total, cardinality($2::text[])), revisao = revisao + 1
                    WHERE id = $1::uuid`, [l.id, novas]);
@@ -397,6 +399,7 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
       const feito = await naMesma(deps, c, ids, async (tx, atual) => {
         if (ESTADOS_RELIDOS.has(atual.estado)) await registrarEncerrada(tx, atual, d.evidencias, deps.log);
         else await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: d.evidencias }, deps.log);
+        await anotarValorDevolvido(tx, atual, valorDevolvidoDe(o));
         return true;
       });
       return feito ? 'CONFERIR' : null;
