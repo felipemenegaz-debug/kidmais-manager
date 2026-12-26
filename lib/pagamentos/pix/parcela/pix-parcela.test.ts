@@ -1519,10 +1519,11 @@ test("valor devolvido: soma só com a lista inteira, toda concluída e com valor
 
 test("valor devolvido: a própria cobrança mostra a soma das devoluções dela, só para conferir", () => {
   const ler = (refunds: unknown) => lerCobrancaLida(lerJsonPix(JSON.stringify({ ...cobrancaCrua("pay_1"), refunds })));
-  assert.equal(ler([{ id: "r1", status: "DONE", value: 9.21 }]).devolvidoCentavos, 921);
+  assert.equal(ler([{ id: "r1", status: "DONE", value: 9.21 }]).devolvidoNaCobranca, "1:921");
+  assert.equal(ler([{ id: "r1", status: "DONE", value: 5 }, { id: "r2", status: "DONE", value: 4.21 }]).devolvidoNaCobranca, "2:921");
   for (const ruim of [[{ id: "r1", status: "CANCELLED", value: 9.21 }], [{ status: "DONE", value: "9.21" }], [null], [1]]) {
     const c = ler(ruim);
-    assert.deepEqual([c.devolucoesVistas, c.devolvidoCentavos], ["SIM", null]);
+    assert.deepEqual([c.devolucoesVistas, c.devolvidoNaCobranca], ["SIM", null]);
   }
-  for (const nada of [null, [], undefined, {}]) assert.equal("devolvidoCentavos" in ler(nada), false);
+  for (const nada of [null, [], undefined, {}]) assert.equal("devolvidoNaCobranca" in ler(nada), false);
 });

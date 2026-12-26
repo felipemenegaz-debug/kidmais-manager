@@ -290,7 +290,7 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     // Só o booleano do contrato; "true", 1 ou ausente na nossa = INCERTO. Alheia: neutro "não excluída" (segue pagável).
     excluida: campo(() => { if (typeof p.deleted !== 'boolean') throw new ProvedorPixError('INCERTO'); return p.deleted; }, false),
     ...(devolucoes ? { devolucoesVistas: devolucoes } : {}),
-    ...(devolucoes === 'SIM' ? { devolvidoCentavos: somaDosItens(p.refunds as unknown[]) } : {}),
+    ...(devolucoes === 'SIM' ? { devolvidoNaCobranca: resumoDosItens(p.refunds as unknown[]) } : {}),
     ...(cliente !== null ? { cliente } : {}),
     ...(fatura !== null ? { fatura } : {}),
   };
@@ -410,6 +410,9 @@ function somaDosItens(itens: readonly unknown[]): number | null {
   }
   return Number.isSafeInteger(soma) ? soma : null;
 }
+
+/** '<quantas>:<centavos>' que a própria cobrança mostra (campo refunds dela), ou null na dúvida. */
+const resumoDosItens = (itens: readonly unknown[]) => { const soma = somaDosItens(itens); return soma === null ? null : `${itens.length}:${soma}`; };
 
 /** A soma da lista /refunds, só com a página provada pela régua única e inteira (hasMore=false). */
 export function somaDevolvida(bruto: unknown): number | null {

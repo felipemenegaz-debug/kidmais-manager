@@ -144,14 +144,17 @@ export function evidenciasDe(c: CobrancaObservada, o: Observacao) {
   return [...r];
 }
 
-/** Marca do valor devolvido na linha: não é fato (nunca vai a pix_cobranca_vistos), é o que a ÚLTIMA leitura provou. */
-export const MARCA_VALOR_DEVOLVIDO = 'VALOR_DEVOLVIDO:';
 /**
- * 'VALOR_DEVOLVIDO:<quantas>:<centavos>' para o aviso "Precisa conferir", ou null na menor dúvida. Exige a leitura completa e inteira, a
- * devolução num ÚNICO pagamento (por contagem, campo ou status), visto pela consulta direta E pela busca, sem diferença entre as versões
- * (a cobrança que mostra as próprias devoluções tem de mostrar a mesma soma), e a soma até o valor pago.
+ * Marca do valor devolvido na linha, 'VALOR_DEVOLVIDO:<quantas>:<centavos>': não é fato (nunca vai a pix_cobranca_vistos), é o que a ÚLTIMA
+ * leitura provou. Reconhecida pelo formato inteiro (um fato tem status depois do id, nunca número).
  */
-export function valorDevolvidoDe(o: Observacao): string | null {
+export const ehMarcaDeValor = (e: string) => /^VALOR_DEVOLVIDO:\d+:\d+$/.test(e);
+/**
+ * A marca para o aviso "Precisa conferir" e o pagamento dela, ou null na menor dúvida. Exige a leitura completa e inteira, a devolução num
+ * ÚNICO pagamento (por contagem, campo ou status), visto pela consulta direta E pela busca, sem diferença entre as versões (a cobrança que
+ * mostra as próprias devoluções tem de mostrar as mesmas quantas e a mesma soma), nenhuma devolução em curso e a soma até o valor pago.
+ */
+export function valorDevolvidoDe(o: Observacao): { pagamentoId: string; marca: string } | null {
   if (!completa(o) || !Array.isArray(o.busca) || o.avisadosDemais) return null;
   const todas = versoesDe(o);
   const ids = new Set(todas.filter((p) => comDevolucao(o, p.id) || p.devolucoesVistas || /REFUND/.test(p.status)).map((p) => p.id));
@@ -160,8 +163,11 @@ export function valorDevolvidoDe(o: Observacao): string | null {
   if (![o.principal, ...(o.avisados ?? []).map((a) => a.r)].some((p) => typeof p === 'object' && p?.id === id)) return null;
   const versoes = todas.filter((p) => p.id === id);
   const soma = o.devolvido?.get(id);
-  if (versoes.some((p) => p.devolucoesVistas !== versoes[0].devolucoesVistas || (p.devolucoesVistas && p.devolvidoCentavos !== soma))) return null;
-  return comDevolucao(o, id) && soma !== undefined && soma <= versoes[0].valorCentavos ? `${MARCA_VALOR_DEVOLVIDO}${o.devolucao.get(id)}:${soma}` : null;
+  // REFUND_REQUESTED, REFUND_IN_PROGRESS: há devolução em curso, a soma ainda pode mudar.
+  if (!comDevolucao(o, id) || soma === undefined || soma > versoes[0].valorCentavos || versoes[0].status.startsWith('REFUND_')) return null;
+  const resumo = `${o.devolucao.get(id)}:${soma}`;
+  if (versoes.some((p) => p.devolucoesVistas !== versoes[0].devolucoesVistas || (p.devolucoesVistas && p.devolvidoNaCobranca !== resumo))) return null;
+  return { pagamentoId: id, marca: `VALOR_DEVOLVIDO:${resumo}` };
 }
 
 /**

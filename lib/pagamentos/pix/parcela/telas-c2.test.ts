@@ -333,6 +333,8 @@ test('valor devolvido no aviso: com número só quando a última leitura provou;
     'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução de R$ 9,21. Veja no Asaas e confira se o estorno já está registrado na parcela com esse valor.');
   assert.equal(motivoParaConferir(uma), 'O Asaas mostra uma devolução de R$ 9,21 neste pagamento. Veja no Asaas antes de dar baixa.');
   assert.match(motivoParaConferir(['VALOR_DEVOLVIDO:2:5000', 'pay_1:RECEIVED:10000:DEVOLUCAO_2', 'pay_1:RECEIVED:10000:DEVOLUCAO_1'], 'PAGA'), /mostra 2 devoluções, que somam R\$ 50,00\. /);
+  for (const estado of [undefined, 'CANCELADA']) assert.equal(motivoParaConferir(['VALOR_DEVOLVIDO:2:5000', 'pay_1:RECEIVED:10000:DEVOLUCAO_2'], estado),
+    'O Asaas mostra 2 devoluções neste pagamento, que somam R$ 50,00. Veja no Asaas antes de dar baixa.');
   for (const marca of [[], ['VALOR_DEVOLVIDO:1:'], ['VALOR_DEVOLVIDO:0:921'], ['VALOR_DEVOLVIDO:1:9.21']]) {
     const e = [...marca, 'pay_1:RECEIVED:1000:DEVOLUCAO_1'];
     assert.equal(motivoParaConferir(e, 'PAGA'), 'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução. Veja no Asaas e confira se o estorno já está registrado na parcela.');

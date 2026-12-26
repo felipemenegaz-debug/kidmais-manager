@@ -3818,3 +3818,27 @@ test("valor devolvido: fato e valor aparecem juntos em cada revisão; aviso novo
     await R.fechar();
   }
 });
+
+test("valor devolvido: nunca vai para a devolução de outro pagamento, nem toma por marca o fato de um pagamento de nome parecido", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-valor-outro";
+    const { E } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    ok(await R.clicar(E, p.linha));
+    R.sim.estornar(cred, p.externo, 9.21);
+    const ler = async () => { await naVez(R.db, p.cob.id); await conciliarEmpresa(R.deps(), E.id); return (await linhaAberta(R.db, p.c.parcelas[0]))!; };
+    const l = await ler();
+    assert.equal(l.evidencias[0], "VALOR_DEVOLVIDO:1:921");
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: l.id, revisao: l.revisao }));
+    // Outra linha da mesma cobrança, sobre a devolução de outro pagamento: a leitura prova só a do primeiro, já conferida.
+    for (const fato of ["pay_Q:RECEIVED:10000:DEVOLUCAO_1", "VALOR_DEVOLVIDO:RECEIVED:10000:DEVOLUCAO_1"]) {
+      await R.gravarLinha(p.cob, E, p.c.parcelas[0], { tipo: "CONFERIR", evidencias: [fato] });
+      const q = await ler();
+      assert.deepEqual(q.evidencias, [fato]);
+      ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: q.id, revisao: q.revisao }));
+    }
+  } finally {
+    await R.fechar();
+  }
+});

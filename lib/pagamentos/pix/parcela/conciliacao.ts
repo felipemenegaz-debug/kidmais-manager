@@ -32,7 +32,7 @@ import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../pr
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { cadeiaDaParcela, contratanteDoPix } from './elegibilidade.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
-import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, MARCA_VALOR_DEVOLVIDO, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, valorDevolvidoDe, versoesDe,
+import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, ehMarcaDeValor, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, valorDevolvidoDe, versoesDe,
   decidirEncerrada, fatosNovos, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
@@ -176,7 +176,7 @@ export async function registrarLinha(tx: DbExecutor, c: Pick<LinhaCobrancaPix, '
     const avisos = tipo === 'PRONTO' ? s!.avisos : aberta.sugestao_avisos;
     if (!novas.length && tipo === aberta.tipo && avisos === aberta.sugestao_avisos) return false;
     // Fato novo tira o valor devolvido da leitura anterior (anotarValorDevolvido põe o desta, na mesma transação).
-    const resumo = [...novas, ...aberta.evidencias.filter((e) => !gravadas.has(e) && !(novas.length && e.startsWith(MARCA_VALOR_DEVOLVIDO)))].slice(0, EVIDENCIAS_RESUMO);
+    const resumo = [...novas, ...aberta.evidencias.filter((e) => !gravadas.has(e) && !(novas.length && ehMarcaDeValor(e)))].slice(0, EVIDENCIAS_RESUMO);
     await tx.query(`UPDATE pix_a_conferir SET tipo = $2, evidencias = $3::text[], evidencias_total = evidencias_total + $4, sugestao_avisos = $5::bigint,
                            revisao = revisao + 1 WHERE id = $1::uuid`, [aberta.id, tipo, resumo, novas.length, avisos]);
   } else if (novas.length) {
@@ -209,13 +209,16 @@ async function registrarEncerrada(tx: DbExecutor, c: LinhaCobrancaPix, evidencia
  * fato: não abre linha, não vai a pix_cobranca_vistos e não reabre o conferido. Mudou o número na tela = revisão nova. Resumo cheio: sem
  * número (nunca toma o lugar de um fato). evidencias_total (não aparece na tela) nunca desce, pela trava da 166: pode contar a marca uma vez.
  */
-async function anotarValorDevolvido(tx: DbExecutor, c: LinhaCobrancaPix, valor: string | null) {
+async function anotarValorDevolvido(tx: DbExecutor, c: LinhaCobrancaPix, valor: ReturnType<typeof valorDevolvidoDe>) {
   await escopoPix(tx, c.empresa_id);
   const l = (await tx.query<{ id: string; evidencias: string[] }>(
     `SELECT id::text, evidencias FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' AND tipo = 'CONFERIR' FOR UPDATE`, [c.id])).rows[0];
   if (!l) return;
-  const fatos = l.evidencias.filter((e) => !e.startsWith(MARCA_VALOR_DEVOLVIDO));
-  const novas = valor && fatos.length < EVIDENCIAS_RESUMO ? [valor, ...fatos] : fatos;
+  const fatos = l.evidencias.filter((e) => !ehMarcaDeValor(e));
+  // O valor só vale para a devolução de que esta linha fala: a de outro pagamento da mesma cobrança pode já ter sido conferida.
+  const daLinha = fatos.filter((e) => /:DEVOLUCAO_(\d|NA_COBRANCA)|:(REFUND|PARTIALLY_REFUNDED)/.test(e));
+  const cabe = valor !== null && fatos.length < EVIDENCIAS_RESUMO && daLinha.length > 0 && daLinha.every((e) => e.startsWith(`${valor.pagamentoId}:`));
+  const novas = cabe ? [valor.marca, ...fatos] : fatos;
   if (!fatos.length || novas.join('\n') === l.evidencias.join('\n')) return;
   await tx.query(`UPDATE pix_a_conferir SET evidencias = $2::text[], evidencias_total = greatest(evidencias_total, cardinality($2::text[])), revisao = revisao + 1
                    WHERE id = $1::uuid`, [l.id, novas]);

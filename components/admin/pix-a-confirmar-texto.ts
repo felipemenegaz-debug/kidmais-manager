@@ -10,11 +10,11 @@ const GENERICA: [RegExp, string] = [/SEM_CONCLUSAO|LISTA_LONGA|AVISADOS_DEMAIS|N
 // Só devolução de fato: o marcador DEVOLUCAO_ILEGIVEL quer dizer que o campo não pôde ser lido.
 const DEVOLVIDO = /:DEVOLUCAO_(\d|NA_COBRANCA)|:(REFUND|PARTIALLY_REFUNDED)/;
 /** "uma devolução de R$ 9,21" ou "2 devoluções, que somam R$ 50,00"; null = o Asaas não deu certeza do valor na última leitura. */
-function devolucaoComValor(evidencias: readonly string[]): string | null {
+function devolucaoComValor(evidencias: readonly string[], noPagamento = ''): string | null {
   const m = evidencias.map((e) => /^VALOR_DEVOLVIDO:([1-9]\d*):([1-9]\d*)$/.exec(e)).find(Boolean);
   if (!m) return null;
   const reais = reaisDe(Number(m[2]));
-  return m[1] === '1' ? `uma devolução de ${reais}` : `${m[1]} devoluções, que somam ${reais}`;
+  return m[1] === '1' ? `uma devolução de ${reais}${noPagamento}` : `${m[1]} devoluções${noPagamento}, que somam ${reais}`;
 }
 const DISPUTA = /:[A-Z_]*CHARGEBACK/;
 const REGRAS: Array<[RegExp, string]> = [
@@ -47,6 +47,6 @@ export function motivoParaConferir(evidencias: readonly string[], cobrancaEstado
       ? 'Entrou um Pix numa cobrança antiga, que já está encerrada aqui. Veja no Asaas antes de dar baixa.'
       : 'O Asaas mostra um pagamento numa cobrança antiga, que já está encerrada aqui. Veja no Asaas se o dinheiro entrou antes de dar baixa.';
   }
-  if (valor && regra?.[0] === DEVOLVIDO) return `O Asaas mostra ${valor} neste pagamento. Veja no Asaas antes de dar baixa.`;
+  if (valor && regra?.[0] === DEVOLVIDO) return `O Asaas mostra ${devolucaoComValor(evidencias, ' neste pagamento')}. Veja no Asaas antes de dar baixa.`;
   return `${regra ? regra[1] : 'O iA.Fest não conseguiu concluir sozinho.'} Veja no Asaas antes de dar baixa.`;
 }
