@@ -297,8 +297,11 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
         assert.deepEqual(dw.espera.map((c) => [c.id, c.buffet, c.valorCentavos, c.compensacaoCentavos]), [[w2.ofertaId, nomeA, 19000, 5000], [w1.ofertaId, nomeA, 17000, 5000]]);
         assert.ok(!dw.convites.some((c) => c.id === w1.ofertaId || c.id === w2.ofertaId), "a espera não é convite para responder");
         assert.deepEqual((await leitura.consultarApp(so)).dados.espera, []);
-        const outra = (await cmdEq(w2.p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: w2.p.data, horaInicio: "15:00", horaFim: "19:00" }, gA)).vagaId as string;
+        // Outra vaga de Monitor na mesma festa, em outro turno (r2 do Astra, P2): no mesmo turno o serviço já revoga a espera, e o
+        // teste passaria sem o filtro da leitura. A oferta continua em ESPERA no banco; quem a tira da lista é a escala nova.
+        const outra = (await cmdEq(w2.p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: w2.p.data, horaInicio: "10:00", horaFim: "13:00" }, gA)).vagaId as string;
         await cmdEq(w2.p, { acao: "designar", vagaId: outra, revisao: 1, prestadorId: ana, valorCentavos: 19000 }, gA);
+        assert.deepEqual(await um("SELECT estado,prazo>clock_timestamp() AS no_prazo FROM festa_vaga_ofertas WHERE id=$1", [w2.ofertaId]), { estado: "ESPERA", no_prazo: true });
         // Vencida: criação, aceite e prazo recuam juntos, com as mesmas duas horas de validade (CHECK do prazo da 168).
         await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
           await c3.query("UPDATE festa_vaga_ofertas SET criado_em=clock_timestamp()-interval '3 hours',encerrada_em=clock_timestamp()-interval '2 hours',prazo=clock_timestamp()-interval '1 hour' WHERE id=$1", [w1.ofertaId]); });
