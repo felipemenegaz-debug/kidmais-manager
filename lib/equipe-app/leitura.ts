@@ -110,8 +110,10 @@ type LinhaDeConvite = Linha & { prazo: Date; termos_hash: string; estado: 'ABERT
  * Escalada numa vaga do grupo (titular ou designada depois do convite): encerrado, sai da lista. `cheia` (só importa no aberto)
  * quando as livres do grupo, menos as guardadas para reaberturas de outras pessoas no grupo (livresParaAceite), acabam; titulares
  * e reaberturas vêm de uma instrução só, no mesmo instantâneo. A pessoa que aparece como titular no grupo nesse instantâneo também
- * sai, mesmo que a escala tenha chegado depois da leitura da lista (r3 do Astra, P2): nunca vira um aviso de espera falso. Grupo
- * vazio (âncora encerrada ou remarcada depois da leitura da lista) também sai: não há vaga nem espera a oferecer (r4 do Astra, P2). Duas consultas por festa e função com convite de chamada. A lista
+ * sai, mesmo que a escala tenha chegado depois da leitura da lista (r3 do Astra, P2): nunca vira um aviso de espera falso. A âncora
+ * fora do grupo nesse instantâneo (encerrada ou remarcada depois da leitura da lista) também sai: o link já encerra o convite (r4 e
+ * r5 do Astra, P2). As vagas são lidas antes dos titulares: o que muda entre as duas leituras (escala, encerramento de outra vaga)
+ * deixa o resultado igual ao de um dos dois instantes, nunca uma vaga livre que não existiu. Duas consultas por festa e função com convite de chamada. A lista
  * só mostra; quem decide é a resposta do convite, com as vagas travadas.
  */
 async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[]): Promise<Map<string, 'encerrado' | 'cheia' | 'livre'>> {
@@ -127,7 +129,7 @@ async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[]): Pr
     for (const l of doGrupo) {
       const grupo = grupoDaOferta(vagas, ref, { vaga_id: l.id, termos_hash: l.termos_hash, valor_centavos: l.valor, compensacao_centavos: l.compensacao });
       const ids = new Set(grupo.map(v => v.id));
-      if (!grupo.length || (l.designadas ?? []).some(id => ids.has(id)) || grupo.some(v => titulares.get(v.id) === l.prestador_id)) { r.set(l.linha_id, 'encerrado'); continue; }
+      if (!ids.has(l.id) || (l.designadas ?? []).some(id => ids.has(id)) || grupo.some(v => titulares.get(v.id) === l.prestador_id)) { r.set(l.linha_id, 'encerrado'); continue; }
       const guardadas = reabertas.filter(x => x.id !== l.linha_id && ids.has(x.vaga_id)).length;
       r.set(l.linha_id, grupo.filter(v => !titulares.has(v.id)).length - guardadas > 0 ? 'livre' : 'cheia');
     }

@@ -767,21 +767,29 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       // r2 do Astra (P2): o Pedro aceita a reabertura no meio da leitura da lista do Quim (logo depois da 1ª leitura de
       // titulares). Ocupação e reaberturas vêm do mesmo instantâneo, então a vaga nunca aparece livre para o Quim.
       const termosPedro = (await publico({ acao: "ver", segredo: reZ.segredo })).termos;
-      // O ponto é logo depois da 1ª consulta que segue a leitura das vagas do grupo, seja qual for o texto dela: se titulares e
-      // reaberturas voltarem a ser lidos em separado, o aceite cai entre os dois (r4 do Astra, P3).
-      const dQuim = await noMeio(/FROM festa_vagas v WHERE v\.empresa_id=\$1::uuid AND v\.festa_id=\$2::uuid AND v\.funcao=\$3/, () => naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: reZ.segredo, termos: termosPedro })), () => listaDo(tokenQuim), 1);
+      // O ponto é logo depois da 1ª leitura dos titulares vigentes (a instrução conjunta, AS titulares, ou a leitura avulsa de
+      // titularesDe); se não for atingido, o teste falha. Separados nessa ordem, o aceite cai entre titulares e reaberturas (r4 e r5 do
+      // Astra, P3). Na ordem inversa não há erro: a reabertura é lida guardando a vaga e o Pedro aparece depois como titular.
+      const dQuim = await noMeio(/AS titulares|SELECT\s+vaga_id\s*,\s*prestador_id\s+FROM\s+festa_designacoes/i, () => naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: reZ.segredo, termos: termosPedro })), () => listaDo(tokenQuim));
       assert.deepEqual(dQuim.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "aceite da reabertura durante a leitura: continua cheia");
       assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [reZ.ofertaId]), { estado: "ACEITA" });
       assert.deepEqual((await listaDo(tokenQuim)).convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "depois do aceite: cheia");
     }
-    // B2b-3, r4 do Astra (P2): o buffet encerra a única vaga da chamada no meio da leitura da lista (depois da consulta dos convites,
-    // antes das vagas do grupo). A lista só pode devolver o convite livre ou tirá-lo; nunca o aviso de espera.
+    // B2b-3, r4 e r5 do Astra (P2): o buffet encerra a vaga livre da chamada no meio da leitura da lista (depois da consulta dos
+    // convites, antes das vagas do grupo), com outra vaga igual já ocupada ou sem ela. A lista só pode devolver o convite livre ou
+    // tirá-lo; nunca o aviso de espera.
     {
       const rita = await prestador("Rita Adulta Sintética");
       const tokenRita = await contaDoApp(rita, "Rita Adulta Sintética", "1991-07-07");
       const fW = await festaFormal(A);
-      const vw = await novaVaga(fW, "09:00", "13:00");
-      const oRita = doConvite(await chamar(fW, vw, [rita]), rita).ofertaId;
+      const vw = await novaVaga(fW, "09:00", "13:00"), vw2 = await novaVaga(fW, "09:00", "13:00");
+      const chW = await chamar(fW, vw, [rita]), oRita = doConvite(chW, rita).ofertaId;
+      // A outra vaga igual ganha titular direto (sem passar pela chamada): a âncora é a única livre.
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por,inicio_vigencia)
+          SELECT o.empresa_id,$2::uuid,$3::uuid,o.valor_centavos,false,o.criado_por,clock_timestamp() FROM festa_vaga_ofertas o WHERE o.id=$1::uuid`, [oRita, vw2, await prestador("Tito Titular Sintético")]);
+      });
       assert.deepEqual((await listaDo(tokenRita)).convites.filter((c) => c.id === oRita).map((c) => c.cheia ?? false), [false], "vaga livre: sem aviso de espera");
       const rev = await revisaoDa(vw);
       const encerrar = () => naTela(c3, () => eq.comandarEquipe(fW.festaId, { chave: randomUUID(), versaoId: fW.versao, acao: "encerrar_vaga", vagaId: vw, revisao: rev, motivo: "Não precisa mais (sintético)" }, gA.ctx()));
