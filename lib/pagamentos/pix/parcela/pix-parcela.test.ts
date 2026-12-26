@@ -1508,6 +1508,10 @@ test("valor devolvido: soma só com a lista inteira, toda concluída e com valor
     ["negativo", 1, { hasMore: false, totalCount: 1, data: [r("r1", -9.21)] }],
     ["sem valor", 1, { hasMore: false, totalCount: 1, data: [{ id: "r1", status: "DONE" }] }],
     ["repetida", 2, { hasMore: false, totalCount: 2, data: [r("r1", 9.21), r("r1", 9.21)] }],
+    ["repetida com os campos em outra ordem", 2, { hasMore: false, totalCount: 2, data: [r("r1", 9.21), { value: 9.21, status: "DONE", id: "r1" }] }],
+    ["sem identidade", 2, envelope([{ status: "DONE", value: 5 }, { status: "DONE", value: 4 }])],
+    ["identidade só em uma", 2, envelope([semId(5, "E1"), { status: "DONE", value: 5 }])],
+    ["mesmo endToEndIdentifier", 2, envelope([semId(5, "E1"), semId(4, "E1")])],
     ["total ilegível", 1, { hasMore: false, totalCount: "1", data: [r("r1", 9.21)] }],
   ] as const) assert.deepEqual(await ler(corpo), [n, null], rotulo);
 });

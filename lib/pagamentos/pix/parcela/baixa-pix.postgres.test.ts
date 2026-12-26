@@ -625,7 +625,8 @@ test("releitura: devolução (parcial ou total) depois da confirmação abre CON
       assert.deepEqual(await conciliarEmpresa(R.deps(), E.id), ["CONFERIR"]);
       const l = (await linhaAberta(R.db, p.c.parcelas[0]))!;
       assert.equal(l.tipo, "CONFERIR");
-      assert.match(l.evidencias.join(), new RegExp(`:DEVOLUCAO_1:DEVOLVIDO_${valor * 100}(:|$)`), "o valor devolvido fica na linha");
+      assert.match(l.evidencias.join(), /:DEVOLUCAO_1(:|,|$)/);
+      assert.equal(l.evidencias[0], `VALOR_DEVOLVIDO:1:${valor * 100}`);
       assert.deepEqual(await recebimentos(R.db, p.c.pagamento), gravados, "o recebimento fica como a equipe gravou");
       assert.equal((await cobrancas(R.db, p.c.parcelas[0]))[0].estado, "PAGA");
       ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: l.id, revisao: l.revisao }));
@@ -638,7 +639,7 @@ test("releitura: devolução (parcial ou total) depois da confirmação abre CON
         R.sim.estornar(cred, p.externo, 10);
         await naVez(R.db, p.cob.id);
         await conciliarEmpresa(R.deps(), E.id);
-        assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /:DEVOLUCAO_2:DEVOLVIDO_5000(:|$)/, "a soma das duas");
+        assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /^VALOR_DEVOLVIDO:2:5000,.*DEVOLUCAO_2/, "a soma das duas");
       }
     }
   } finally {
@@ -3735,6 +3736,43 @@ test("falhas raras do clique: a disputa vista e não guardada (sessão que cai, 
     R.sim.disputar(cred, q.externo);
     await conciliarCobranca(R.deps(), E.id, q.cob.id);
     assert.match((await linhaAberta(R.db, q.c.parcelas[0]))!.evidencias.join(), /CHARGEBACK_REQUESTED/);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("valor devolvido: a linha aberta mostra sempre o da última leitura (some na dúvida, volta certo), sem fato novo; conferida, não reabre; a linha antiga ganha o número", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-valor-devolvido";
+    const { E } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    ok(await R.clicar(E, p.linha));
+    R.sim.estornar(cred, p.externo, 9.21);
+    const ler = async () => { await naVez(R.db, p.cob.id); await conciliarEmpresa(R.deps(), E.id); return (await linhaAberta(R.db, p.c.parcelas[0]))!; };
+    const marca = (l: { evidencias: string[] }) => l.evidencias.filter((e) => e.startsWith("VALOR_DEVOLVIDO:"));
+    const vistos = async () => (await R.db.query(`SELECT valor FROM pix_cobranca_vistos WHERE cobranca_id = $1::uuid AND tipo = 'FATO' ORDER BY valor`, [p.cob.id])).rows.map((v) => v.valor as string);
+    const l1 = await ler();
+    assert.deepEqual(marca(l1), ["VALOR_DEVOLVIDO:1:921"]);
+    const fatos = await vistos();
+    assert.ok(!fatos.some((v) => v.startsWith("VALOR_DEVOLVIDO")), "não é fato");
+    const l2 = await ler();
+    assert.deepEqual([l2.revisao, l2.evidencias], [l1.revisao, l1.evidencias], "mesma leitura, mesma linha");
+    // O Asaas passa a mostrar a mesma devolução como cancelada: o número sai, os fatos ficam.
+    const estorno = R.sim.pagamentos(cred).find((x) => x.id === p.externo)!.refunds[0] as { status: string; value: number };
+    estorno.status = "CANCELLED";
+    const l3 = await ler();
+    assert.deepEqual([marca(l3), l3.revisao], [[], l1.revisao + 1]);
+    assert.deepEqual(l3.evidencias, l1.evidencias.slice(1));
+    estorno.status = "DONE"; estorno.value = 5;
+    const l4 = await ler();
+    assert.deepEqual(marca(l4), ["VALOR_DEVOLVIDO:1:500"], "um valor só, o de agora (vale também para a linha aberta sem número)");
+    assert.deepEqual(await vistos(), fatos, "nenhum fato novo");
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: l4.id, revisao: l4.revisao }));
+    estorno.value = 4;
+    assert.equal(await ler() ?? null, null, "conferida: valor diferente não reabre");
+    R.sim.estornar(cred, p.externo, 1);
+    assert.deepEqual(marca(await ler()), ["VALOR_DEVOLVIDO:2:500"], "outra devolução reabre, com a soma");
   } finally {
     await R.fechar();
   }

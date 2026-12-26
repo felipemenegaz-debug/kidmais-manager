@@ -2,26 +2,19 @@ import { reaisDe } from '../../lib/financeiro/calculos.ts';
 
 /**
  * C2: frase curta para a equipe a partir das evidências de uma linha "Precisa conferir" (códigos gravados pela
- * conciliação: `id:STATUS:valor[:DEVOLUCAO_n[:DEVOLVIDO_centavos]][:EXCLUIDA]...`, `LEITURA_CONTRADIZ:...`, `CONFIRMACAO_RECUSADA:...` etc.).
+ * conciliação: `id:STATUS:valor[:DEVOLUCAO_n][:EXCLUIDA]...`, `LEITURA_CONTRADIZ:...`, `CONFIRMACAO_RECUSADA:...`,
+ * `VALOR_DEVOLVIDO:quantas:centavos` etc.).
  * Nunca mostra o código cru; a primeira regra que casar vale.
  */
 const GENERICA: [RegExp, string] = [/SEM_CONCLUSAO|LISTA_LONGA|AVISADOS_DEMAIS|NAO_ENCONTRADA|AVISO:/, 'O iA.Fest não conseguiu concluir sozinho.'];
 // Só devolução de fato: o marcador DEVOLUCAO_ILEGIVEL quer dizer que o campo não pôde ser lido.
 const DEVOLVIDO = /:DEVOLUCAO_(\d|NA_COBRANCA)|:(REFUND|PARTIALLY_REFUNDED)/;
-/**
- * "uma devolução de R$ 9,21" ou "2 devoluções, que somam R$ 50,00": só quando a linha fala da devolução de UM pagamento e a leitura com mais devoluções dele traz um valor só. Na dúvida, sem número.
- */
-function valorDevolvido(evidencias: readonly string[]): string | null {
-  const lidas = evidencias.filter((e) => DEVOLVIDO.test(e)).map((e) => {
-    const m = /^([^:]+):.*:DEVOLUCAO_(\d+)(?::DEVOLVIDO_(\d+))?/.exec(e);
-    return { id: e.split(':')[0], vezes: Number(m?.[2] ?? 0), centavos: m?.[3] ? Number(m[3]) : null };
-  });
-  if (new Set(lidas.map((l) => l.id)).size !== 1) return null;
-  const maior = Math.max(...lidas.map((l) => l.vezes));
-  const valores = new Set(lidas.filter((l) => l.vezes === maior && l.centavos !== null).map((l) => l.centavos as number));
-  if (valores.size !== 1) return null;
-  const reais = reaisDe([...valores][0]);
-  return maior > 1 ? `${maior} devoluções, que somam ${reais}` : `uma devolução de ${reais}`;
+/** "uma devolução de R$ 9,21" ou "2 devoluções, que somam R$ 50,00"; null = o Asaas não deu certeza do valor na última leitura. */
+function devolucaoComValor(evidencias: readonly string[]): string | null {
+  const m = evidencias.map((e) => /^VALOR_DEVOLVIDO:([1-9]\d*):([1-9]\d*)$/.exec(e)).find(Boolean);
+  if (!m) return null;
+  const reais = reaisDe(Number(m[2]));
+  return m[1] === '1' ? `uma devolução de ${reais}` : `${m[1]} devoluções, que somam ${reais}`;
 }
 const DISPUTA = /:[A-Z_]*CHARGEBACK/;
 const REGRAS: Array<[RegExp, string]> = [
@@ -37,7 +30,7 @@ const REGRAS: Array<[RegExp, string]> = [
 /** `cobrancaEstado`: a situação da cobrança aqui; a já confirmada (PAGA) e a encerrada têm frase própria. */
 export function motivoParaConferir(evidencias: readonly string[], cobrancaEstado?: string): string {
   const texto = evidencias.join('\n');
-  const valor = valorDevolvido(evidencias);
+  const valor = devolucaoComValor(evidencias);
   if (cobrancaEstado === 'PAGA') {
     if (DISPUTA.test(texto)) {
       return `Este Pix já foi confirmado aqui, mas o Asaas mostra que ele está em disputa. Veja a disputa no Asaas${DEVOLVIDO.test(texto) ? ' e confira se a devolução já está registrada na parcela' : ''}.`;

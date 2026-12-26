@@ -32,7 +32,7 @@ import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../pr
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { cadeiaDaParcela, contratanteDoPix } from './elegibilidade.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
-import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
+import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, MARCA_VALOR_DEVOLVIDO, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, valorDevolvidoDe, versoesDe,
   decidirEncerrada, fatosNovos, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
@@ -201,6 +201,22 @@ async function registrarEncerrada(tx: DbExecutor, c: LinhaCobrancaPix, evidencia
   await escopoPix(tx, c.empresa_id);
   const vistos = (await tx.query<{ valor: string }>(`SELECT valor FROM pix_cobranca_vistos WHERE cobranca_id = $1::uuid AND tipo = 'FATO'`, [c.id])).rows.map((v) => v.valor);
   return registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: fatosNovos(evidencias, vistos) }, log);
+}
+
+/**
+ * O valor devolvido na linha CONFERIR aberta (cobrança travada) é sempre o da última leitura: troca o anterior ou, sem certeza, tira. Não é
+ * fato: não abre linha, não vai a pix_cobranca_vistos e não reabre o conferido. Mudou o número na tela = revisão nova.
+ */
+async function anotarValorDevolvido(tx: DbExecutor, c: LinhaCobrancaPix, valor: string | null) {
+  await escopoPix(tx, c.empresa_id);
+  const l = (await tx.query<{ id: string; evidencias: string[] }>(
+    `SELECT id::text, evidencias FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' AND tipo = 'CONFERIR' FOR UPDATE`, [c.id])).rows[0];
+  if (!l) return;
+  const fatos = l.evidencias.filter((e) => !e.startsWith(MARCA_VALOR_DEVOLVIDO));
+  const novas = (valor ? [valor, ...fatos] : fatos).slice(0, EVIDENCIAS_RESUMO);
+  if (!fatos.length || novas.join('\n') === l.evidencias.join('\n')) return;
+  await tx.query(`UPDATE pix_a_conferir SET evidencias = $2::text[], evidencias_total = greatest(evidencias_total, cardinality($2::text[])), revisao = revisao + 1
+                   WHERE id = $1::uuid`, [l.id, novas]);
 }
 
 /** Guarda os ids do provedor descobertos para esta cobrança (fora do resumo): a leitura seguinte os consulta direto. */
@@ -430,6 +446,7 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
     // revisão nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU).
     const desceu = leitura !== null && atual.estado === c.estado && atual.id_externo === c.id_externo
       && await descerSeContradiz(tx, atual, c, leitura, deps.log);
+    if (leitura !== null && atual.id_externo === c.id_externo) await anotarValorDevolvido(tx, atual, valorDevolvidoDe(leitura.o));
     // Terminal (relida, ou que saiu da leitura no meio): nada de prazo.
     if (!ESTADOS_LIDOS.has(atual.estado)) return desceu;
     if (concluiu) {

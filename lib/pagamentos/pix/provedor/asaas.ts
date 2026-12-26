@@ -384,14 +384,23 @@ export function devolucoesComDataNula(bruto: unknown, limitPedido: number): 0 {
 }
 
 /**
+ * Mais de uma devolução só soma quando dá para provar que são diferentes (repetida, contaria o mesmo dinheiro duas vezes): todas com id,
+ * ou todas com endToEndIdentifier, e nenhum dos dois repetido. A documentação do Asaas não traz id na devolução.
+ */
+function devolucoesDistintas(itens: readonly unknown[]) {
+  if (itens.length === 1) return true;
+  const campos = (['id', 'endToEndIdentifier'] as const).map((campo) => itens.map((i) => (i as Record<string, unknown> | null)?.[campo]).filter((v) => typeof v === 'string' && v !== ''));
+  return campos.every((v) => new Set(v).size === v.length) && campos.some((v) => v.length === itens.length);
+}
+
+/**
  * Quanto foi devolvido, para o aviso "Precisa conferir" (só texto: nenhuma decisão usa). Soma só com a página provada pela régua única, inteira
  * (hasMore=false) e com todo item concluído (DONE) e de valor positivo legível. Qualquer dúvida = null: o aviso segue sem número.
  */
 export function somaDevolvida(bruto: unknown): number | null {
   try {
     const { itens, fim } = criarReguaDePaginas().pagina(bruto, 0, PAGINA_PIX);
-    // Item repetido (a devolução do Asaas pode vir sem id) contaria o mesmo dinheiro duas vezes.
-    if (!fim || itens.length === 0 || new Set(itens.map((i) => JSON.stringify(i))).size !== itens.length) return null;
+    if (!fim || itens.length === 0 || !devolucoesDistintas(itens)) return null;
     let soma = 0;
     for (const item of itens) {
       const d = item as { status?: unknown; value?: unknown } | null;
