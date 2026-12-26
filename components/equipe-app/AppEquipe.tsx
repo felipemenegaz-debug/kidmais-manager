@@ -121,7 +121,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   // Guarda só o id: depois da releitura, o detalhe mostra o dado novo ou fecha, se o convite deixou de valer.
   // Convite respondido nesta tela (B2b): a releitura tira ele da lista, mas o resultado fica à vista até a pessoa voltar.
   const [respondido, setRespondido] = useState<ConviteDoApp | null>(null);
-  const daLista = tela.t === 'dentro' && abertoId ? [...tela.d.convites, ...tela.d.agenda].find(x => x.id === abertoId) ?? null : null;
+  const daLista = tela.t === 'dentro' && abertoId ? [...tela.d.convites, ...tela.d.espera, ...tela.d.agenda].find(x => x.id === abertoId) ?? null : null;
   const aberto = daLista ?? (tela.t === 'dentro' && respondido && respondido.id === abertoId ? respondido : null);
   // Voltar do aparelho fecha o detalhe, e não o aplicativo.
   // O detalhe ocupa uma posição do histórico; fechado por outro caminho (menu, releitura, 401), ela sai junto.
@@ -171,7 +171,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   } else if (tela.t === 'pronto') conteudo = <Pronto nome={tela.d.primeiroNome} segredo={linkUsado} aoComecar={() => { setAba('convites'); setAbertoId(null); setLinkUsado(null); setTela({ t: 'dentro', d: tela.d }); trocarSegredo(null); }} />;
   else { const acao = <Atualizar lendo={atualizando} lidoAs={lidoAs} aoTocar={() => void atualizarAgora()} />, n = tela.d.convites.length; conteudo = <>
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} respondido={respondido?.id === aberto.id}
-      resposta={'prazo' in aberto && <ResponderConvite key={aberto.id} ofertaId={aberto.id} aoResponder={() => aoResponder(aberto)} aoPerderAcesso={perdeuAcesso} />} />
+      naEspera={tela.d.espera.some(x => x.id === aberto.id)} resposta={'prazo' in aberto && <ResponderConvite key={aberto.id} ofertaId={aberto.id} aoResponder={() => aoResponder(aberto)} aoPerderAcesso={perdeuAcesso} />} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} acao={acao} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} acao={acao} />
         : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} voltas={voltas} />
         : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }}

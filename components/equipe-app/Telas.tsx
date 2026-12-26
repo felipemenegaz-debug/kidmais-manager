@@ -13,10 +13,12 @@ import { ExcluirConta } from './ExcluirConta';
 import { Campo, Dado, Topo } from './pecas';
 import { ColarLink } from './Entrada';
 
-const prazo = (p: string) => `Responda até ${p.slice(8, 10)}/${p.slice(5, 7)}, ${hora(p)}`;
+const diaHora = (p: string) => `${p.slice(8, 10)}/${p.slice(5, 7)}, ${hora(p)}`;
+const prazo = (p: string) => 'Responda até ' + diaHora(p);
+const naFila = (p: string) => 'Na lista de espera até ' + diaHora(p);
 
 export function Convites({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: ConviteDoApp | EscalaDoApp) => void; acao: ReactNode }) {
-  const n = d.convites.length, proxima = d.agenda[0];
+  const n = d.convites.length, fila = d.espera, proxima = d.agenda[0];
   return <><Topo titulo={'Oi, ' + d.primeiroNome} sub={n ? `Você tem ${n === 1 ? '1 convite' : n + ' convites'} para responder.` : 'Nenhum convite esperando resposta.'} acao={acao} />
     <main className={e.corpo}>
       {d.convites.map(c => <section key={c.id} className={e.card}>
@@ -25,7 +27,14 @@ export function Convites({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: Convite
         <p>{quando(c.inicio, c.fim)}</p>
         <button type="button" className={e.botao} onClick={() => abrir(c)}>Ver convite</button>
       </section>)}
-      {!n && <section className={e.card}><h2>Tudo em dia</h2><p>Quando um buffet chamar você, o convite aparece aqui.</p></section>}
+      {fila.map(c => <section key={c.id} className={e.card}>
+        <div className={e.entre}><h2>Na lista de espera</h2><span className={e.chip}>Até {diaHora(c.prazo)}</span></div>
+        <div className={e.entre}><div><p className={e.forte}>{c.funcao}</p><p className={e.nota}>{c.buffet}</p></div><span className={e.valor}>{textoValor(c.valorCentavos)}</span></div>
+        <p>{quando(c.inicio, c.fim)}</p>
+        <p className={e.nota}>Se abrir uma vaga, o buffet manda um convite novo.</p>
+        <button type="button" className={e.secundario} aria-label={`Ver detalhes da lista de espera: ${c.funcao}, ${c.buffet}`} onClick={() => abrir(c)}>Ver detalhes</button>
+      </section>)}
+      {!n && !fila.length && <section className={e.card}><h2>Tudo em dia</h2><p>Quando um buffet chamar você, o convite aparece aqui.</p></section>}
       {proxima && <section className={e.card}><h2>Próxima festa</h2><Festa f={proxima} /><button type="button" className={e.secundario} onClick={() => abrir(proxima)}>Ver detalhes</button></section>}
     </main></>;
 }
@@ -46,14 +55,15 @@ export function Agenda({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: EscalaDoA
 /**
  * `resposta`: a parte de responder ao convite (ResponderConvite), montada pelo aplicativo com a sessão dele.
  * `respondido`: a pessoa já respondeu nesta tela; o prazo sai de cima.
+ * `naEspera`: convite da lista de espera (B2b-2); em cima, até quando a fila vale no lugar do prazo para responder.
  */
-export function Detalhe({ f, voltar, resposta, respondido }: { f: ConviteDoApp | EscalaDoApp; voltar: () => void; resposta?: ReactNode; respondido?: boolean }) {
+export function Detalhe({ f, voltar, resposta, respondido, naEspera }: { f: ConviteDoApp | EscalaDoApp; voltar: () => void; resposta?: ReactNode; respondido?: boolean; naEspera?: boolean }) {
   const convite = 'prazo' in f, onde = lugar(f.local);
   return <><Topo titulo={f.funcao} sub={f.buffet} voltar={voltar} />
     <main className={e.corpo}>
       {!convite && f.mudou && <section className={e.aviso}><h2>O horário desta festa está em revisão</h2><p>A festa foi remarcada e o buffet ainda vai confirmar com você. Fale com ele antes de ir.</p></section>}
       <section className={e.card}><div className={e.entre}><div><p className={e.nota}>Você recebe</p><p className={f.valorCentavos === null ? e.valor : e.valorGrande}>{textoValor(f.valorCentavos)}</p></div>
-        {convite && !respondido && <span className={e.chip}>{prazo(f.prazo)}</span>}</div></section>
+        {convite && !respondido && <span className={e.chip}>{naEspera ? naFila(f.prazo) : prazo(f.prazo)}</span>}</div></section>
       <section className={e.card}><h2>O combinado</h2><dl className={e.lista}>
         <Dado nome="Quando">{quando(f.inicio, f.fim)}</Dado>
         <Dado nome="Onde">{onde || 'O buffet ainda vai confirmar o lugar.'}</Dado>

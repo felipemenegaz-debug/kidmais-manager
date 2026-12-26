@@ -4,7 +4,7 @@ import { achar, carregarComponente, cssFalso, elementos, moduloReal, texto, type
 
 // M02-F5b, melhorias de 23/12/2026: convite novo aparece com o aplicativo aberto, e o botão "Atualizar". Componente real, sem DOM.
 const convite = (id: string) => ({ id, buffet: 'Buffet Teste', funcao: 'Monitor', inicio: '2029-01-02T15:00', fim: '2029-01-02T19:00', prazo: '2029-01-01T12:00', valorCentavos: 18000 });
-const dados = (convites: unknown[]) => ({ status: 200, corpo: { ok: true, data: { hoje: '2028-12-01', primeiroNome: 'Marina', convites, agenda: [], comHistorico: true } } });
+const dados = (convites: unknown[], espera: unknown[] = []) => ({ status: 200, corpo: { ok: true, data: { hoje: '2028-12-01', primeiroNome: 'Marina', convites, espera, agenda: [], comHistorico: true } } });
 type Resposta = { status: number; corpo: unknown } | Error;
 
 async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: number): void; reset(): void } }; after(f: () => void): void }, primeira: Resposta = dados([]), codigo: string | null = null) {
@@ -197,7 +197,33 @@ test('convite respondido no detalhe: relê na hora e o resultado continua na tel
 
 test('festa da agenda: o detalhe não traz a parte de responder', async (t) => {
   const esc = { id: 'e1', buffet: 'Buffet Teste', funcao: 'Monitor', inicio: '2029-01-02T15:00', fim: '2029-01-02T19:00', valorCentavos: 18000, mudou: false };
-  const m = await montar(t as never, { status: 200, corpo: { ok: true, data: { hoje: '2028-12-01', primeiroNome: 'Marina', convites: [], agenda: [esc], comHistorico: false, pessoa: {}, aparelhos: [] } } }); let a = await m.pintar();
+  const m = await montar(t as never, { status: 200, corpo: { ok: true, data: { hoje: '2028-12-01', primeiroNome: 'Marina', convites: [], espera: [], agenda: [esc], comHistorico: false, pessoa: {}, aparelhos: [] } } }); let a = await m.pintar();
   (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(esc); a = await m.pintar();
   const d = elementos(a).find(n => n.type === m.Detalhe)!; assert.equal(d.props.resposta, false);
+});
+
+// B2b-2 (26/12/2026): convites na lista de espera aparecem no aplicativo, para a pessoa ver e sair depois.
+test('convite na lista de espera: o detalhe abre com a marca da fila e a parte de responder; o menu não conta a espera', async (t) => {
+  const m = await montar(t as never, dados([convite('c1')], [convite('w1')])); let a = await m.pintar();
+  assert.match(texto(elementos(a).find(n => n.type === 'nav')), /Convites1, 1 para responder/, 'só o convite aberto conta');
+  const abrir = (x: unknown) => (elementos(x).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void);
+  abrir(a)(convite('w1')); a = await m.pintar();
+  let d = elementos(a).find(n => n.type === m.Detalhe)!;
+  assert.equal((d.props.f as { id: string }).id, 'w1'); assert.equal(d.props.naEspera, true);
+  const r = d.props.resposta as Elemento; assert.equal(r.type, m.ResponderConvite); assert.equal(r.props.ofertaId, 'w1');
+  // Saiu da espera: a releitura tira da lista, e o resultado fica à vista até voltar.
+  m.e.proxima = dados([convite('c1')]); (r.props.aoResponder as () => void)(); await m.assentar(); a = await m.pintar();
+  d = elementos(a).find(n => n.type === m.Detalhe)!; assert.ok(d); assert.equal(d.props.respondido, true);
+  (d.props.voltar as () => void)(); a = await m.pintar();
+  abrir(a)(convite('c1')); a = await m.pintar();
+  assert.equal(elementos(a).find(n => n.type === m.Detalhe)!.props.naEspera, false, 'convite aberto não leva a marca da fila');
+});
+
+test('aceitou com as vagas cheias: o convite passa para a espera e o detalhe continua aberto', async (t) => {
+  const m = await montar(t as never, dados([convite('c1')])); let a = await m.pintar();
+  (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(convite('c1')); a = await m.pintar();
+  const r = elementos(a).find(n => n.type === m.Detalhe)!.props.resposta as Elemento;
+  m.e.proxima = dados([], [convite('c1')]); (r.props.aoResponder as () => void)(); await m.assentar(); a = await m.pintar();
+  const d = elementos(a).find(n => n.type === m.Detalhe)!; assert.equal((d.props.f as { id: string }).id, 'c1'); assert.equal(d.props.naEspera, true);
+  assert.equal(((d.props.resposta as Elemento) as unknown as { key: string }).key, 'c1', 'a mesma resposta continua montada');
 });
