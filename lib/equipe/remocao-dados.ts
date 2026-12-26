@@ -185,15 +185,17 @@ async function encerrarLinks(tx: DbExecutor, e: { empresaId: string; prestadorId
   for (const l of linhas) await eventoApp(tx, { origem: e.usuarioId === null ? 'SISTEMA' : 'PAINEL', ...e, linkId: l.id, tipo: 'LINK_ENCERRADO', dados: { motivo } });
 }
 
-/** Todas as vagas em que a pessoa aparece, por id, antes do cadastro: a mesma ordem de quem escala, convida e aceita. */
-export async function travarVagasDaPessoa(tx: DbExecutor, empresaId: string, id: string, comConvites: boolean) {
+/** Todas as vagas em que a pessoa aparece, por id. */
+export async function vagasDaPessoa(tx: DbExecutor, empresaId: string, id: string, comConvites: boolean, travar = false) {
   return (await tx.query<{ id: string }>(`SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND id IN (
       SELECT vaga_id FROM festa_designacoes WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid
       UNION SELECT x.id FROM festa_vagas x JOIN (${sqlCancelamentosDela(comConvites)}) c ON c.festa_id=x.festa_id WHERE x.empresa_id=$1::uuid
       ${comConvites ? `UNION SELECT vaga_id FROM festa_vaga_reservas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND removida_em IS NULL
       UNION SELECT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado IN ('ABERTA','ESPERA')` : ''}
-    ) ORDER BY id FOR UPDATE`, [empresaId, id])).rows.map(r => r.id);
+    ) ORDER BY id${travar ? ' FOR UPDATE' : ''}`, [empresaId, id])).rows.map(r => r.id);
 }
+/** Travadas antes do cadastro: a mesma ordem de quem escala, convida e aceita. */
+export const travarVagasDaPessoa = (tx: DbExecutor, empresaId: string, id: string, comConvites: boolean) => vagasDaPessoa(tx, empresaId, id, comConvites, true);
 
 /**
  * A limpeza em si, igual a pedido e por prazo: links, históricos e cadastro. Com `usuarioId` null é a limpeza por prazo. Chamar com as

@@ -17,6 +17,13 @@ export type DependenciasLimpeza = {
   saida?: (linha: string) => void;
 };
 
+export const SITUACAO_MUDOU = 'SITUACAO_MUDOU';
+/** Só o SQLSTATE (sempre tem algarismo; `EPIPE` não é um): a mensagem, a tabela e a rotina do erro não vão para o log. */
+export function codigoDaFalha(erro: unknown) {
+  const c = (erro as { code?: unknown } | null)?.code;
+  return c === SITUACAO_MUDOU || (typeof c === 'string' && /^(?=.*\d)[0-9A-Z]{5}$/.test(c)) ? c as string : 'SEM_CODIGO';
+}
+
 /** null = desligada. Valor desconhecido também desliga. */
 export function modoDaLimpeza(env: Ambiente): ModoLimpeza | null {
   const m = modoDaFlag('EQUIPE_LIMPEZA_PRAZO', env);
@@ -42,8 +49,8 @@ export async function cicloLimpeza(deps: Pick<DependenciasLimpeza, 'processar' |
     else registrar('[Kidmais equipe]', 'limpeza por prazo sem a migration no banco', { motivo: modo }, 'aviso', deps.saida);
     return r?.continuar ?? null;
   } catch (erro) {
-    // O próximo ciclo tenta de novo. O registro só guarda o tipo e o código do erro.
-    registrar('[Kidmais equipe]', 'ciclo da limpeza por prazo falhou', { erro }, 'erro', deps.saida);
+    // O próximo ciclo tenta de novo.
+    registrar('[Kidmais equipe]', 'ciclo da limpeza por prazo falhou', { falha: codigoDaFalha(erro) }, 'erro', deps.saida);
     return null;
   }
 }

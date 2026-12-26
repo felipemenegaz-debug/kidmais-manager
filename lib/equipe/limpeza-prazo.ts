@@ -1,10 +1,12 @@
+import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao';
 import type { DbExecutor } from '../db/contracts';
 import { aceitesInstalados, revogarOfertasDoPrestador } from './aceite-vigencia';
 import { FUSO } from './domain';
 import { evento, schemaInstalado } from './service';
 import { SQL_DADOS_REMOVIDOS } from './remocao-marcador';
-import { agoraDoBanco, existe, limparPessoa, situacao, travarVagasDaPessoa } from './remocao-dados';
+import { agoraDoBanco, existe, limparPessoa, situacao, travarVagasDaPessoa, vagasDaPessoa } from './remocao-dados';
 import { escalaNaoTerminou, MESES_SEM_TRABALHO, NOME_REMOVIDO } from './remocao-dados-regra';
+import { codigoDaFalha, SITUACAO_MUDOU } from './limpeza-prazo-embutida';
 
 /**
  * Limpeza por prazo dos dados dos profissionais (D-EF-8). A regra é a do aviso de privacidade publicado:
@@ -12,12 +14,16 @@ import { escalaNaoTerminou, MESES_SEM_TRABALHO, NOME_REMOVIDO } from './remocao-
  *   quem já teve os dados removidos a pedido;
  * - quem nunca trabalhou: 12 meses depois do último convite (oferta, escala direta ou link do aplicativo) ou, sem convite, do cadastro.
  *
- * Não tem volta, então, na dúvida, o cadastro fica: ninguém sai com menos de 12 meses de cadastro, nem quem está escalado, reservado ou
- * convidado para festa que não terminou, nem quem usa o aplicativo. Nesses casos a rotina tenta de novo no dia seguinte.
+ * Não tem volta, então, na dúvida, o cadastro fica: não sai quem está escalado, reservado ou convidado para festa que não terminou, nem
+ * quem usa o aplicativo. Nesses casos a rotina tenta de novo no dia seguinte.
  *
- * Cada pessoa sai numa transação própria, sempre pelo par empresa e cadastro. As travas são as da remoção a pedido (vagas por id →
- * cadastro), e a decisão é tomada de novo com tudo preso. A limpeza é a mesma (limparPessoa). O evento fica sem autor, com origem PRAZO,
- * o que exige a 185. A reserva antiga em festa terminada continua na lista, já sem o nome.
+ * Cada pessoa sai numa transação própria, sempre pelo par empresa e cadastro. Ordem das travas, a mesma dos comandos da equipe: empresa e
+ * configuração da agenda (o protocolo de quem trava contrato) → fluxo do contrato das festas dela (SHARE: toda publicação de versão, como
+ * a da remarcação, o trava FOR UPDATE, então ou já aparece aqui, ou espera) → vagas por id → cadastro. A decisão é tomada de novo com tudo
+ * preso. Vaga ou contrato que apareceu enquanto a rotina esperava pelo cadastro não é travado fora de ordem: a transação é desfeita e
+ * recomeça.
+ * A limpeza é a mesma da remoção a pedido (limparPessoa). O evento fica sem autor, com origem PRAZO, o que exige a 185. A reserva antiga
+ * em festa terminada continua na lista, já sem o nome.
  * No modo "contar" a leitura é numa transação somente leitura: o banco recusa qualquer escrita.
  */
 export type ModoLimpeza = 'contar' | 'apagar';
@@ -29,19 +35,24 @@ type Transacao = <T>(fn: (tx: DbExecutor) => Promise<T>) => Promise<T>;
 export const LOTE = 200;
 export const MAX_LOTES = 25;
 const MOTIVO_CONVITE = 'O cadastro do profissional foi removido.';
+const TENTATIVAS = 3;
+/** SHA-256 da definição do CHECK da 185, o mesmo do rollback dela. */
+const CHECK_185 = 'd647087e471dd0f3cdfb95a50477b1b07a16681dac7a8f9871f5788faba30c1c';
 
-/** A 185 está no banco: o evento da limpeza pode ficar sem autor. */
+/** A 185 está no banco, com a definição exata: o evento da limpeza pode ficar sem autor, e só ele. */
 export async function limpezaInstalada(tx: DbExecutor) {
-  return (await tx.query<{ ok: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.festa_equipe_eventos') AND conname='kidmais185_eventos_autor_check' AND convalidated)
-    AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.festa_equipe_eventos') AND attname='usuario_id' AND NOT attnotnull) AS ok`)).rows[0]?.ok === true;
+  return (await tx.query<{ ok: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.festa_equipe_eventos') AND conname='kidmais185_eventos_autor_check'
+      AND contype='c' AND convalidated AND encode(sha256(convert_to(pg_get_constraintdef(oid),'UTF8')),'hex')=$1)
+    AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.festa_equipe_eventos') AND attname='usuario_id' AND NOT attnotnull) AS ok`, [CHECK_185])).rows[0]?.ok === true;
 }
 
-/** Cadastros com pelo menos 12 meses que ainda têm o que limpar, de todas as empresas, por id. */
+/** O que ainda não terminou: a remoção a pedido de quem trabalhou deixa o nome guardado, e ele também tem prazo. */
+const SQL_PENDENTE = `NOT (NOT p.ativo AND p.nome=$3 AND ${SQL_DADOS_REMOVIDOS})`;
+
+/** Cadastros que ainda têm o que limpar, de todas as empresas, por id. O prazo é da decisão: trabalho antigo pode estar em cadastro novo. */
 async function candidatos(tx: DbExecutor, depois: string | null, limite: number) {
-  return (await tx.query<Alvo>(`SELECT p.empresa_id,p.id FROM prestadores p WHERE ($1::uuid IS NULL OR p.id>$1::uuid)
-      AND p.criado_em AT TIME ZONE '${FUSO}' + make_interval(months => $2::int) <= clock_timestamp() AT TIME ZONE '${FUSO}'
-      AND NOT (NOT p.ativo AND p.nome=$3 AND ${SQL_DADOS_REMOVIDOS})
-    ORDER BY p.id LIMIT $4::int`, [depois, MESES_SEM_TRABALHO, NOME_REMOVIDO, limite])).rows;
+  return (await tx.query<Alvo>(`SELECT p.empresa_id,p.id FROM prestadores p WHERE ($1::uuid IS NULL OR p.id>$1::uuid) AND ${SQL_PENDENTE}
+    ORDER BY p.id LIMIT $2::int`, [depois, limite, NOME_REMOVIDO])).rows;
 }
 
 /** 12 meses completos do último convite, no calendário de São Paulo. Escala direta e link do aplicativo também são convites. */
@@ -71,8 +82,17 @@ async function linkDoAppValido(tx: DbExecutor, a: Alvo, agora: Date) {
     AND encerrado_em IS NULL AND expira_em>$3::timestamptz) AS ok`, [a.empresa_id, a.id, agora])).rows[0].ok;
 }
 
-/** A mesma pergunta para contar e para apagar. */
+/** Os contratos das festas em que a pessoa está escalada, reservada ou convidada: é a versão vigente deles que diz se a festa terminou. */
+async function contratosDaPessoa(tx: DbExecutor, a: Alvo, comConvites: boolean) {
+  return (await tx.query<{ id: string }>(`SELECT DISTINCT f.contrato_id AS id FROM festa_vagas v JOIN festas f ON f.id=v.festa_id WHERE v.empresa_id=$1::uuid AND v.id IN (
+      SELECT vaga_id FROM festa_designacoes WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND fim_vigencia IS NULL
+      ${comConvites ? `UNION SELECT vaga_id FROM festa_vaga_reservas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND removida_em IS NULL
+      UNION SELECT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado IN ('ABERTA','ESPERA')` : ''}) ORDER BY 1`, [a.empresa_id, a.id])).rows.map(r => r.id);
+}
+
+/** A mesma pergunta para contar e para apagar. Outro processo pode ter terminado esta pessoa depois da leitura do lote. */
 async function decidir(tx: DbExecutor, a: Alvo): Promise<Decisao> {
+  if (!(await tx.query(`SELECT 1 FROM prestadores p WHERE p.empresa_id=$1::uuid AND p.id=$2::uuid AND ${SQL_PENDENTE}`, [a.empresa_id, a.id, NOME_REMOVIDO])).rowCount) return 'NO_PRAZO';
   const st = await situacao(tx, a.empresa_id, a.id), agora = await agoraDoBanco(tx), trabalhou = st.ultimoTrabalho !== null;
   if (trabalhou ? st.nomeFicaAte !== null : !await semConviteRecente(tx, a, agora)) return 'NO_PRAZO';
   if (st.escalado) return 'ESCALADO';
@@ -81,17 +101,23 @@ async function decidir(tx: DbExecutor, a: Alvo): Promise<Decisao> {
   return trabalhou ? 'TRABALHOU' : 'NUNCA_TRABALHOU';
 }
 
+class SituacaoMudou extends Error { code = SITUACAO_MUDOU; }
+
 async function apagar(tx: DbExecutor, a: Alvo): Promise<Decisao> {
   // Primeiro sem travar: quase todo mundo está no prazo, e a rotina não deve segurar as vagas de ninguém à toa.
   const antes = await decidir(tx, a);
   if (!VENCIDO.has(antes)) return antes;
   await tx.query("SET LOCAL lock_timeout = '5s'");
   const e = { empresaId: a.empresa_id, prestadorId: a.id, usuarioId: null }, comConvites = await aceitesInstalados(tx);
-  await travarVagasDaPessoa(tx, a.empresa_id, a.id, comConvites);
+  await travarConfiguracaoAgenda(tx, a.empresa_id, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+  const contratos = await contratosDaPessoa(tx, a, comConvites);
+  await tx.query('SELECT 1 FROM contrato_fluxos WHERE contrato_id=ANY($1::uuid[]) ORDER BY contrato_id FOR SHARE', [contratos]);
+  const vagas = await travarVagasDaPessoa(tx, a.empresa_id, a.id, comConvites);
   await tx.query('SELECT 1 FROM prestadores WHERE empresa_id=$1::uuid AND id=$2::uuid FOR UPDATE', [a.empresa_id, a.id]);
-  // Outro processo pode ter terminado esta pessoa durante a espera; escala, convite ou acesso novo também aparece aqui.
-  const pendente = (await tx.query(`SELECT 1 FROM prestadores p WHERE p.empresa_id=$1::uuid AND p.id=$2::uuid AND NOT (NOT p.ativo AND p.nome=$3 AND ${SQL_DADOS_REMOVIDOS})`, [a.empresa_id, a.id, NOME_REMOVIDO])).rowCount;
-  const agora = pendente ? await decidir(tx, a) : 'NO_PRAZO';
+  // Com o cadastro preso ninguém mais a escala, reserva ou convida. O que entrou durante a espera precisa ser travado na ordem certa.
+  const dentro = (presos: string[], atuais: string[]) => atuais.every(x => presos.includes(x));
+  if (!dentro(vagas, await vagasDaPessoa(tx, a.empresa_id, a.id, comConvites)) || !dentro(contratos, await contratosDaPessoa(tx, a, comConvites))) throw new SituacaoMudou();
+  const agora = await decidir(tx, a);
   if (!VENCIDO.has(agora)) return agora;
   const convitesRevogados = await revogarOfertasDoPrestador(tx, { ...e, motivo: MOTIVO_CONVITE, sistema: true });
   const revisao = await limparPessoa(tx, { ...e, comConvites, nomeFica: false });
@@ -100,14 +126,15 @@ async function apagar(tx: DbExecutor, a: Alvo): Promise<Decisao> {
   return agora;
 }
 
+/** Recomeça do zero quando a situação mudou durante a espera; se não parar de mudar, conta como falha e fica para o dia seguinte. */
+async function apagarNaOrdem(transacao: Transacao, a: Alvo) {
+  for (let n = 1; ; n++) {
+    try { return await transacao(tx => apagar(tx, a)); } catch (erro) { if (!(erro instanceof SituacaoMudou) || n === TENTATIVAS) throw erro; }
+  }
+}
+
 /** `continuar`: parou no teto do ciclo com lote cheio; é o último cadastro lido. */
 export type ResumoLimpeza = { modo: ModoLimpeza; analisados: number; decisoes: Record<Decisao, number>; empresas: number; falhas: number; codigosFalha: string[]; continuar: string | null };
-
-/** Só o SQLSTATE: a mensagem do erro pode carregar dados do banco. */
-function sqlstate(erro: unknown) {
-  const c = (erro as { code?: unknown } | null)?.code;
-  return typeof c === 'string' && /^[0-9A-Z]{5}$/.test(c) ? c : 'SEM_CODIGO';
-}
 
 /** Um ciclo. Devolve null quando falta o que a rotina precisa no banco: a 167 para contar, também a 185 para apagar. */
 export async function processarLimpeza(deps: { modo: ModoLimpeza; transacao: Transacao; leitura: Transacao; inicio?: string | null; lote?: number; maxLotes?: number }): Promise<ResumoLimpeza | null> {
@@ -120,12 +147,12 @@ export async function processarLimpeza(deps: { modo: ModoLimpeza; transacao: Tra
     for (const a of lidos) {
       r.analisados++;
       try {
-        const d = modo === 'apagar' ? await deps.transacao(tx => apagar(tx, a)) : await leitura(tx => decidir(tx, a));
+        const d = modo === 'apagar' ? await apagarNaOrdem(deps.transacao, a) : await leitura(tx => decidir(tx, a));
         r.decisoes[d]++;
         if (VENCIDO.has(d)) empresas.add(a.empresa_id);
       } catch (erro) {
         // Uma pessoa que falha não impede as outras; volta no ciclo seguinte.
-        const c = sqlstate(erro);
+        const c = codigoDaFalha(erro);
         r.falhas++;
         if (!r.codigosFalha.includes(c) && r.codigosFalha.length < 5) r.codigosFalha.push(c);
       }

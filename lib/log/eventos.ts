@@ -424,7 +424,7 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais equipe]", evento: "limpeza por prazo feita", chaves: ["motivo", "quantidade"], motivos: RESULTADOS_LIMPEZA_EQUIPE },
   { prefixo: "[Kidmais equipe]", evento: "falha na limpeza por prazo", chaves: ["falha"] },
   { prefixo: "[Kidmais equipe]", evento: "limpeza por prazo sem a migration no banco", chaves: ["motivo"], motivos: ["contar", "apagar"] },
-  { prefixo: "[Kidmais equipe]", evento: "ciclo da limpeza por prazo falhou", chaves: SO_ERRO },
+  { prefixo: "[Kidmais equipe]", evento: "ciclo da limpeza por prazo falhou", chaves: ["falha"] },
 
   // 6c-1: consulta lenta do web (lib/log/consulta-lenta.ts, pelo observador de lib/db/observador-de-consulta.ts).
   { prefixo: "[db]", evento: "consulta lenta", chaves: ["ms", "via", "tipo", "consulta", "resultado"] },

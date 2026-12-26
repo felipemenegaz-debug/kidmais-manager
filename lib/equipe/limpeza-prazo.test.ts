@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { EVENTOS } from "../log/eventos.ts";
-import { cicloLimpeza, ESPERA_CONTINUACAO_MS, ESPERA_MS, iniciarLimpeza, modoDaLimpeza, PRIMEIRA_ESPERA_MS, registrarResumo } from "./limpeza-prazo-embutida.ts";
+import { cicloLimpeza, codigoDaFalha, ESPERA_CONTINUACAO_MS, ESPERA_MS, iniciarLimpeza, modoDaLimpeza, PRIMEIRA_ESPERA_MS, registrarResumo } from "./limpeza-prazo-embutida.ts";
 import type { ResumoLimpeza } from "./limpeza-prazo.ts";
 
 const resumo = (x: Partial<ResumoLimpeza> = {}): ResumoLimpeza => ({ modo: "contar", analisados: 10, empresas: 2, falhas: 0, codigosFalha: [], continuar: null,
@@ -44,6 +44,12 @@ test("o log tem só o resultado e a contagem, em eventos declarados, e separa co
   assert.doesNotMatch(linhas(resumo({ codigosFalha: ["SEM_CODIGO"], falhas: 1 })).join(), /omitido/);
   const nada = linhas(resumo({ analisados: 0, empresas: 0, decisoes: { NO_PRAZO: 0, ESCALADO: 0, CONVITE_ABERTO: 0, NO_APLICATIVO: 0, NUNCA_TRABALHOU: 0, TRABALHOU: 0 } }));
   assert.deepEqual(nada, ['[Kidmais equipe] limpeza por prazo contada {"motivo":"ANALISADOS","quantidade":0}'], "ciclo vazio ainda deixa rastro de que rodou");
+  // Falha do ciclo inteiro: a linha completa, só com o código. Erro de conexão do Node não é SQLSTATE.
+  const falhou = async (erro: unknown) => { const l: string[] = []; assert.equal(await cicloLimpeza({ processar: async () => { throw erro; }, saida: (x) => l.push(x) }, "apagar"), null); return l; };
+  const doBanco = Object.assign(new Error("Key (nome)=(Alguém)"), { code: "57014", table: "prestadores", routine: "ProcessInterrupts" });
+  assert.deepEqual(await falhou(doBanco), ['[Kidmais equipe] ciclo da limpeza por prazo falhou {"falha":"57014"}']);
+  for (const e of [Object.assign(new Error("x"), { code: "ECONNRESET" }), Object.assign(new Error("x"), { code: "EPIPE" }), new Error("x"), null, "x"]) assert.deepEqual(await falhou(e), ['[Kidmais equipe] ciclo da limpeza por prazo falhou {"falha":"SEM_CODIGO"}']);
+  assert.deepEqual([codigoDaFalha({ code: "P0001" }), codigoDaFalha({ code: "SITUACAO_MUDOU" })], ["P0001", "SITUACAO_MUDOU"]);
   assert.equal(await cicloLimpeza({ processar: async () => resumo({ continuar: "x" }), saida: () => {} }, "contar"), "x");
   const fonte = readFileSync(new URL("./limpeza-prazo-embutida.ts", import.meta.url), "utf8"), pares = EVENTOS.filter((e) => e.prefixo === "[Kidmais equipe]");
   assert.equal(pares.length, 6);

@@ -69,10 +69,10 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
       VALUES ($1, $2, $3, 15000, clock_timestamp() - $4::interval, CASE WHEN $5::boolean THEN clock_timestamp() - $4::interval END, CASE WHEN $5::boolean THEN 'Troca' END, $6::uuid, CASE WHEN $5::boolean THEN $6::uuid END) RETURNING id`, [v.e, v.vaga, p, entrou, saiuAntes, dono]);
     const trabalhou = async (p: string, e: string, ha: string) => { const v = await vaga(e, ha); await escalar(p, v, "7 years"); return v; };
     const reservar = (p: string, v: V) => id("INSERT INTO festa_vaga_reservas (empresa_id, festa_id, vaga_id, prestador_id, ordem, criado_por) VALUES ($1, $2, $3, $4, 1, $5) RETURNING id", [v.e, v.festa, v.vaga, p, dono]);
-    const ofertar = async (p: string, v: V, o: { criada: string; link?: string; estado?: string; compensacao?: number }) => {
+    const ofertar = async (p: string, v: V, o: { criada: string; link?: string; estado?: string; compensacao?: number; semReserva?: boolean }) => {
       const estado = o.estado ?? "RECUSADA", aberta = estado === "ABERTA" || estado === "ESPERA";
       const reserva = await reservar(p, v);
-      if (!aberta) await c3.query("UPDATE festa_vaga_reservas SET removida_em = clock_timestamp(), removida_por = $2 WHERE id = $1", [reserva, dono]);
+      if (!aberta || o.semReserva) await c3.query("UPDATE festa_vaga_reservas SET removida_em = clock_timestamp(), removida_por = $2 WHERE id = $1", [reserva, dono]);
       return id(`INSERT INTO festa_vaga_ofertas (empresa_id, festa_id, vaga_id, reserva_id, prestador_id, vaga_revisao, termos, termos_hash, compensacao_centavos, prazo, token_hash, link_emitido_em, estado, encerrada_em, motivo_fim, criado_por, criado_em, chamada_id)
         SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 1, '{}'::jsonb, $6, $7::bigint, x.em + interval '2 days', $8, clock_timestamp() - $9::interval, $10::text, CASE WHEN $10::text = 'ABERTA' THEN NULL ELSE x.em END, CASE WHEN $10::text IN ('ABERTA', 'ESPERA', 'ACEITA') THEN NULL ELSE 'Recusado' END, $11::uuid, x.em,
           CASE WHEN $10::text = 'ESPERA' THEN gen_random_uuid() END FROM (SELECT clock_timestamp() - $12::interval AS em) x RETURNING id`,
@@ -87,7 +87,7 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     const link = (p: string, e: string, ha: string) => id("INSERT INTO equipe_app_links (empresa_id, prestador_id, token_hash, emitido_por, emitido_em, expira_em) SELECT $1::uuid, $2::uuid, $3, $4::uuid, x.em, x.em + interval '72 hours' FROM (SELECT clock_timestamp() - $5::interval AS em) x RETURNING id", [e, p, hex(), dono, ha]);
     const evento = (p: string, e: string, tipo: string, dados: R, valores: R | null = null) => c3.query("INSERT INTO festa_equipe_eventos (empresa_id, prestador_id, tipo, dados, valores, usuario_id) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)", [e, p, tipo, JSON.stringify(dados), valores && JSON.stringify(valores), dono]);
 
-    // Cada pessoa com o que a rotina deve responder. `null`: nem é analisada (menos de 12 meses de cadastro, ou já terminada).
+    // Cada pessoa com o que a rotina deve responder. `null`: nem é analisada (já terminada).
     const esperado = new Map<string, string | null>(), nomeDe = new Map<string, string>(), empresaDe = new Map<string, string>();
     const caso = async (nome: string, decisao: string | null, monta: (p: string) => Promise<unknown> = async () => {}, o: { e?: string; ha?: string; tipo?: string; ativo?: boolean } = {}) => {
       const e = o.e ?? A, p = await pessoa(e, `${nome} Sintética`, o.ha, o);
@@ -96,7 +96,7 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
       return p;
     };
     // 12 meses: do cadastro, da escala direta, da oferta, do link reenviado e do link do aplicativo.
-    await caso("Cadastro Quase", null, undefined, { ha: ANO.dentro });
+    await caso("Cadastro Quase", "NO_PRAZO", undefined, { ha: ANO.dentro });
     const vencida = await caso("Cadastro Vencido", "NUNCA_TRABALHOU", undefined, { ha: ANO.fora });
     await caso("Escala Quase", "NO_PRAZO", async (p) => { await escalar(p, await vaga(A, "11 months"), ANO.dentro, true); });
     await caso("Escala Vencida", "NUNCA_TRABALHOU", async (p) => { await escalar(p, await vaga(A, "11 months"), ANO.fora, true); });
@@ -108,6 +108,8 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     // 5 anos: da última festa trabalhada (a mais nova manda) e da festa com compensação combinada.
     await caso("Trabalho Quase", "NO_PRAZO", async (p) => { await trabalhou(p, A, "6 years"); await trabalhou(p, A, CINCO.dentro); }, { ha: "8 years" });
     const antiga = await caso("Trabalho Vencido", "TRABALHOU", async (p) => { await trabalhou(p, A, "6 years"); await trabalhou(p, A, CINCO.fora); }, { ha: "8 years" });
+    // O prazo de quem trabalhou não depende da idade do cadastro: festa antiga registrada num cadastro novo também vence.
+    await caso("Retroativa Vencida", "TRABALHOU", async (p) => { await trabalhou(p, A, "6 years"); }, { ha: "2 months" });
     await caso("Compensada Quase", "NO_PRAZO", async (p) => { await compensar(p, A, CINCO.dentro); }, { ha: "8 years" });
     await caso("Compensada Vencida", "TRABALHOU", async (p) => { await compensar(p, A, CINCO.fora); }, { ha: "8 years" });
     // Prazo vencido, mas ainda em uso: escala futura, reserva, convite, espera e aplicativo.
@@ -117,8 +119,8 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     await caso("Reserva Futura", "CONVITE_ABERTO", async (p) => { await reservar(p, await vaga(A, "-20 days")); });
     let reservaPassada = "";
     const comReserva = await caso("Reserva Passada", "NUNCA_TRABALHOU", async (p) => { reservaPassada = await reservar(p, await vaga(A, "30 days")); });
-    await caso("Convite Aberto", "CONVITE_ABERTO", async (p) => { await trabalhou(p, A, "6 years"); await ofertar(p, await vaga(A, "-20 days"), { criada: "1 hour", estado: "ABERTA" }); }, { ha: "8 years" });
-    await caso("Espera Aberta", "CONVITE_ABERTO", async (p) => { await trabalhou(p, A, "6 years"); await ofertar(p, await vaga(A, "-20 days"), { criada: "1 hour", estado: "ESPERA" }); }, { ha: "8 years" });
+    await caso("Convite Aberto", "CONVITE_ABERTO", async (p) => { await trabalhou(p, A, "6 years"); await ofertar(p, await vaga(A, "-20 days"), { criada: "1 hour", estado: "ABERTA", semReserva: true }); }, { ha: "8 years" });
+    await caso("Espera Aberta", "CONVITE_ABERTO", async (p) => { await trabalhou(p, A, "6 years"); await ofertar(p, await vaga(A, "-20 days"), { criada: "1 hour", estado: "ESPERA", semReserva: true }); }, { ha: "8 years" });
     await caso("Link Aberto", "NO_APLICATIVO", async (p) => { await trabalhou(p, A, "6 years"); await link(p, A, "1 hour"); }, { ha: "8 years" });
     await caso("Usa Aplicativo", "NO_APLICATIVO", async (p) => { await c3.query("INSERT INTO equipe_pessoa_vinculos (empresa_id, prestador_id, pessoa_id, link_id, criado_em) VALUES ($1, $2, $3, $4, clock_timestamp() - interval '20 months')", [A, p, randomUUID(), await link(p, A, "20 months")]); });
     // Convidada há pouco, sem convite aberto, com a última festa há mais de 5 anos: vale o prazo de quem trabalhou.
@@ -144,8 +146,7 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     const retrato = async () => Object.fromEntries(await Promise.all(TABELAS.map(async (x) => [x, (await um(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM ${x} t`)).h])));
     const cadastro = (p: string) => um("SELECT nome, telefone, funcoes, valor_padrao_centavos AS valor, ativo FROM prestadores WHERE id = $1", [p]);
     const instalada = await limpezaInstalada(executor(c3));
-    // A rodada destinada ao modelo 185 não pode passar provando só o 183: o CHECK e o modelo andam juntos.
-    assert.equal(instalada, (await um("SELECT to_regclass('public.equipe_pessoas') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_constraint WHERE conname = 'kidmais185_eventos_autor_check') AS ok")).ok);
+    assert.equal(instalada, process.env.KIDMAIS_POSTGRES_MODELO === "185", "o banco é o do modelo pedido");
 
     await t.test("só contar: os números certos e nada escrito", async () => {
       const antes = await retrato();
@@ -168,18 +169,29 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
       return;
     }
 
+    await t.test("185 com o CHECK trocado ou não validado: apagar não faz nada", async () => {
+      const def = (await um("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'kidmais185_eventos_autor_check'")).d as string, antes = await retrato();
+      const trocar = (novo: string) => c3.query(`ALTER TABLE festa_equipe_eventos DROP CONSTRAINT kidmais185_eventos_autor_check, ADD CONSTRAINT kidmais185_eventos_autor_check ${novo}`);
+      for (const ruim of ["CHECK (tipo <> '')", `${def} NOT VALID`]) {
+        await trocar(ruim);
+        try { assert.equal(await rodar("apagar"), null, ruim); assert.deepEqual(await retrato(), antes); } finally { await trocar(def); }
+      }
+      assert.equal(await limpezaInstalada(executor(c3)), true);
+    });
+
+    const so = async (p: string, transacao = porTransacao(c1)) => { // só esta pessoa: começa logo antes dela
+      const anterior = (await um("SELECT max(id::text) AS i FROM prestadores WHERE id < $1::uuid", [p])).i as string | null;
+      return processarLimpeza({ modo: "apagar", transacao, leitura, inicio: anterior, lote: 1, maxLotes: 1 });
+    };
+    const pid1 = Number((await c1.query("SELECT pg_backend_pid() AS p")).rows[0].p);
+    const esperando = async () => { for (let i = 0; i < 400; i++) { if ((await um("SELECT cardinality(pg_blocking_pids($1)) > 0 AS b", [pid1])).b) return; await new Promise((f) => setTimeout(f, 10)); } throw new Error("a rotina não esperou"); };
+
     await t.test("corrida: quem é escalada enquanto a rotina esperava fica", async () => {
       const corrida = vencida;
       await c3.query("SET session_replication_role = replica");
       const v = await vaga(A, "-15 days"), alheia = await escalar(corrida, await vaga(A, "20 months"), "21 months", true);
       await c3.query("SET session_replication_role = origin");
       const vagaDela = (await um("SELECT vaga_id AS v FROM festa_designacoes WHERE id = $1", [alheia])).v;
-      const so = async (p: string) => { // só esta pessoa: começa logo antes dela
-        const anterior = (await um("SELECT max(id::text) AS i FROM prestadores WHERE id < $1::uuid", [p])).i as string | null;
-        return rodar("apagar", { inicio: anterior, lote: 1, maxLotes: 1 });
-      };
-      const pid1 = Number((await c1.query("SELECT pg_backend_pid() AS p")).rows[0].p);
-      const esperando = async () => { for (let i = 0; i < 400; i++) { if ((await um("SELECT cardinality(pg_blocking_pids($1)) > 0 AS b", [pid1])).b) return; await new Promise((f) => setTimeout(f, 10)); } throw new Error("a rotina não esperou"); };
       // O painel escala a pessoa com a vaga antiga dela presa: a rotina já tinha decidido apagar, espera e decide de novo.
       await c2.query("BEGIN"); await c2.query("SELECT 1 FROM festa_vagas WHERE id = $1 FOR UPDATE", [vagaDela]);
       const rotina = so(corrida); await esperando();
@@ -225,6 +237,49 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
       const depois = await retrato(), outra = (await rodar("apagar"))!;
       assert.deepEqual([outra.decisoes.NUNCA_TRABALHOU, outra.decisoes.TRABALHOU, outra.falhas, outra.analisados], [0, 0, 0, r.analisados - saem.length]);
       assert.deepEqual(await retrato(), depois, "sem ninguém vencido, a rodada não escreve nada");
+    });
+
+    const semGuardas = async <T,>(fn: () => Promise<T>) => { await c3.query("SET session_replication_role = replica"); try { return await fn(); } finally { await c3.query("SET session_replication_role = origin"); } };
+    await t.test("corrida: a remarcação publicada enquanto a rotina decide protege a reserva, sem convite nenhum", async () => {
+      const { p, contrato, nova } = await semGuardas(async () => {
+        const p = await pessoa(A, "Remarcada Sintética"), v = await vaga(A, "30 days"); await reservar(p, v);
+        const contrato = (await um("SELECT contrato_id AS c FROM festas WHERE id = $1", [v.festa])).c as string;
+        const data = (await um("SELECT to_char(now() + interval '40 days', 'YYYY-MM-DD') AS d")).d;
+        const nova = await id(`INSERT INTO contrato_versoes (contrato_id, numero_versao, status, snapshot, snapshot_hash, assinado_em, documento_template_versao, documento_pdf_hash, aceite_metodo)
+          VALUES ($1, 2, 'ASSINADA', $2::jsonb, $3, now(), 1, $4, 'OTP') RETURNING id`, [contrato, JSON.stringify({ evento: { data, horarioInicio: "", horarioFim: "" } }), hex(), hex()]);
+        return { p, contrato, nova };
+      });
+      // Quem publica prende o fluxo do contrato (fluxo-publico.ts): a rotina, que já tinha decidido apagar, espera e decide pela versão nova.
+      const antiga = (await um("SELECT versao_vigente_id AS v FROM contrato_fluxos WHERE contrato_id = $1", [contrato])).v;
+      await c2.query("BEGIN"); await c2.query("SET LOCAL session_replication_role = replica"); await c2.query("SELECT 1 FROM contrato_fluxos WHERE contrato_id = $1 FOR UPDATE", [contrato]);
+      const rotina = so(p); await esperando();
+      await c2.query("UPDATE contrato_fluxos SET versao_vigente_id = $2 WHERE contrato_id = $1", [contrato, nova]);
+      await c2.query("COMMIT");
+      const r = (await rotina)!;
+      assert.deepEqual([r.analisados, r.decisoes.CONVITE_ABERTO, r.falhas], [1, 1, 0]);
+      assert.equal((await cadastro(p)).nome, "Remarcada Sintética");
+      await semGuardas(() => c3.query("UPDATE contrato_fluxos SET versao_vigente_id = $2 WHERE contrato_id = $1", [contrato, antiga]));
+      assert.equal((await so(p))!.decisoes.NUNCA_TRABALHOU, 1, "sem a remarcação, sai");
+    });
+
+    await t.test("corrida: convite em outra vaga enquanto a rotina esperava pelo cadastro recomeça, sem travar fora de ordem", async () => {
+      const { p, v } = await semGuardas(async () => { const p = await pessoa(A, "Convidada Sintética", "8 years"); await trabalhou(p, A, "6 years"); return { p, v: await vaga(A, "1 day") }; });
+      let vezes = 0;
+      const contada: Transacao = (fn) => { vezes++; return porTransacao(c1)(fn); };
+      await c2.query("BEGIN"); await c2.query("SELECT 1 FROM prestadores WHERE id = $1 FOR SHARE", [p]);
+      const rotina = so(p, contada); await esperando();
+      const oferta = await semGuardas(() => ofertar(p, v, { criada: "1 hour", estado: "ABERTA" }));
+      // Outra pessoa segura a vaga nova: se a rotina a pedisse já com o cadastro preso, esperaria com ele na mão.
+      await c3.query("BEGIN"); await c3.query("SELECT 1 FROM festa_vagas WHERE id = $1 FOR UPDATE", [v.vaga]);
+      await c2.query("COMMIT");
+      for (let i = 0; vezes < 2 && i < 400; i++) await new Promise((f) => setTimeout(f, 10));
+      await esperando();
+      await c2.query("BEGIN"); await c2.query("SELECT 1 FROM prestadores WHERE id = $1 FOR UPDATE NOWAIT", [p]); await c2.query("COMMIT");
+      await c3.query("COMMIT");
+      const r = (await rotina)!;
+      assert.deepEqual([vezes, r.decisoes.TRABALHOU, r.falhas], [2, 1, 0]);
+      assert.equal((await um("SELECT estado AS e FROM festa_vaga_ofertas WHERE id = $1", [oferta])).e, "REVOGADA");
+      assert.equal((await cadastro(p)).nome, "Profissional removido");
     });
   } finally {
     for (const c of [c1, c2, c3]) await encerrarDescartavel(c);
