@@ -16,13 +16,13 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   g.window = { addEventListener: (n: string, f: () => void) => janela(n).add(f), removeEventListener: (n: string, f: () => void) => janela(n).delete(f), scrollTo() {}, history: { state: null, back() {}, pushState() {} } };
   g.fetch = async (_u: string, o: { signal: AbortSignal }) => { e.leituras += 1; const r = await Promise.race([e.proxima, new Promise<Error>(f => o.signal.addEventListener('abort', () => f(new Error('corte'))))]); if (r instanceof Error) throw r; return { status: r.status, ok: r.status === 200, json: async () => r.corpo }; };
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const Convites = () => null, Historico = () => null, Agenda = () => null, Perfil = () => null, Detalhe = () => null, SemAcesso = () => null, ContaExcluida = () => null;
+  const Convites = () => null, Historico = () => null, Agenda = () => null, Perfil = () => null, Detalhe = () => null, SemAcesso = () => null, ContaExcluida = () => null, ResponderConvite = () => null;
   const pecas = moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso });
   const c = carregarComponente('components/equipe-app/AppEquipe.tsx', {
     '@/components/acesso/token': { postarPublico: () => { e.conferencias += 1; return new Promise(() => {}); } }, '@/lib/equipe-app/textos': { MSG_LIGAR_PARCIAL: '' }, './AppEquipe.module.css': cssFalso,
     './Entrada': { Cadastro: Convites, ConfirmarEntrada: Convites, ENTRADA: '', Pronto: Convites, SemAcesso }, './Pedido': { PedirCadastro: Convites },
     './navegador': { prepararSemInternet: () => { e.preparos += 1; }, trocarCodigo() {}, trocarSegredo() {}, useCodigo: () => e.codigo, useSegredo: () => e.segredo }, './Historico': { Historico }, './ExcluirConta': { ContaExcluida }, './pecas': pecas,
-    './Telas': { Agenda, Convites, Detalhe, Perfil } });
+    './Telas': { Agenda, Convites, Detalhe, Perfil }, './ResponderConvite': { ResponderConvite } });
   t.after(() => { c.desmontar(); t.mock.timers.reset(); Object.assign(g, antes); });
   const assentar = async () => { for (let k = 0; k < 4; k += 1) await new Promise(r => setImmediate(r)); };
   const pintar = async () => { let a: unknown; for (let k = 0; k < 3; k += 1) { a = c.render('default', { hoje: '2028-12-01', versoes: {} }); c.efeitos(); await assentar(); } return a; };
@@ -32,7 +32,7 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   const botao = (a: unknown) => { const acao = elementos(a).find(n => n.type === Convites)!.props.acao as Elemento; return (acao.type as (p: object) => unknown)(acao.props); };
   const conexao = async (n: 'online' | 'offline') => { for (const f of [...janela(n)]) f(); t.mock.timers.tick(0); await assentar(); return pintar(); };
   const semLeitura = (a: unknown) => texto(elementos(a).find(n => n.type === 'p' && n.props.className === 'semLeitura'));
-  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso, Historico, Perfil, ContaExcluida, conexao, semLeitura };
+  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso, Historico, Perfil, ContaExcluida, conexao, semLeitura, Convites, Detalhe, ResponderConvite };
 }
 
 test('convite novo aparece em um minuto com o aplicativo aberto, e o menu mostra quantos esperam', async (t) => {
@@ -175,4 +175,29 @@ test('registro da tela sem conexão: uma vez só; se falhou, a leitura seguinte 
   n.prepararSemInternet(); n.prepararSemInternet(); await assentar(); assert.equal(pedidos.length, 1);
   falhar = false; n.prepararSemInternet(); await assentar(); n.prepararSemInternet(); await assentar(); assert.equal(pedidos.length, 2);
   assert.deepEqual(pedidos[1], ['/equipe-app/sw.js', { scope: '/equipe-app', updateViaCache: 'none' }]);
+});
+
+// B2b (26/12/2026): responder ao convite dentro do aplicativo. O resultado fica à vista mesmo depois de a releitura tirar o convite da lista.
+test('convite respondido no detalhe: relê na hora e o resultado continua na tela até voltar', async (t) => {
+  const m = await montar(t as never, dados([convite('c1')])); let a = await m.pintar();
+  (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(convite('c1')); a = await m.pintar();
+  let d = elementos(a).find(n => n.type === m.Detalhe)!;
+  assert.equal((d.props.f as { id: string }).id, 'c1'); assert.equal(d.props.respondido, false);
+  const r = d.props.resposta as Elemento; assert.equal(r.type, m.ResponderConvite); assert.equal(r.props.ofertaId, 'c1'); assert.equal((r as unknown as { key: string }).key, 'c1');
+  m.e.proxima = dados([]); const antes = m.e.leituras;
+  (r.props.aoResponder as () => void)(); await m.assentar(); a = await m.pintar();
+  assert.equal(m.e.leituras, antes + 1, 'respondeu: relê a lista na hora');
+  d = elementos(a).find(n => n.type === m.Detalhe)!;
+  assert.ok(d, 'o detalhe não fecha quando o convite sai da lista'); assert.equal(d.props.respondido, true);
+  assert.match(texto(elementos(a).find(n => n.type === 'nav')), /^ConvitesAgenda/, 'a contagem do menu já saiu');
+  a = await m.passar(60_000); assert.ok(elementos(a).find(n => n.type === m.Detalhe), 'a releitura do minuto também não fecha');
+  (d.props.voltar as () => void)(); a = await m.pintar();
+  assert.ok(!elementos(a).find(n => n.type === m.Detalhe)); assert.ok(elementos(a).find(n => n.type === m.Convites));
+});
+
+test('festa da agenda: o detalhe não traz a parte de responder', async (t) => {
+  const esc = { id: 'e1', buffet: 'Buffet Teste', funcao: 'Monitor', inicio: '2029-01-02T15:00', fim: '2029-01-02T19:00', valorCentavos: 18000, mudou: false };
+  const m = await montar(t as never, { status: 200, corpo: { ok: true, data: { hoje: '2028-12-01', primeiroNome: 'Marina', convites: [], agenda: [esc], comHistorico: false, pessoa: {}, aparelhos: [] } } }); let a = await m.pintar();
+  (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(esc); a = await m.pintar();
+  const d = elementos(a).find(n => n.type === m.Detalhe)!; assert.equal(d.props.resposta, false);
 });
