@@ -309,3 +309,15 @@ test('consulta do código de cadastro: com origem confiável conta antes de ler 
     assert.equal((await semIp.limitarConsultaSemOrigem(pedido, cota('a')))?.status, 429);
     assert.equal(await semIp.limitarConsultaSemOrigem(pedido, cota('b')), null, 'um buffet não gasta a cota do outro');
 });
+
+test('IPv6 conta pela rede /64 em todos os limites por origem; outra rede tem a própria conta', () => {
+    const l = criarLimitador(() => 0) as unknown as Limitador & { ingestao(ip: string | null, campanha: string): number | null };
+    const casos: Array<[number, (ip: string) => number | null]> = [
+        [120, (ip) => l.verificar(ip, 'LEITURA')], [10, (ip) => l.verificar(ip, 'PEDIDO')], [20, (ip) => l.ingestao(ip, 'campanha-a')], [20, (ip) => l.protocolo(ip, 'site-a')], [10, (ip) => l.cadastroDeEquipe(ip, 'empresa-a')],
+    ];
+    for (const [limite, contar] of casos) {
+        for (let i = 0; i < limite; i++) assert.equal(contar(`2001:db8:1:2::${(i + 1).toString(16)}`), null);
+        assert.ok(contar('2001:db8:1:2:abcd::1')! > 0, 'mesma rede');
+        assert.equal(contar('2001:db8:1:3::1'), null, 'outra rede');
+    }
+});

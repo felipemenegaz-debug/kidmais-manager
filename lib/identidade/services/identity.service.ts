@@ -17,6 +17,7 @@ import {
 } from "../../clientes/repositories";
 import { classificarDocumentoIdentidade, pareceCpf, type DocumentoIdentidade } from "../documento";
 import {
+  admitirDesafio,
   buscarProvaConfirmadaPorTokenHash,
   buscarValidacaoPorId,
   cancelarValidacaoPendente,
@@ -53,6 +54,11 @@ const DEFAULT_PROVA_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_MAX_TENTATIVAS = 5;
 const DEFAULT_MAX_ENVIOS = 3;
 const DEFAULT_RESERVA_EMAIL_ESPERA_MS = 60 * 1000;
+/**
+ * Por cliente, venha de onde vier o pedido: cada desafio aceita 5 erros, e sem estes tetos bastava pedir outro código.
+ * A troca de canal conta como um desafio e repete os erros herdados; por isso há folga sobre o uso normal.
+ */
+const LIMITES_POR_CLIENTE = { porHora: 6, porDia: 12, errosPorDia: 15 } as const;
 
 function adicionarMs(base: Date, milliseconds: number) {
   return new Date(base.getTime() + milliseconds);
@@ -233,6 +239,14 @@ function validarConfiguracao(options: IdentityServiceOptions) {
   }
 }
 
+function pedidoSuperado() {
+  return new IdentityServiceError(
+    "VALIDACAO_NAO_PENDENTE",
+    "Um código mais novo foi pedido. Use o último código recebido.",
+    409,
+  );
+}
+
 function validarFormatoOtp(codigo: string) {
   return /^\d{6}$/.test(codigo.trim());
 }
@@ -364,6 +378,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
       registrarReservaEmail("FALHA_WHATSAPP");
       // O desafio do WhatsApp nunca foi enviado; encerrá-lo evita dois códigos pendentes. O do e-mail herda os limites.
       const anterior = await cancelarValidacaoPendente(String(error.details?.validacaoId), customDb);
+      if (!anterior) throw pedidoSuperado();
       const emitido = await emitirOuDescartar(cliente, finalidade, "EMAIL", emailReserva, customDb, anterior);
       return { ...desafioPublico(emitido, "EMAIL", emailReserva), reserva: "FALHA_WHATSAPP" };
     }
@@ -422,6 +437,16 @@ export function criarIdentityService(options: IdentityServiceOptions) {
       },
       customDb,
     );
+
+    const admissao = await admitirDesafio(validacao, herdado ? null : LIMITES_POR_CLIENTE, customDb);
+    if (admissao === "LIMITE") {
+      throw new IdentityServiceError(
+        "LIMITE_ENVIOS_OTP",
+        "Muitos códigos ou tentativas para este cadastro. Aguarde e tente mais tarde, ou fale com o buffet.",
+        429,
+      );
+    }
+    if (admissao === "SUPERADO") throw pedidoSuperado();
 
     // `etapa` separa a falha do provedor (ENVIO, elegível à reserva) da falha ao registrar um envio já feito.
     let etapa: "ENVIO" | "REGISTRO" = "ENVIO";

@@ -130,6 +130,7 @@ export function fixture(root, env, smokeId) {
     buscarValidacaoPorId: async vid => state.validations.find(v => v.id === vid),
     buscarValidacaoPorTokenHash: async hash => byHash(hash),
     buscarProvaConfirmadaPorTokenHash: async hash => { const v = byHash(hash); return v?.status === 'CONFIRMADA' ? v : null; },
+    admitirDesafio: async () => 'ADMITIDO',
     criarDesafioIdentidade: async input => { state.calls.push('challenge'); const v = { ...input, id: 'validation', status: 'PENDENTE', tentativas: 0 }; state.validations.push(v); return v; },
     registrarEnvioOtp: async vid => state.validations.find(v => v.id === vid),
     confirmarValidacao: async input => { state.calls.push('confirm-code'); const v = state.validations.find(v => v.id === input.validacaoId); Object.assign(v, input, { status: 'CONFIRMADA' }); return v; },
