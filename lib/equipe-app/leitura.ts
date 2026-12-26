@@ -62,28 +62,28 @@ function remarcada(l: Linha) {
 /**
  * ABERTA: convite para responder, com a vaga na mesma revisão e sem titular. ESPERA (B2b-2): aceitou com as vagas iguais já
  * preenchidas (só convite de chamada, 175); a vaga do convite (a âncora) continua aberta e na fila vale o prazo do convite, como no
- * link. Sai quem já foi escalado numa vaga da mesma função da festa depois do convite (o link da chamada encerra para ela). A fila
- * na ordem do aceite. A lista é o que mostrar; quem decide é a resposta do convite, ao abrir.
+ * link. Sai quem já foi escalado numa vaga da mesma função da festa depois do convite (o link da chamada encerra para ela).
+ * Uma instrução só para os dois estados (r1 do Astra, P2): o aceite que manda o convite para a espera entre duas leituras não o
+ * devolve nas duas listas. Abertos pelo prazo; a fila na ordem do aceite. A lista é o que mostrar; quem decide é a resposta do
+ * convite, ao abrir.
  */
-async function convites(tx: DbExecutor, s: SessaoApp, estado: 'ABERTA' | 'ESPERA'): Promise<ConviteDoApp[]> {
-  const vaga = estado === 'ABERTA'
-    ? `AND v.revisao=o.vaga_revisao ${FESTA_VALE}`
-    : FESTA_VALE;
-  const filtro = estado === 'ABERTA'
-    ? 'NOT EXISTS(SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=v.empresa_id AND d.vaga_id=v.id AND d.fim_vigencia IS NULL)'
-    : `NOT EXISTS(SELECT 1 FROM festa_designacoes d JOIN festa_vagas g ON g.empresa_id=d.empresa_id AND g.id=d.vaga_id
-        WHERE d.empresa_id=o.empresa_id AND d.prestador_id=o.prestador_id AND g.festa_id=v.festa_id AND g.funcao=v.funcao
-        AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em))`;
-  const linhas = (await tx.query<Linha & { prazo: Date; termos_hash: string }>(`SELECT ${COMUNS},o.id AS linha_id,o.valor_centavos::int AS valor,o.compensacao_centavos::int AS compensacao,o.prazo,o.termos_hash
+async function convites(tx: DbExecutor, s: SessaoApp): Promise<{ abertos: ConviteDoApp[]; espera: ConviteDoApp[] }> {
+  const linhas = (await tx.query<Linha & { prazo: Date; termos_hash: string; estado: 'ABERTA' | 'ESPERA'; encerrada_em: Date | null }>(`SELECT ${COMUNS},o.id AS linha_id,
+      o.valor_centavos::int AS valor,o.compensacao_centavos::int AS compensacao,o.prazo,o.termos_hash,o.estado,o.encerrada_em
     FROM ${VINCULOS_DA_SESSAO}
-    JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado=$3 AND o.prazo>clock_timestamp()
-    JOIN festa_vagas v ON v.empresa_id=o.empresa_id AND v.id=o.vaga_id AND v.encerrada_em IS NULL ${vaga}
-    WHERE ${ABERTO_NA_SESSAO} AND ${filtro}
-    ORDER BY ${estado === 'ABERTA' ? 'o.prazo' : 'o.encerrada_em'},o.id`, [s.pessoaId, s.id, estado])).rows;
+    JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado IN ('ABERTA','ESPERA') AND o.prazo>clock_timestamp()
+    JOIN festa_vagas v ON v.empresa_id=o.empresa_id AND v.id=o.vaga_id AND v.encerrada_em IS NULL ${FESTA_VALE}
+    WHERE ${ABERTO_NA_SESSAO} AND (
+      (o.estado='ABERTA' AND v.revisao=o.vaga_revisao AND NOT EXISTS(SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=v.empresa_id AND d.vaga_id=v.id AND d.fim_vigencia IS NULL))
+      OR (o.estado='ESPERA' AND NOT EXISTS(SELECT 1 FROM festa_designacoes d JOIN festa_vagas g ON g.empresa_id=d.empresa_id AND g.id=d.vaga_id
+        WHERE d.empresa_id=o.empresa_id AND d.prestador_id=o.prestador_id AND g.festa_id=v.festa_id AND g.funcao=v.funcao
+        AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em))))
+    ORDER BY CASE WHEN o.estado='ABERTA' THEN o.prazo ELSE o.encerrada_em END,o.id`, [s.pessoaId, s.id])).rows;
   // Mesmas conferências do convite pelo link: remarcada ou com termos diferentes, o convite já não vale e não aparece.
   const valem = linhas.filter(l => !remarcada(l) && hashTermos(termosDaVaga(l, l.valor, l.compensacao)) === l.termos_hash);
   const unidades = await unidadesDe(tx, valem);
-  return valem.map(l => ({ ...saida(l, unidades), prazo: localSaoPaulo(new Date(l.prazo)) }));
+  const lista = (estado: 'ABERTA' | 'ESPERA') => valem.filter(l => l.estado === estado).map(l => ({ ...saida(l, unidades), prazo: localSaoPaulo(new Date(l.prazo)) }));
+  return { abertos: lista('ABERTA'), espera: lista('ESPERA') };
 }
 
 async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promise<EscalaDoApp[]> {
@@ -114,6 +114,7 @@ export async function consultarApp(token: string | null) {
     // Com só parte dos buffets, o nome é o do cadastro que este aparelho já abre, nunca o da conta.
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
     const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
+    const ofertas = comConvites ? await convites(tx, s) : { abertos: [], espera: [] };
     const comEndereco = await cadastroAppInstalado(tx), endereco = comEndereco && p.inteira ? await lerEndereco(tx, s.pessoaId) : null;
     return {
       renovadaAte: s.renovadaAte,
@@ -122,7 +123,7 @@ export async function consultarApp(token: string | null) {
         pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(await exclusaoInstalada(tx) ? { podeExcluir: p.inteira } : {}), ...(comEndereco ? { comEndereco: true as const, endereco, contatoAutorizado: TERMOS_COM_CONTATO.includes(p.termos_versao) } : {}), ...(p.termos_versao === TERMOS_APP_VERSAO ? {} : { aceiteNovo: true as const }) },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         comHistorico: comEquipe && await historicoInstalado(tx),
-        convites: comConvites ? await convites(tx, s, 'ABERTA') : [], espera: comConvites ? await convites(tx, s, 'ESPERA') : [], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
+        convites: ofertas.abertos, espera: ofertas.espera, agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
       },
     };
   });

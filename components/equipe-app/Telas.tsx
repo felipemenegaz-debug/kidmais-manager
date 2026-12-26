@@ -32,7 +32,7 @@ export function Convites({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: Convite
         <div className={e.entre}><div><p className={e.forte}>{c.funcao}</p><p className={e.nota}>{c.buffet}</p></div><span className={e.valor}>{textoValor(c.valorCentavos)}</span></div>
         <p>{quando(c.inicio, c.fim)}</p>
         <p className={e.nota}>Se abrir uma vaga, o buffet manda um convite novo.</p>
-        <button type="button" className={e.secundario} onClick={() => abrir(c)}>Ver detalhes</button>
+        <button type="button" className={e.secundario} aria-label={`Ver detalhes da lista de espera: ${c.funcao}, ${c.buffet}`} onClick={() => abrir(c)}>Ver detalhes</button>
       </section>)}
       {!n && !fila.length && <section className={e.card}><h2>Tudo em dia</h2><p>Quando um buffet chamar você, o convite aparece aqui.</p></section>}
       {proxima && <section className={e.card}><h2>Próxima festa</h2><Festa f={proxima} /><button type="button" className={e.secundario} onClick={() => abrir(proxima)}>Ver detalhes</button></section>}

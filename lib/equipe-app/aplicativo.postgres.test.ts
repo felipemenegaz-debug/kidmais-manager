@@ -285,21 +285,27 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.deepEqual([db.convites.map((c) => c.buffet), db.agenda.length], [[nomeB], 0]);
       assert.ok(!JSON.stringify(db).includes(nomeA));
       // B2b-2: convite na lista de espera vem em `espera`, fora de `convites`, na ordem da fila. Vencido, ou com a pessoa já escalada
-      // em outra vaga da mesma função na festa, sai. A sessão só do B não vê a espera do A.
-      const w1 = await vagaCom(gA, A, ana, 17000, true), w2 = await vagaCom(gA, A, ana, 19000, true);
-      const paraEspera = (id: string, s: number) => emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
-        await c3.query("UPDATE festa_vaga_ofertas SET estado='ESPERA',encerrada_em=clock_timestamp()-make_interval(secs=>$2),chamada_id=gen_random_uuid() WHERE id=$1", [id, s]); });
-      await paraEspera(w2.ofertaId!, 60); await paraEspera(w1.ofertaId!, 30);
-      let dw = (await leitura.consultarApp(tokenAna)).dados;
-      assert.deepEqual(dw.espera.map((c) => [c.id, c.buffet, c.valorCentavos, c.compensacaoCentavos]), [[w2.ofertaId, nomeA, 19000, 5000], [w1.ofertaId, nomeA, 17000, 5000]]);
-      assert.ok(!dw.convites.some((c) => c.id === w1.ofertaId || c.id === w2.ofertaId), "a espera não é convite para responder");
-      assert.deepEqual((await leitura.consultarApp(so)).dados.espera, []);
-      const outra = (await cmdEq(w2.p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: w2.p.data, horaInicio: "15:00", horaFim: "19:00" }, gA)).vagaId as string;
-      await cmdEq(w2.p, { acao: "designar", vagaId: outra, revisao: 1, prestadorId: ana, valorCentavos: 19000 }, gA);
-      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE festa_vaga_ofertas SET prazo=clock_timestamp()-interval '1 second' WHERE id=$1", [w1.ofertaId]); });
-      dw = (await leitura.consultarApp(tokenAna)).dados;
-      assert.deepEqual(dw.espera, [], "vencida e escalada na mesma função saem");
-      assert.equal(dw.agenda.length, 5, "a escala nova vai para a agenda");
+      // em outra vaga da mesma função na festa, sai. A sessão só do B não vê a espera do A. Antes da 175 não há espera: vem vazia.
+      const com175 = (await um("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='festa_vaga_ofertas' AND column_name='chamada_id') AS ok")).ok;
+      if (!com175) assert.deepEqual((await leitura.consultarApp(tokenAna)).dados.espera, []);
+      else {
+        const w1 = await vagaCom(gA, A, ana, 17000, true), w2 = await vagaCom(gA, A, ana, 19000, true);
+        const paraEspera = (id: string, s: number) => emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
+          await c3.query("UPDATE festa_vaga_ofertas SET estado='ESPERA',encerrada_em=clock_timestamp()-make_interval(secs=>$2),chamada_id=gen_random_uuid() WHERE id=$1", [id, s]); });
+        await paraEspera(w2.ofertaId!, 60); await paraEspera(w1.ofertaId!, 30);
+        let dw = (await leitura.consultarApp(tokenAna)).dados;
+        assert.deepEqual(dw.espera.map((c) => [c.id, c.buffet, c.valorCentavos, c.compensacaoCentavos]), [[w2.ofertaId, nomeA, 19000, 5000], [w1.ofertaId, nomeA, 17000, 5000]]);
+        assert.ok(!dw.convites.some((c) => c.id === w1.ofertaId || c.id === w2.ofertaId), "a espera não é convite para responder");
+        assert.deepEqual((await leitura.consultarApp(so)).dados.espera, []);
+        const outra = (await cmdEq(w2.p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: w2.p.data, horaInicio: "15:00", horaFim: "19:00" }, gA)).vagaId as string;
+        await cmdEq(w2.p, { acao: "designar", vagaId: outra, revisao: 1, prestadorId: ana, valorCentavos: 19000 }, gA);
+        // Vencida: criação, aceite e prazo recuam juntos, com as mesmas duas horas de validade (CHECK do prazo da 168).
+        await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
+          await c3.query("UPDATE festa_vaga_ofertas SET criado_em=clock_timestamp()-interval '3 hours',encerrada_em=clock_timestamp()-interval '2 hours',prazo=clock_timestamp()-interval '1 hour' WHERE id=$1", [w1.ofertaId]); });
+        dw = (await leitura.consultarApp(tokenAna)).dados;
+        assert.deepEqual(dw.espera, [], "vencida e escalada na mesma função saem");
+        assert.equal(dw.agenda.length, 5, "a escala nova vai para a agenda");
+      }
       // Convite que deixou de valer some: revogado pelo buffet e vaga alterada.
       await cv.comandarConvites(cb.p.festaId, { chave: randomUUID(), versaoId: cb.p.versao, acao: "revogar_oferta", vagaId: cb.vagaId, ofertaId: cb.ofertaId, motivo: "Mudou o plano" }, gB.ctx());
       await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE festa_vaga_ofertas SET termos_hash=$2 WHERE id=$1", [ca.ofertaId, "0".repeat(64)]); });

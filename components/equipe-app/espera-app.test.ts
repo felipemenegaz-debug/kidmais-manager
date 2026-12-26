@@ -25,7 +25,8 @@ test('aba Convites: a lista de espera aparece depois dos convites para responder
   assert.match(cards[1], /^Na lista de esperaAté 03\/01, 18:30MonitorBuffet Teste/); assert.match(cards[1], /Se abrir uma vaga, o buffet manda um convite novo\./);
   assert.equal(sub(a), 'Você tem 1 convite para responder.', 'a espera não conta como convite para responder');
   const ver = elementos(a).filter(n => n.type === 'button' && texto(n) === 'Ver detalhes') as Elemento[];
-  assert.equal(ver.length, 2); (ver[0].props.onClick as () => void)(); assert.equal((abertos[0] as { id: string }).id, 'w1');
+  assert.equal(ver.length, 2); assert.equal(ver[0].props['aria-label'], 'Ver detalhes da lista de espera: Monitor, Buffet Teste', 'cada botão diz o que abre');
+  (ver[0].props.onClick as () => void)(); assert.equal((abertos[0] as { id: string }).id, 'w1');
 });
 
 test('só na espera: sem o "Tudo em dia"; sem nada: o "Tudo em dia" volta', () => {
