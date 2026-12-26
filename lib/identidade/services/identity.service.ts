@@ -29,7 +29,7 @@ import {
   desfazerTroca,
   registrarEnvioOtp,
   registrarTentativaInvalida,
-  temCodigoMaisNovo,
+  ehCodigoCorrente,
   trocarDesafio,
   usoDeCodigosDoCliente,
   type ValidacaoIdentidadeCanal,
@@ -627,7 +627,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     }
 
     assertValidacaoPendente(validacao);
-    if (await temCodigoMaisNovo(validacao.id, tx)) throw pedidoSuperado();
+    if (!(await ehCodigoCorrente(validacao.id, tx))) throw pedidoSuperado();
 
     if (
       !validacao.codigoHash ||
