@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, fatosNovos, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
+import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, evidenciasDe, fatosNovos, idsDaCobranca, valorDevolvidoDe, type CobrancaObservada, type Observacao } from './decisao.ts';
 import type { CobrancaProvedor } from '../provedor/contrato.ts';
 
 const AGORA = new Date('2026-12-17T15:00:00.000Z');
@@ -368,4 +368,36 @@ test('fatos novos: a mesma devolução é uma só em qualquer status e fonte; co
   const vista = { principal: p, busca: [{ ...p }], devolucao: new Map() };
   assert.deepEqual(decidirEncerrada(aberta, vista), { acao: 'CONFERIR', evidencias: ['pay_P:DEVOLUCAO_1'] });
   assert.deepEqual(decidir({ ...aberta, estado: 'ATIVA' }, vista, AGORA), { acao: 'CONFERIR', evidencias: ['pay_P:DEVOLUCAO_1'] });
+});
+
+test('valor devolvido: só com o pagamento visto igual nas duas fontes, inteiro e legível; decisão e evidências não mudam', () => {
+  const p: CobrancaProvedor = { id: 'pay_P', status: 'RECEIVED', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: VALOR - 99, referencia: NOSSA, vencimento: ONTEM,
+    pagoEm: ONTEM, pagoClienteEm: ONTEM, pagoProvedorEm: ONTEM, excluida: false, devolucoesVistas: 'SIM', devolvidoNaCobranca: '1:921' };
+  const c = { id: NOSSA, estado: 'PAGA', idExterno: 'pay_P', valorCentavos: VALOR, criadaEm: AGORA, temQr: true, vencimento: ONTEM };
+  const base: Observacao = { principal: p, busca: [{ ...p }], devolucao: new Map([['pay_P', 1]]) };
+  const com: Observacao = { ...base, devolvido: new Map([['pay_P', 921]]) };
+  assert.deepEqual(valorDevolvidoDe(com), { pagamentoId: 'pay_P', marca: 'VALOR_DEVOLVIDO:1:921' });
+  assert.equal(valorDevolvidoDe(base), null);
+  assert.deepEqual(decidirEncerrada(c, com), decidirEncerrada(c, base));
+  for (const estado of ['ATIVA', 'INCERTA']) assert.deepEqual(decidir({ ...c, estado }, com, AGORA), decidir({ ...c, estado }, base, AGORA), estado);
+  assert.deepEqual(evidenciasDe(c, com), evidenciasDe(c, base));
+  // O pagamento conhecido por aviso também vale, com a consulta direta dele.
+  assert.deepEqual(valorDevolvidoDe({ ...com, principal: null, avisados: [{ id: 'pay_P', r: p }] }), { pagamentoId: 'pay_P', marca: 'VALOR_DEVOLVIDO:1:921' });
+  const q: CobrancaProvedor = { ...p, id: 'pay_Q' };
+  const devolvidoSoNoStatus: CobrancaProvedor = { ...q, status: 'REFUNDED', devolucoesVistas: undefined, devolvidoNaCobranca: undefined };
+  // Cobrança que não mostra as próprias devoluções (como no simulador): vale a lista.
+  const calada = { ...p, devolucoesVistas: undefined, devolvidoNaCobranca: undefined };
+  assert.deepEqual(valorDevolvidoDe({ ...com, principal: calada, busca: [{ ...calada }] }), { pagamentoId: 'pay_P', marca: 'VALOR_DEVOLVIDO:1:921' });
+  const duvidas: [string, Partial<Observacao>][] = [
+    ['busca vazia', { busca: [] }], ['busca que falhou', { busca: 'FALHOU', buscaParcial: [{ ...p }] }], ['lista longa', { busca: 'LISTA_LONGA', buscaParcial: [{ ...p }] }],
+    ['avisados demais', { avisadosDemais: true }], ['consulta direta sem o pagamento', { principal: null }], ['consulta direta 404', { principal: 'AUSENTE' }],
+    ['fontes diferentes', { busca: [{ ...p, status: 'REFUNDED' }] }], ['campo ilegível numa fonte', { busca: [{ ...p, devolucoesVistas: 'ILEGIVEL' }] }],
+    ['campo só numa fonte', { busca: [{ ...p, devolucoesVistas: undefined }] }], ['mais do que foi pago', { devolvido: new Map([['pay_P', VALOR + 1]]) }],
+    ['lista de devoluções que falhou', { devolucao: new Map([['pay_P', 'FALHOU']]) }], ['contagem zero', { devolucao: new Map([['pay_P', 0]]) }],
+    ['uma fonte mostra a devolução cancelada', { busca: [{ ...p, devolvidoNaCobranca: null }] }], ['uma fonte mostra a mesma soma em duas devoluções', { principal: { ...p, devolvidoNaCobranca: '2:921' } }], ['uma fonte mostra outro valor', { principal: { ...p, devolvidoNaCobranca: '1:900' } }],
+    ['outro pagamento só com o status de devolvido', { avisados: [{ id: 'pay_Q', r: devolvidoSoNoStatus }], busca: [{ ...p }, { ...devolvidoSoNoStatus }], devolucao: new Map([['pay_P', 1], ['pay_Q', 0]]) }],
+    ['dois pagamentos devolvidos', { avisados: [{ id: 'pay_Q', r: q }], busca: [{ ...p }, { ...q }], devolucao: new Map([['pay_P', 1], ['pay_Q', 1]]) }],
+  ];
+  for (const status of ['REFUND_REQUESTED', 'REFUND_IN_PROGRESS']) duvidas.push([status, { principal: { ...p, status }, busca: [{ ...p, status }] }]);
+  for (const [rotulo, muda] of duvidas) assert.equal(valorDevolvidoDe({ ...com, ...muda }), null, rotulo);
 });

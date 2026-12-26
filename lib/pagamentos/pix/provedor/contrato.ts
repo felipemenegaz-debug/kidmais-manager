@@ -27,6 +27,8 @@ export type CobrancaProvedor = {
    * 'ILEGIVEL' = presente fora do formato (não é lista nem null): na dúvida não confirma.
    */
   devolucoesVistas?: 'SIM' | 'ILEGIVEL';
+  /** Só com devolucoesVistas 'SIM': '<quantas>:<centavos>' que a própria cobrança mostra, ou null na dúvida. Só para conferir o valor exibido; fora da assinatura. */
+  devolvidoNaCobranca?: string | null;
   /**
    * r21 P1 (G3): identificadores do recurso que a resposta traz além do id, só para a comparação entre fontes (assinatura):
    * `cliente` = campo `customer` (a quem a cobrança pertence) e `fatura` = `invoiceNumber` (número da cobrança na conta).
@@ -57,8 +59,9 @@ export interface ProvedorPix {
   consultar(id: string): Promise<CobrancaProvedor>;
   /** Todos os pagamentos com a referência; parou no meio = ProvedorPixError com os já lidos em `parciais`. */
   buscarPorReferencia(referencia: string): Promise<CobrancaProvedor[]>;
-  /** Número de devoluções (totalCount; sem ele, o tamanho da 1ª página). Sem totalCount, devolução além da 1ª página só aparece por aviso. */
-  devolucoes(id: string): Promise<number>;
+  /** Número de devoluções (totalCount; sem ele, o tamanho da 1ª página). Sem totalCount, devolução além da 1ª página só aparece por aviso.
+   * `aoValor` recebe a soma em centavos só quando a lista inteira é válida e toda devolução já foi concluída (DONE); o número não muda. */
+  devolucoes(id: string, aoValor?: (centavos: number) => void): Promise<number>;
 }
 
 /**

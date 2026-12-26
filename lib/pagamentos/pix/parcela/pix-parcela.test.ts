@@ -1481,3 +1481,49 @@ test("r16 P2: o simulador devolve o documento como o Asaas: o cliente criado é 
   assert.equal(await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC }), primeiro);
   assert.deepEqual(sim.chamadas.slice(antes).map((x) => x.metodo + " " + x.caminho.split("?")[0]), ["GET /customers"]);
 });
+
+test("valor devolvido: soma só com a lista inteira, toda concluída e com valor legível; a contagem não muda", async () => {
+  const ler = async (corpo: Record<string, unknown>) => {
+    let valor: number | null = null;
+    const n = await paginado({ "/payments/pay_1/refunds": () => corpo }).p.devolucoes("pay_1", (centavos) => { valor = centavos; });
+    return [n, valor];
+  };
+  const r = (id: string, value: unknown, status = "DONE") => ({ id, status, value });
+  assert.deepEqual(await ler({ hasMore: false, totalCount: 1, data: [r("r1", 9.21)] }), [1, 921]);
+  assert.deepEqual(await ler({ hasMore: false, totalCount: 2, data: [r("r1", 40), r("r2", 0.1)] }), [2, 4010]);
+  assert.deepEqual(await ler({ hasMore: false, data: [r("r1", 40)] }), [1, 4000], "sem totalCount, com fim claro");
+  // Forma da documentação do Asaas: a devolução vem sem id.
+  const semId = (value: number, e2e: string) => ({ dateCreated: "2026-12-24 10:00:00", status: "DONE", value, endToEndIdentifier: e2e, description: null, effectiveDate: null, transactionReceiptUrl: null, refundedSplits: [] });
+  const envelope = (data: unknown[]) => ({ object: "list", hasMore: false, totalCount: data.length, limit: 100, offset: 0, data });
+  assert.deepEqual(await ler(envelope([semId(9.21, "E1")])), [1, 921]);
+  assert.deepEqual(await ler(envelope([semId(5, "E1"), semId(5, "E2")])), [2, 1000]);
+  for (const [rotulo, n, corpo] of [
+    ["pendente", 1, { hasMore: false, totalCount: 1, data: [r("r1", 9.21, "PENDING")] }],
+    ["uma cancelada", 2, { hasMore: false, totalCount: 2, data: [r("r1", 9.21), r("r2", 1, "CANCELLED")] }],
+    ["há mais", 1, { hasMore: true, totalCount: 1, data: [r("r1", 9.21)] }],
+    ["total maior que a lista", 2, { hasMore: false, totalCount: 2, data: [r("r1", 9.21)] }],
+    ["fração de centavo", 1, { hasMore: false, totalCount: 1, data: [r("r1", 9.215)] }],
+    ["texto", 1, { hasMore: false, totalCount: 1, data: [r("r1", "9.21")] }],
+    ["zero", 1, { hasMore: false, totalCount: 1, data: [r("r1", 0)] }],
+    ["negativo", 1, { hasMore: false, totalCount: 1, data: [r("r1", -9.21)] }],
+    ["sem valor", 1, { hasMore: false, totalCount: 1, data: [{ id: "r1", status: "DONE" }] }],
+    ["repetida", 2, { hasMore: false, totalCount: 2, data: [r("r1", 9.21), r("r1", 9.21)] }],
+    ["repetida com os campos em outra ordem", 2, { hasMore: false, totalCount: 2, data: [r("r1", 9.21), { value: 9.21, status: "DONE", id: "r1" }] }],
+    ["sem identidade", 2, envelope([{ status: "DONE", value: 5 }, { status: "DONE", value: 4 }])],
+    ["identidade só em uma", 2, envelope([semId(5, "E1"), { status: "DONE", value: 5 }])],
+    ["identidade em branco", 2, { hasMore: false, totalCount: 2, data: [r(" ", 9.21), r("  ", 9.21)] }],
+    ["mesmo endToEndIdentifier", 2, envelope([semId(5, "E1"), semId(4, "E1")])],
+    ["total ilegível", 1, { hasMore: false, totalCount: "1", data: [r("r1", 9.21)] }],
+  ] as const) assert.deepEqual(await ler(corpo), [n, null], rotulo);
+});
+
+test("valor devolvido: a própria cobrança mostra a soma das devoluções dela, só para conferir", () => {
+  const ler = (refunds: unknown) => lerCobrancaLida(lerJsonPix(JSON.stringify({ ...cobrancaCrua("pay_1"), refunds })));
+  assert.equal(ler([{ id: "r1", status: "DONE", value: 9.21 }]).devolvidoNaCobranca, "1:921");
+  assert.equal(ler([{ id: "r1", status: "DONE", value: 5 }, { id: "r2", status: "DONE", value: 4.21 }]).devolvidoNaCobranca, "2:921");
+  for (const ruim of [[{ id: "r1", status: "CANCELLED", value: 9.21 }], [{ status: "DONE", value: "9.21" }], [null], [1]]) {
+    const c = ler(ruim);
+    assert.deepEqual([c.devolucoesVistas, c.devolvidoNaCobranca], ["SIM", null]);
+  }
+  for (const nada of [null, [], undefined, {}]) assert.equal("devolvidoNaCobranca" in ler(nada), false);
+});
