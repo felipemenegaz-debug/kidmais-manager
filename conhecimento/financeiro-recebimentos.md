@@ -45,7 +45,9 @@ Se o cliente pagou só parte, registre o valor pago. A parcela fica como Parcial
 2. O sistema mostra o QR Code e o código **Pix copia e cola** no valor do saldo.
 3. Clique em **Copiar código** e envie ao cliente.
 
-O dinheiro cai direto na conta do buffet. O sistema não confirma o Pix sozinho: confira o extrato e depois registre o recebimento. Se aparecer um aviso de chave não cadastrada, cadastre a chave Pix em [Perfil da empresa](/admin/configuracoes/perfil-empresa).
+O dinheiro cai direto na conta do buffet. O sistema não confirma sozinho o Pix gerado por esse botão: confira o extrato e depois registre o recebimento. Se aparecer um aviso de chave não cadastrada, cadastre a chave Pix em [Perfil da empresa](/admin/configuracoes/perfil-empresa).
+
+Se a Gestão conectar a conta do Asaas em **Baixa automática pelo Asaas**, no Perfil da empresa, o sistema reconhece sozinho o Pix que a família gera na área da família. Ele aparece em **Pix a confirmar**, em Contas a receber, e você dá a baixa em **Confirmar recebimento**.
 
 O sistema não emite boleto. "Boleto" é só uma forma que você escolhe ao registrar um pagamento.
 
