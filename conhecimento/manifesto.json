@@ -18,27 +18,27 @@
       "arquivo": "agenda-do-dia.md",
       "id": "agenda-do-dia",
       "titulo": "Agenda do dia",
-      "versao": 1,
+      "versao": 2,
       "vigenteDesde": "2026-10-27",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "8781baaf336afca70fb79d4c421707a1abfb9a5eb590020e329ad0406fd92c24"
+      "sha256": "f67ad3067be3ac3dd72ac9e708600f0a28abfacbbccfb618f7731e0cc4100161"
     },
     {
       "arquivo": "contas-a-receber.md",
       "id": "contas-a-receber",
       "titulo": "Contas a receber",
-      "versao": 1,
+      "versao": 2,
       "vigenteDesde": "2026-10-27",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "2f103e22ed0937d299bb349ddc89f6bc56468bd0943a54f578d15aba174b13b0"
+      "sha256": "b9ea6c193496776f1954444aaeb4fad594b2b10948f5dfb8ebafea5b07ba55dc"
     },
     {
       "arquivo": "agenda-e-horarios.md",
@@ -96,14 +96,14 @@
       "arquivo": "conectar-whatsapp.md",
       "id": "conectar-whatsapp",
       "titulo": "Conectar o WhatsApp da empresa",
-      "versao": 2,
+      "versao": 3,
       "vigenteDesde": "2026-11-07",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "e429c240934432806184b18d80f411036c0bfd48ada15be07cb632b80c70c0b3"
+      "sha256": "d3246dafadfd90741c4bd8ae55a7db733ad544c0fbcec150c7a527fb74a02df1"
     },
     {
       "arquivo": "contas-a-pagar-e-caixa.md",
@@ -135,14 +135,14 @@
       "arquivo": "creditos-de-ia.md",
       "id": "creditos-de-ia",
       "titulo": "Créditos de IA",
-      "versao": 1,
+      "versao": 2,
       "vigenteDesde": "2026-11-01",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "39a0fd9c10dd74e7d28da156dee574fdb2fa75c001b3821a1b8928850199aae6"
+      "sha256": "8bb41c92fed519895214b2cd03065fd3838c36477974dfd6b69f97d3c77535fd"
     },
     {
       "arquivo": "dashboard.md",
@@ -187,14 +187,14 @@
       "arquivo": "financeiro-recebimentos.md",
       "id": "financeiro-recebimentos",
       "titulo": "Recebimentos e parcelas",
-      "versao": 4,
+      "versao": 5,
       "vigenteDesde": "2026-11-09",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "deb1469e7538945e1af9e5c174de940ac4686edb9d3b8819f6b3b7fc7c622cb3"
+      "sha256": "2700c118131f7b4cabc4e8babb669fee1413953e4c8212f676b0c54749342232"
     },
     {
       "arquivo": "importar-documentos.md",
@@ -213,14 +213,14 @@
       "arquivo": "marketing.md",
       "id": "marketing",
       "titulo": "Marketing",
-      "versao": 1,
+      "versao": 2,
       "vigenteDesde": "2026-11-01",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "2e3d5885d48b805181afc4a5e7982d4eeaae6e326b6017b5361f4ad39a9eece5"
+      "sha256": "065bbba6ac1074b369a82e0b37943176f491b9497a745681a7b7f22d165b1a93"
     },
     {
       "arquivo": "perfil-da-empresa.md",
@@ -252,14 +252,14 @@
       "arquivo": "primeiros-passos.md",
       "id": "primeiros-passos",
       "titulo": "Primeiros passos",
-      "versao": 5,
+      "versao": 6,
       "vigenteDesde": "2026-11-09",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "1f556d22f3bb1ac4a36049baa67d4c05d93651b05f318d3488e08d10ed56fac9"
+      "sha256": "4682c248a18807d696e04f170db3926208c0b190b343e4ffff15c3f70b583933"
     },
     {
       "arquivo": "privacidade-e-exportacao.md",
