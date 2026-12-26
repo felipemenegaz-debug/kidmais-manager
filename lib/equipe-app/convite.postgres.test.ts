@@ -674,13 +674,15 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.ok(!dF.convites.some((c) => c.id === oFabio), "depois do aceite sai dos para responder");
       assert.deepEqual(dF.espera.map((c) => c.id), [oFabio], "e vai para a lista de espera");
     }
-    /** Lê com `ler` e, logo depois da 1ª consulta de c1 cujo SQL casa com `casa`, roda `acao` em c3, antes de a leitura seguir (r3 do Astra, P3). */
-    const noMeio = async <T,>(casa: RegExp, acao: () => Promise<unknown>, ler: () => Promise<T>): Promise<T> => {
-      let feito: Promise<unknown> | null = null;
+    /** Lê com `ler` e roda `acao` em c3 no meio da leitura: logo depois da 1ª consulta de c1 cujo SQL casa com `casa` ou, com
+     *  `depois` = n, logo depois da n-ésima consulta seguinte, seja qual for o texto dela. Falha se a leitura não chegar lá (r3 e r4 do Astra, P3). */
+    const noMeio = async <T,>(casa: RegExp, acao: () => Promise<unknown>, ler: () => Promise<T>, depois = 0): Promise<T> => {
+      let feito: Promise<unknown> | null = null, vistas = -1;
       const q = c1.query;
       (c1 as { query: unknown }).query = (...a: unknown[]) => {
         const r = (q as (...x: unknown[]) => Promise<unknown>).apply(c1, a);
-        if (feito || !casa.test(String(a[0]))) return r;
+        if (vistas < 0 && casa.test(String(a[0]))) vistas = 0; else if (vistas >= 0) vistas += 1;
+        if (feito || vistas !== depois) return r;
         feito = r.then(acao);
         return feito.then(() => r);
       };
@@ -765,11 +767,28 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       // r2 do Astra (P2): o Pedro aceita a reabertura no meio da leitura da lista do Quim (logo depois da 1ª leitura de
       // titulares). Ocupação e reaberturas vêm do mesmo instantâneo, então a vaga nunca aparece livre para o Quim.
       const termosPedro = (await publico({ acao: "ver", segredo: reZ.segredo })).termos;
-      // O ponto é a 1ª leitura de titulares (vaga_id=ANY($2)); se não for atingido, o teste falha.
-      const dQuim = await noMeio(/vaga_id\s*=\s*ANY\(\$2/, () => naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: reZ.segredo, termos: termosPedro })), () => listaDo(tokenQuim));
+      // O ponto é logo depois da 1ª consulta que segue a leitura das vagas do grupo, seja qual for o texto dela: se titulares e
+      // reaberturas voltarem a ser lidos em separado, o aceite cai entre os dois (r4 do Astra, P3).
+      const dQuim = await noMeio(/FROM festa_vagas v WHERE v\.empresa_id=\$1::uuid AND v\.festa_id=\$2::uuid AND v\.funcao=\$3/, () => naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: reZ.segredo, termos: termosPedro })), () => listaDo(tokenQuim), 1);
       assert.deepEqual(dQuim.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "aceite da reabertura durante a leitura: continua cheia");
       assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [reZ.ofertaId]), { estado: "ACEITA" });
       assert.deepEqual((await listaDo(tokenQuim)).convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "depois do aceite: cheia");
+    }
+    // B2b-3, r4 do Astra (P2): o buffet encerra a única vaga da chamada no meio da leitura da lista (depois da consulta dos convites,
+    // antes das vagas do grupo). A lista só pode devolver o convite livre ou tirá-lo; nunca o aviso de espera.
+    {
+      const rita = await prestador("Rita Adulta Sintética");
+      const tokenRita = await contaDoApp(rita, "Rita Adulta Sintética", "1991-07-07");
+      const fW = await festaFormal(A);
+      const vw = await novaVaga(fW, "09:00", "13:00");
+      const oRita = doConvite(await chamar(fW, vw, [rita]), rita).ofertaId;
+      assert.deepEqual((await listaDo(tokenRita)).convites.filter((c) => c.id === oRita).map((c) => c.cheia ?? false), [false], "vaga livre: sem aviso de espera");
+      const rev = await revisaoDa(vw);
+      const encerrar = () => naTela(c3, () => eq.comandarEquipe(fW.festaId, { chave: randomUUID(), versaoId: fW.versao, acao: "encerrar_vaga", vagaId: vw, revisao: rev, motivo: "Não precisa mais (sintético)" }, gA.ctx()));
+      const durante = await noMeio(/AS designadas/, encerrar, () => listaDo(tokenRita));
+      assert.deepEqual(durante.convites.filter((c) => c.id === oRita && c.cheia), [], "vaga encerrada durante a leitura: sem aviso de espera");
+      assert.ok((await um("SELECT encerrada_em FROM festa_vagas WHERE id = $1::uuid", [vw])).encerrada_em, "a vaga foi encerrada");
+      assert.ok(!(await listaDo(tokenRita)).convites.some((c) => c.id === oRita), "depois: fora da lista");
     }
     // Duas contas do mesmo buffet: o convite da outra pessoa responde o mesmo 404 de um convite inexistente.
     const msg404 = async (ofertaId: string, token: string, acao = "ver") => {
