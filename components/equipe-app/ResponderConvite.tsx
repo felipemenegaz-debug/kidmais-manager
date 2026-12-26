@@ -35,9 +35,12 @@ function anuncio(s: Estado) {
   return r.mensagem;
 }
 
+/** Tempo em que "Sim, …" ignora o toque logo depois de abrir a confirmação: um toque duplo em "Não posso" não confirma sozinho. */
+export const PAUSA_CONFIRMAR_MS = 400;
+
 export function ResponderConvite({ ofertaId, aoResponder, aoPerderAcesso }: { ofertaId: string; aoResponder: () => void; aoPerderAcesso: () => void }) {
   const [s, setS] = useState<Estado>({ t: 'lendo' }), [enviando, setEnviando] = useState(false), [erro, setErro] = useState(''), [confirmar, setConfirmar] = useState(false);
-  const titulo = useRef<HTMLHeadingElement>(null), vez = useRef(0);
+  const titulo = useRef<HTMLHeadingElement>(null), pergunta = useRef<HTMLParagraphElement>(null), vez = useRef(0), abriuEm = useRef(0);
   const final = s.t === 'resposta' && s.r.situacao !== 'ABERTA' ? s.r.situacao : '';
 
   async function pedir(acao: 'ver' | 'aceitar' | 'recusar') {
@@ -47,15 +50,23 @@ export function ResponderConvite({ ofertaId, aoResponder, aoPerderAcesso }: { of
     if (acao === 'ver') setS({ t: 'lendo' }); else setEnviando(true);
     setErro('');
     const r = await postarPublico<RespostaConvite>(URL_CONVITE, acao === 'ver' ? { acao, ofertaId } : { acao, ofertaId, termos });
+    // O servidor já decidiu: o aplicativo relê mesmo se a pessoa voltou no meio do envio (só a tela deste convite deixa de mudar).
+    // No "ver", também relê quando o convite já não está aberto (respondido em outro aparelho, prazo, vaga preenchida).
+    const decidido = r.ok ? acao !== 'ver' || (r.data.situacao !== 'ABERTA' && r.data.situacao !== 'ESPERA') : r.status === 400 || r.status === 404;
+    if (decidido) aoResponder();
     if (n !== vez.current) return;
     setEnviando(false);
-    if (r.ok) { setS({ t: 'resposta', r: r.data }); setConfirmar(false); if (acao !== 'ver') aoResponder(); return; }
-    if (r.status === 401) return aoPerderAcesso();
+    if (r.ok) { setS({ t: 'resposta', r: r.data }); setConfirmar(false); return; }
     if (r.status === 503) return setS({ t: 'pelo-link' });
-    if (r.status === 400 || r.status === 404) { setS({ t: 'resposta', r: { situacao: 'INDISPONIVEL', mensagem: SAIU_DO_CONVITE } }); if (acao !== 'ver') aoResponder(); return; }
+    if (decidido) return setS({ t: 'resposta', r: { situacao: 'INDISPONIVEL', mensagem: SAIU_DO_CONVITE } });
+    // 401: o aplicativo relê (sessão acabou: vai para a entrada). Se a sessão ainda vale, a mensagem fica à vista.
+    if (r.status === 401) aoPerderAcesso();
     // Sem resposta ou erro do servidor: ao abrir, mostra o erro com "Tentar de novo"; ao responder, os botões ficam para repetir.
     if (acao === 'ver') setS({ t: 'falha', mensagem: r.erro }); else setErro(r.erro);
   }
+
+  function abrirConfirmacao() { abriuEm.current = Date.now(); setConfirmar(true); }
+  function confirmarRecusa() { if (Date.now() - abriuEm.current >= PAUSA_CONFIRMAR_MS) void pedir('recusar'); }
 
   useEffect(() => {
     const t = setTimeout(() => { void pedir('ver'); }, 0);
@@ -66,43 +77,48 @@ export function ResponderConvite({ ofertaId, aoResponder, aoPerderAcesso }: { of
   }, [ofertaId]);
   // Resposta dada: o foco vai ao título do resultado (a parte de baixo da tela troca inteira).
   useEffect(() => { if (final) titulo.current?.focus(); }, [final]);
+  // Confirmação aberta: o foco vai à pergunta, não ao botão que confirma (Enter repetido não recusa sem ler).
+  useEffect(() => { if (confirmar) pergunta.current?.focus(); }, [confirmar]);
 
-  const vivo = <p className={e.soLeitor} role="status">{anuncio(s)}</p>;
-  if (s.t === 'lendo') return <section className={e.card} aria-busy="true"><h2>Para responder</h2><p className={e.nota}>Conferindo o convite…</p>{vivo}</section>;
-  if (s.t === 'falha') return <section className={e.card}><h2>Para responder</h2><p className={e.erro} role="alert">{s.mensagem}</p>
-    <button type="button" className={e.botao} onClick={() => void pedir('ver')}>Tentar de novo</button></section>;
-  if (s.t === 'pelo-link') return <section className={e.card}><h2>Para responder</h2><p>Abra a mensagem que o buffet mandou com o link deste convite. Lá você aceita ou diz que não pode.</p>
-    <p className={e.nota}>Não achou a mensagem? Peça ao buffet para mandar de novo.</p></section>;
+  // Região viva única, sempre montada no mesmo lugar: o leitor de tela lê quando o texto muda.
+  return <>{corpo()}<p className={e.soLeitor} role="status">{anuncio(s)}</p></>;
 
-  const r = s.r, falhou = erro && <p className={e.erro} role="alert">{erro}</p>;
-  if (r.situacao === 'ACEITA') return <section className={e.card}><h2 ref={titulo} tabIndex={-1}>Combinado! Você está na equipe</h2>
-    <p>O buffet já vê sua confirmação. A festa aparece na sua agenda.</p><p className={e.nota}>Se não puder mais ir, avise o buffet o quanto antes.</p>{vivo}</section>;
-  if (r.situacao === 'RECUSADA') return <section className={e.card}><h2 ref={titulo} tabIndex={-1}>{r.saiuDaEspera ? 'Você saiu da lista de espera' : 'Pronto, você recusou'}</h2>
-    <p>{r.saiuDaEspera ? 'O buffet já vê sua resposta.' : 'O buffet já vê sua resposta. Recusar não prejudica seus próximos convites.'}</p>{vivo}</section>;
-  if (r.situacao === 'INDISPONIVEL' || r.situacao === 'NAO_CONFIRMADO') return <section className={e.aviso}><h2 ref={titulo} tabIndex={-1}>{r.menorNoturno ? 'Não dá para aceitar este convite' : 'Não deu para responder'}</h2>
-    <p>{r.mensagem}</p>{vivo}</section>;
-  if (r.situacao === 'ESPERA') return <section className={e.card}><h2 ref={titulo} tabIndex={-1}>Você está na lista de espera</h2><p>{r.mensagem}</p>{falhou}
-    {!confirmar ? <button type="button" className={e.secundario} disabled={enviando} onClick={() => setConfirmar(true)}>Sair da lista de espera</button>
-      : <div className={e.acoes}><p className={e.forte}>Sair da lista de espera?</p>
-        <button type="button" className={e.botao} disabled={enviando} onClick={() => void pedir('recusar')}>{enviando ? 'Enviando…' : 'Sim, sair'}</button>
-        <button type="button" className={e.discreto} disabled={enviando} onClick={() => setConfirmar(false)}>Voltar</button></div>}
-    {vivo}</section>;
+  function corpo() {
+    if (s.t === 'lendo') return <section className={e.card} aria-busy="true"><h2>Para responder</h2><p className={e.nota}>Conferindo o convite…</p></section>;
+    if (s.t === 'falha') return <section className={e.card}><h2>Para responder</h2><p className={e.erro} role="alert">{s.mensagem}</p>
+      <button type="button" className={e.botao} onClick={() => void pedir('ver')}>Tentar de novo</button></section>;
+    if (s.t === 'pelo-link') return <section className={e.card}><h2>Para responder</h2><p>Abra a mensagem que o buffet mandou com o link deste convite. Lá você aceita ou diz que não pode.</p>
+      <p className={e.nota}>Não achou a mensagem? Peça ao buffet para mandar de novo.</p></section>;
 
-  // Convite aberto (a guarda só estreita o tipo: as outras situações já voltaram acima).
-  if (r.situacao !== 'ABERTA') return null;
-  return <section className={e.card}><h2>Para responder</h2>
-    {r.reaberto && !r.cheia && <p className={e.certo}>Abriu uma vaga e você estava em primeiro na lista de espera.</p>}
-    {r.menorNoturno ? <p className={e.erro}>{r.aviso}</p>
-      : r.cheia ? <p className={e.nota}>{r.reaberto ? 'A vaga que tinha aberto já foi preenchida. Se aceitar, você volta para a lista de espera; se uma vaga abrir antes, você já fica na equipe.'
-        : 'As vagas já foram preenchidas. Se aceitar, você entra na lista de espera; se uma vaga abrir antes, você já fica na equipe.'}</p>
-      : r.chamada && <p className={e.nota}>Nesta chamada, fica com a vaga quem aceitar primeiro.</p>}
-    {falhou}
-    {!confirmar ? <div className={e.acoes}>
-      {!r.menorNoturno && <button type="button" className={e.botao} disabled={enviando} onClick={() => void pedir('aceitar')}>{enviando ? 'Enviando…' : r.cheia ? 'Aceitar e entrar na lista de espera' : 'Aceitar convite'}</button>}
-      <button type="button" className={e.secundario} disabled={enviando} onClick={() => setConfirmar(true)}>Não posso</button>
-      <p className={e.nota}>Recusar não prejudica seus próximos convites.</p></div>
-      : <div className={e.acoes}><p className={e.forte}>Recusar este convite?</p>
-        <button type="button" className={e.botao} disabled={enviando} onClick={() => void pedir('recusar')}>{enviando ? 'Enviando…' : 'Sim, recusar'}</button>
-        <button type="button" className={e.discreto} disabled={enviando} onClick={() => setConfirmar(false)}>Voltar</button></div>}
-    {vivo}</section>;
+    const r = s.r, falhou = erro && <p className={e.erro} role="alert">{erro}</p>;
+    // Confirmação com botões de chave própria (o React não reaproveita o botão anterior) e "Sim, …" protegido do toque duplo.
+    const confirmacao = (texto: string, sim: string) => <div key="confirmar" className={e.acoes}><p ref={pergunta} tabIndex={-1} className={e.forte}>{texto}</p>
+      <button key="sim" type="button" className={e.botao} disabled={enviando} onClick={confirmarRecusa}>{enviando ? 'Enviando…' : sim}</button>
+      <button key="voltar" type="button" className={e.discreto} disabled={enviando} onClick={() => setConfirmar(false)}>Voltar</button></div>;
+    if (r.situacao === 'ACEITA') return <section className={e.card}><h2 ref={titulo} tabIndex={-1}>Combinado! Você está na equipe</h2>
+      <p>O buffet já vê sua confirmação. A festa aparece na sua agenda.</p><p className={e.nota}>Se não puder mais ir, avise o buffet o quanto antes.</p></section>;
+    if (r.situacao === 'RECUSADA') return <section className={e.card}><h2 ref={titulo} tabIndex={-1}>{r.saiuDaEspera ? 'Você saiu da lista de espera' : 'Pronto, você recusou'}</h2>
+      <p>{r.saiuDaEspera ? 'O buffet já vê sua resposta.' : 'O buffet já vê sua resposta. Recusar não prejudica seus próximos convites.'}</p></section>;
+    if (r.situacao === 'INDISPONIVEL' || r.situacao === 'NAO_CONFIRMADO') return <section className={e.aviso}><h2 ref={titulo} tabIndex={-1}>{r.menorNoturno ? 'Não dá para aceitar este convite' : 'Não deu para responder'}</h2>
+      <p>{r.mensagem}</p></section>;
+    if (r.situacao === 'ESPERA') return <section className={e.card}><h2 ref={titulo} tabIndex={-1}>Você está na lista de espera</h2><p>{r.mensagem}</p>{falhou}
+      {!confirmar ? <button key="sair" type="button" className={e.secundario} disabled={enviando} onClick={abrirConfirmacao}>Sair da lista de espera</button>
+        : confirmacao('Sair da lista de espera?', 'Sim, sair')}</section>;
+
+    // Convite aberto (a guarda só estreita o tipo: as outras situações já voltaram acima).
+    if (r.situacao !== 'ABERTA') return null;
+    return <section className={e.card}><h2>Para responder</h2>
+      {r.reaberto && !r.cheia && <p className={e.certo}>Abriu uma vaga e você estava em primeiro na lista de espera.</p>}
+      {r.menorNoturno ? <p className={e.erro}>{r.aviso}</p>
+        : r.cheia ? <p className={e.nota}>{r.reaberto ? 'A vaga que tinha aberto já foi preenchida. Se aceitar, você volta para a lista de espera; se uma vaga abrir antes, você já fica na equipe.'
+          : 'As vagas já foram preenchidas. Se aceitar, você entra na lista de espera; se uma vaga abrir antes, você já fica na equipe.'}</p>
+        : r.chamada && <p className={e.nota}>Nesta chamada, fica com a vaga quem aceitar primeiro.</p>}
+      {falhou}
+      {!confirmar ? <div key="responder" className={e.acoes}>
+        {!r.menorNoturno && <button key="aceitar" type="button" className={e.botao} disabled={enviando} onClick={() => void pedir('aceitar')}>{enviando ? 'Enviando…' : r.cheia ? 'Aceitar e entrar na lista de espera' : 'Aceitar convite'}</button>}
+        <button key="nao" type="button" className={e.secundario} disabled={enviando} onClick={abrirConfirmacao}>Não posso</button>
+        <p className={e.nota}>Recusar não prejudica seus próximos convites.</p></div>
+        : confirmacao('Recusar este convite?', 'Sim, recusar')}
+    </section>;
+  }
 }
