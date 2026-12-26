@@ -120,7 +120,8 @@ export async function criarDesafioIdentidade(
        max_envios,
        tentativas,
        envios,
-       criado_em
+       criado_em,
+       atualizado_em
      ) VALUES (
        $1::uuid,
        $2,
@@ -132,7 +133,8 @@ export async function criarDesafioIdentidade(
        $7,
        $8,
        $9,
-       COALESCE($10::timestamptz, clock_timestamp())
+       COALESCE($10::timestamptz, clock_timestamp()),
+       clock_timestamp()
      )
      RETURNING ${validacaoColumns}`,
     [
@@ -161,23 +163,14 @@ export type LimitesPorCliente = { porHora: number; porDia: number; errosPorDia: 
  */
 const ENVIO_EM_CURSO = "interval '60 seconds'";
 
-const DO_POOL = Symbol.for("kidmais.executor-do-pool");
-
-/** Sem executor, ou com o do pool (`db()`), abre uma transação própria; qualquer outro já é a transação de quem chama. */
-function naTransacao<T>(customDb: DbExecutor | undefined, work: (tx: DbExecutor) => Promise<T>): Promise<T> {
-  return !customDb || DO_POOL in customDb ? withTransaction(work) : work(customDb);
-}
-
 /**
  * Serializa por cliente tudo o que decide qual código vale: emissão, troca de canal, desistência da troca e confirmação.
- * Transação curta, nunca aberta durante o envio. AREA_FAMILIA fica fora: tem trava e teto por pessoa (lib/area-familia/acesso.ts).
+ * Sempre em transação PRÓPRIA e curta, com COMMIT antes do envio: não usa o executor de quem chama, que pode estar em
+ * autocommit (a trava cairia na hora) ou numa transação aberta (a trava duraria o envio e o rollback desfaria a contagem).
+ * AREA_FAMILIA fica fora: tem trava e teto por pessoa (lib/area-familia/acesso.ts).
  */
-export function comTravaDoCliente<T>(
-  clienteId: string,
-  customDb: DbExecutor | undefined,
-  work: (tx: DbExecutor) => Promise<T>,
-): Promise<T> {
-  return naTransacao(customDb, async (tx) => {
+export function comTravaDoCliente<T>(clienteId: string, work: (tx: DbExecutor) => Promise<T>): Promise<T> {
+  return withTransaction(async (tx) => {
     await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:codigo-identidade:' || $1::text, 0))", [clienteId]);
     return work(tx);
   });
@@ -186,21 +179,44 @@ export function comTravaDoCliente<T>(
 /**
  * Uso do cliente nas últimas 24 horas. O desafio da troca de canal leva a hora e os erros do desafio de origem: os dois
  * são uma emissão só, com os erros contados uma vez.
+ * O erro não tem hora própria; como todo código vence em minutos, somar os desafios de 25 horas cobre qualquer erro das
+ * últimas 24. Até 25/12/2026 a troca gravava a hora dela: o WhatsApp cancelado por uma dessas não conta de novo.
  */
 export async function usoDeCodigosDoCliente(clienteId: string, customDb?: DbExecutor) {
   return (await executor(customDb).query<{ hora: number; dia: number; erros: number }>(
     `SELECT count(*) FILTER (WHERE criado_em > clock_timestamp() - interval '1 hour')::int AS hora,
-            count(*)::int AS dia,
+            count(*) FILTER (WHERE criado_em > clock_timestamp() - interval '24 hours')::int AS dia,
             coalesce(sum(erros), 0)::int AS erros
-       FROM (SELECT criado_em, max(tentativas) AS erros
-               FROM validacoes_identidade_cliente
-              WHERE cliente_id = $1::uuid
-                AND finalidade <> 'AREA_FAMILIA'
-                AND recuperacao_solicitada_em IS NULL
-                AND criado_em > clock_timestamp() - interval '24 hours'
-              GROUP BY finalidade, criado_em) emissoes`,
+       FROM (SELECT v.criado_em, max(v.tentativas) AS erros
+               FROM validacoes_identidade_cliente v
+              WHERE v.cliente_id = $1::uuid
+                AND v.finalidade <> 'AREA_FAMILIA'
+                AND v.recuperacao_solicitada_em IS NULL
+                AND v.criado_em > clock_timestamp() - interval '25 hours'
+                AND NOT (v.canal = 'WHATSAPP' AND v.status = 'CANCELADA' AND EXISTS (
+                  SELECT 1 FROM validacoes_identidade_cliente e
+                   WHERE e.cliente_id = v.cliente_id AND e.finalidade = v.finalidade AND e.canal = 'EMAIL'
+                     AND e.criado_em > v.criado_em AND e.criado_em <= v.codigo_expira_em
+                     AND e.ultimo_envio_em IS NOT NULL AND e.tentativas >= v.tentativas
+                     AND NOT EXISTS (
+                       SELECT 1 FROM validacoes_identidade_cliente w
+                        WHERE w.cliente_id = e.cliente_id AND w.finalidade = e.finalidade AND w.canal = 'WHATSAPP'
+                          AND w.criado_em = e.criado_em)))
+              GROUP BY v.finalidade, v.criado_em) emissoes`,
     [clienteId],
   )).rows[0];
+}
+
+/** Já existe código mais novo da mesma finalidade (que não falhou nem foi trocado)? Vale até se ele já foi usado. */
+export async function temCodigoMaisNovo(validacaoId: string, customDb?: DbExecutor): Promise<boolean> {
+  return (await executor(customDb).query(
+    `SELECT 1 FROM validacoes_identidade_cliente v
+       JOIN validacoes_identidade_cliente n
+         ON n.cliente_id = v.cliente_id AND n.finalidade = v.finalidade AND n.criado_em > v.criado_em
+      WHERE v.id = $1::uuid AND n.status <> 'CANCELADA' AND n.recuperacao_solicitada_em IS NULL
+      LIMIT 1`,
+    [validacaoId],
+  )).rows.length > 0;
 }
 
 /**
@@ -210,9 +226,8 @@ export async function usoDeCodigosDoCliente(clienteId: string, customDb?: DbExec
 export async function abrirDesafio(
   input: CreateDesafioIdentidadeInput & { finalidade: ValidacaoIdentidadeRecord["finalidade"] },
   limites: LimitesPorCliente,
-  customDb?: DbExecutor,
 ): Promise<ValidacaoIdentidadeRecord | "LIMITE" | "ENVIANDO"> {
-  return comTravaDoCliente(input.clienteId, customDb, async (tx) => {
+  return comTravaDoCliente(input.clienteId, async (tx) => {
     const emCurso = await tx.query(
       `SELECT 1 FROM validacoes_identidade_cliente
         WHERE cliente_id = $1::uuid AND finalidade = $2 AND status = 'PENDENTE' AND ultimo_envio_em IS NULL
@@ -232,27 +247,34 @@ export async function abrirDesafio(
 
 /**
  * Troca de canal: cancela o desafio de origem e grava o novo no lugar, com os erros, envios e a hora dele. Devolve null se
- * a origem já não estava pendente (pedido mais novo, outro clique ou código já usado).
+ * a origem já não era o código corrente deste cliente (pedido mais novo, outro clique, código usado ou cadastro mesclado).
+ * O envio é gasto na origem ANTES da chamada externa: se ele falhar com resultado incerto e a origem reabrir, fica gasto.
  */
 export async function trocarDesafio(
   origemId: string,
-  input: CreateDesafioIdentidadeInput,
-  customDb?: DbExecutor,
+  input: CreateDesafioIdentidadeInput & { finalidade: ValidacaoIdentidadeRecord["finalidade"] },
 ): Promise<ValidacaoIdentidadeRecord | null> {
-  return comTravaDoCliente(input.clienteId, customDb, async (tx) => {
-    const origem = await cancelarValidacaoPendente(origemId, tx);
-    if (!origem) return null;
-    const { tentativas, envios, maxTentativas, maxEnvios, criadoEm } = origem;
-    return criarDesafioIdentidade({ ...input, tentativas, envios, maxTentativas, maxEnvios, criadoEm }, tx);
+  return comTravaDoCliente(input.clienteId, async (tx) => {
+    if (await temCodigoMaisNovo(origemId, tx)) return null;
+    const { rows } = await tx.query<ValidacaoIdentidadeRow>(
+      `UPDATE validacoes_identidade_cliente
+          SET status = 'CANCELADA', envios = envios + 1
+        WHERE id = $1::uuid AND cliente_id = $2::uuid AND finalidade = $3 AND status = 'PENDENTE' AND envios < max_envios
+        RETURNING ${validacaoColumns}`,
+      [origemId, input.clienteId, input.finalidade],
+    );
+    if (!rows[0]) return null;
+    const { tentativas, envios, maxTentativas, maxEnvios, criadoEm } = mapValidacao(rows[0]);
+    // O envio gasto acima é o que `registrarEnvioOtp` soma no desafio novo.
+    return criarDesafioIdentidade({ ...input, tentativas, envios: envios - 1, maxTentativas, maxEnvios, criadoEm }, tx);
   });
 }
 
 /** O envio da troca falhou: a origem só volta a valer se o desafio da troca ainda era o código corrente. */
 export async function desfazerTroca(
   troca: { clienteId: string; origemId: string; novoId: string },
-  customDb?: DbExecutor,
 ): Promise<ValidacaoIdentidadeRecord | null> {
-  return comTravaDoCliente(troca.clienteId, customDb, async (tx) =>
+  return comTravaDoCliente(troca.clienteId, async (tx) =>
     (await cancelarValidacaoPendente(troca.novoId, tx)) ? reabrirValidacaoCancelada(troca.origemId, tx) : null);
 }
 

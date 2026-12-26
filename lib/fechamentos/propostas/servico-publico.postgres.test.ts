@@ -165,8 +165,14 @@ async function prova(f: Empresa, documento: string, db: Client = a) {
   let codigo = "";
   const s = carregar<typeof import("../../identidade/services/index.ts")>("lib/identidade/services/index.ts")
     .criarIdentityServiceComAmbiente((async (x: { codigo: string }) => { codigo = x.codigo; }) as never);
-  const desafio = await s.iniciarDesafio({ cpf: documento, canal: "WHATSAPP", escopo: { empresaId: f.c.empresa, incluirLegadoSemEmpresa: false } } as never, executor(db));
-  return (await s.confirmarCodigo({ validacaoId: desafio.validacaoId, codigo }, executor(db))).provaToken;
+  // A emissão e a confirmação abrem transação própria pelo pool: nos bancos exclusivos ele é a conexão do cenário.
+  const g = globalThis as { __kidmaisPgPool?: unknown };
+  const anterior = g.__kidmaisPgPool;
+  if (db !== a) g.__kidmaisPgPool = { connect: async () => ({ query: (sql: string, v?: unknown[]) => db.query(sql, v), release: () => undefined }) };
+  try {
+    const desafio = await s.iniciarDesafio({ cpf: documento, canal: "WHATSAPP", escopo: { empresaId: f.c.empresa, incluirLegadoSemEmpresa: false } } as never, executor(db));
+    return (await s.confirmarCodigo({ validacaoId: desafio.validacaoId, codigo }, executor(db))).provaToken;
+  } finally { g.__kidmaisPgPool = anterior; }
 }
 async function clientePf(f: Empresa, cpf: string, db: Client = a) {
   return id(db, `INSERT INTO clientes (nome_completo, cpf, empresa_id, email, telefone, whatsapp, cep, logradouro, numero, bairro, cidade, uf)
