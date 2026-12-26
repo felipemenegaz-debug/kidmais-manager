@@ -14,7 +14,7 @@ const ARQUIVO_FIXTURE = "lib/equipe/equipe-fluxos-reais.postgres.test.ts";
 
 /**
  * Equipe da festa (M02-F1, rodada 1, prova 3) pelos FLUXOS REAIS no PostgreSQL DESCARTÁVEL (modelo 167), sem
- * session_replication_role em nenhuma parte: contrato histórico integrado pelo serviço real da importação (que cria a
+ * session_replication_role nos fluxos (exceção no fim desta lista): contrato histórico integrado pelo serviço real da importação (que cria a
  * Festa), remarcação pelos serviços reais (nova versão → editar festa → assinaturas Kidmais e cliente → aplicação),
  * cancelamento real (comandarFesta) e equipe pelo serviço real. Dados 100% sintéticos.
  *  - só a hora final mudando pede revisão e mostra o fim;
@@ -325,23 +325,28 @@ test("remoção dos dados a pedido × remarcação aceita pelo cliente em duas c
     return { gestao, casos };
   });
 
-  const t1 = await conectarDescartavel({ travar: false }), t2 = await conectarDescartavel({ travar: false }), obs = await conectarDescartavel({ travar: false });
+  const abertas: Client[] = [];
+  const abrir = async () => { const cx = await conectarDescartavel({ travar: false }); abertas.push(cx); return cx; };
   const g = globalThis as { __kidmaisPgPool?: unknown };
   const anterior = g.__kidmaisPgPool;
   const restaurarAmbiente = ambienteAssinatura();
   const tela = new AsyncLocalStorage<Client>();
   let barreira: { conexao: Client; trecho: RegExp; chegou: ReturnType<typeof adiado>; seguir: ReturnType<typeof adiado> } | null = null;
+  // A segunda avisa quando pede a linha da empresa: só daí em diante faz sentido procurar o bloqueio.
+  let pediuEmpresa: { conexao: Client; aviso: ReturnType<typeof adiado> } | null = null;
   const conexaoDa = (cx: Client) => ({ async query(sql: string, v?: unknown[]) {
+    if (pediuEmpresa?.conexao === cx && /FROM empresas WHERE id = \$1::uuid FOR (KEY SHARE|UPDATE)/.test(sql)) pediuEmpresa.aviso.liberar();
     const r = await cx.query(sql, v);
     if (barreira && barreira.conexao === cx && barreira.trecho.test(sql)) { const bb = barreira; barreira = null; bb.chegou.liberar(); await bb.seguir.p; }
     return r;
   }, release() {} });
-  g.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? t1).query(sql, v), connect: async () => conexaoDa(tela.getStore() ?? t1) };
   const naTela = <T>(cx: Client, f: () => Promise<T>) => tela.run(cx, f);
   const resultado = (p: Promise<unknown>) => p.then(() => "ok", (e: unknown) => `${(e as { status?: number }).status}:${(e as Error).message}`);
   const { gestao, casos } = base;
-  const pid1 = await pid(t1), pid2 = await pid(t2);
   try {
+    const t1 = await abrir(), t2 = await abrir(), obs = await abrir();
+    g.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? t1).query(sql, v), connect: async () => conexaoDa(tela.getStore() ?? t1) };
+    const pid1 = await pid(t1), pid2 = await pid(t2);
     for (const [i, ordem] of (["remarcação primeiro", "remoção primeiro"] as const).entries()) {
       const f = casos[i], remarca = ordem === "remarcação primeiro";
       const { impede, ...visto } = await naTela(t1, () => rem.consultarRemocao(f.pessoa, ctxDe(gestao)));
@@ -353,10 +358,12 @@ test("remoção dos dados a pedido × remarcação aceita pelo cliente em duas c
       barreira = bb;
       const vence = resultado(remarca ? aceitar(t1) : remover(t1));
       await Promise.race([bb.chegou.p, vence.then((r) => { throw new Error(`${ordem}: terminou sem passar pela barreira (${r})`); })]);
+      const aviso = adiado();
+      pediuEmpresa = { conexao: t2, aviso };
       const perde = resultado(remarca ? remover(t2) : aceitar(t2));
       try {
-        await Promise.race([esperarBloqueio(obs, pid2, pid1), perde.then((r) => { throw new Error(`${ordem}: a segunda não esperou (${r})`); })]);
-      } finally { bb.seguir.liberar(); }
+        await Promise.race([aviso.p.then(() => esperarBloqueio(obs, pid2, pid1)), perde.then((r) => { throw new Error(`${ordem}: a segunda não esperou (${r})`); })]);
+      } finally { bb.seguir.liberar(); await Promise.all([vence, perde]); }
       assert.equal(await vence, "ok", `${ordem}: a primeira grava`);
       const rp = await perde;
       const vigente = (await obs.query("SELECT versao_vigente_id::text v FROM contrato_fluxos WHERE contrato_id = $1::uuid", [f.contrato])).rows[0].v;
@@ -373,7 +380,7 @@ test("remoção dos dados a pedido × remarcação aceita pelo cliente em duas c
   } finally {
     restaurarAmbiente();
     g.__kidmaisPgPool = anterior;
-    for (const cx of [t1, t2, obs]) await encerrarDescartavel(cx, false);
+    for (const cx of abertas) await encerrarDescartavel(cx, false);
   }
 });
 
