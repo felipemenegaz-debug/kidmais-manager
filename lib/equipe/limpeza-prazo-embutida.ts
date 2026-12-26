@@ -19,7 +19,7 @@ export type DependenciasLimpeza = {
 
 export const SITUACAO_MUDOU = 'SITUACAO_MUDOU';
 export const MIGRATION_AUSENTE = 'MIGRATION_AUSENTE';
-/** Só o SQLSTATE (sempre tem algarismo; `EPIPE` não é um): a mensagem, a tabela e a rotina do erro não vão para o log. */
+/** Só o SQLSTATE ou um dos dois códigos fixos da própria rotina, sem dado de ninguém (SQLSTATE sempre tem algarismo; `EPIPE` não é um): a mensagem, a tabela e a rotina do erro não vão para o log. */
 export function codigoDaFalha(erro: unknown) {
   const c = (erro as { code?: unknown } | null)?.code;
   return c === SITUACAO_MUDOU || c === MIGRATION_AUSENTE || (typeof c === 'string' && /^(?=.*\d)[0-9A-Z]{5}$/.test(c)) ? c as string : 'SEM_CODIGO';

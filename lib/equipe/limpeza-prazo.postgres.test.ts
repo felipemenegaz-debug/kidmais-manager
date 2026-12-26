@@ -185,7 +185,8 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
       await c1.query("SET quote_all_identifiers = on");
       try {
         assert.equal(await leitura(limpezaInstalada), true);
-        await trocar("CHECK (tipo <> '')"); assert.equal(await leitura(limpezaInstalada), false); await trocar(def);
+        await trocar("CHECK (tipo <> '')");
+        try { assert.equal(await leitura(limpezaInstalada), false); } finally { await trocar(def); }
       } finally { await c1.query("RESET quote_all_identifiers"); }
       // Trocado depois da conferência do ciclo e antes da pessoa: a transação dela confere de novo e não muda nada.
       const trocada: Transacao = async (fn) => { await trocar("CHECK (tipo <> '')"); return porTransacao(c1)(fn); };
