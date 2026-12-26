@@ -6,7 +6,7 @@ import { evento, schemaInstalado } from './service';
 import { SQL_DADOS_REMOVIDOS } from './remocao-marcador';
 import { agoraDoBanco, existe, limparPessoa, situacao, travarVagasDaPessoa, vagasDaPessoa } from './remocao-dados';
 import { escalaNaoTerminou, MESES_SEM_TRABALHO, NOME_REMOVIDO } from './remocao-dados-regra';
-import { codigoDaFalha, SITUACAO_MUDOU } from './limpeza-prazo-embutida';
+import { codigoDaFalha, MIGRATION_AUSENTE, SITUACAO_MUDOU } from './limpeza-prazo-embutida';
 
 /**
  * Limpeza por prazo dos dados dos profissionais (D-EF-8). A regra é a do aviso de privacidade publicado:
@@ -41,6 +41,8 @@ const CHECK_185 = 'd647087e471dd0f3cdfb95a50477b1b07a16681dac7a8f9871f5788faba30
 
 /** A 185 está no banco, com a definição exata: o evento da limpeza pode ficar sem autor, e só ele. */
 export async function limpezaInstalada(tx: DbExecutor) {
+  // Como no postcheck: com a opção ligada, a definição sai com aspas e o hash muda.
+  await tx.query('SET LOCAL quote_all_identifiers = off');
   return (await tx.query<{ ok: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.festa_equipe_eventos') AND conname='kidmais185_eventos_autor_check'
       AND contype='c' AND convalidated AND encode(sha256(convert_to(pg_get_constraintdef(oid),'UTF8')),'hex')=$1)
     AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.festa_equipe_eventos') AND attname='usuario_id' AND NOT attnotnull) AS ok`, [CHECK_185])).rows[0]?.ok === true;
@@ -55,21 +57,21 @@ async function candidatos(tx: DbExecutor, depois: string | null, limite: number)
     ORDER BY p.id LIMIT $2::int`, [depois, limite, NOME_REMOVIDO])).rows;
 }
 
-/** 12 meses completos do último convite, no calendário de São Paulo. Escala direta e link do aplicativo também são convites. */
+/** 12 meses completos do último convite ou, sem convite, do cadastro, no calendário de São Paulo. Escala direta e link do aplicativo também são convites. */
 async function semConviteRecente(tx: DbExecutor, a: Alvo, agora: Date) {
-  const datas = ['p.criado_em', '(SELECT max(d.inicio_vigencia) FROM festa_designacoes d WHERE d.empresa_id=p.empresa_id AND d.prestador_id=p.id)'];
+  const datas = ['(SELECT max(d.inicio_vigencia) FROM festa_designacoes d WHERE d.empresa_id=p.empresa_id AND d.prestador_id=p.id)'];
   if (await aceitesInstalados(tx)) datas.push('(SELECT max(GREATEST(o.criado_em,o.link_emitido_em)) FROM festa_vaga_ofertas o WHERE o.empresa_id=p.empresa_id AND o.prestador_id=p.id)');
   if (await existe(tx, 'equipe_app_links')) datas.push('(SELECT max(l.emitido_em) FROM equipe_app_links l WHERE l.empresa_id=p.empresa_id AND l.prestador_id=p.id)');
-  return (await tx.query<{ ok: boolean }>(`SELECT GREATEST(${datas.join(',')}) AT TIME ZONE '${FUSO}' + make_interval(months => $3::int) <= $4::timestamptz AT TIME ZONE '${FUSO}' AS ok
+  return (await tx.query<{ ok: boolean }>(`SELECT COALESCE(GREATEST(${datas.join(',')}),p.criado_em) AT TIME ZONE '${FUSO}' + make_interval(months => $3::int) <= $4::timestamptz AT TIME ZONE '${FUSO}' AS ok
     FROM prestadores p WHERE p.empresa_id=$1::uuid AND p.id=$2::uuid`, [a.empresa_id, a.id, MESES_SEM_TRABALHO, agora])).rows[0]?.ok === true;
 }
 
-/** Reserva na fila, convite que ainda pode ser respondido ou lista de espera, em festa que não terminou. */
+/** Reserva na fila, convite que ainda pode ser respondido ou lista de espera no prazo, em festa que não terminou. */
 async function conviteAberto(tx: DbExecutor, a: Alvo, agora: Date) {
   if (!await aceitesInstalados(tx)) return false;
   const linhas = (await tx.query<{ fim: Date; evento: { data?: string } | null }>(`SELECT v.fim,cv.snapshot->'evento' AS evento FROM (
         SELECT vaga_id FROM festa_vaga_reservas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND removida_em IS NULL
-        UNION SELECT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND (estado='ESPERA' OR (estado='ABERTA' AND prazo>$3::timestamptz))) x
+        UNION SELECT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado IN ('ABERTA','ESPERA') AND prazo>$3::timestamptz) x
       JOIN festa_vagas v ON v.empresa_id=$1::uuid AND v.id=x.vaga_id AND v.encerrada_em IS NULL
       JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
       JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
@@ -102,12 +104,16 @@ async function decidir(tx: DbExecutor, a: Alvo): Promise<Decisao> {
 }
 
 class SituacaoMudou extends Error { code = SITUACAO_MUDOU; }
+class MigrationAusente extends Error { code = MIGRATION_AUSENTE; }
 
 async function apagar(tx: DbExecutor, a: Alvo): Promise<Decisao> {
   // Primeiro sem travar: quase todo mundo está no prazo, e a rotina não deve segurar as vagas de ninguém à toa.
   const antes = await decidir(tx, a);
   if (!VENCIDO.has(antes)) return antes;
   await tx.query("SET LOCAL lock_timeout = '5s'");
+  // A 185 é conferida de novo nesta transação, com a tabela presa no modo de quem grava: ninguém troca a regra dela até o fim.
+  await tx.query('LOCK TABLE festa_equipe_eventos IN ROW EXCLUSIVE MODE');
+  if (!await limpezaInstalada(tx)) throw new MigrationAusente();
   const e = { empresaId: a.empresa_id, prestadorId: a.id, usuarioId: null }, comConvites = await aceitesInstalados(tx);
   await travarConfiguracaoAgenda(tx, a.empresa_id, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
   const contratos = await contratosDaPessoa(tx, a, comConvites);

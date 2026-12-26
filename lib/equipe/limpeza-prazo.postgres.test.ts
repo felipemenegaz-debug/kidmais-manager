@@ -102,6 +102,7 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     await caso("Escala Vencida", "NUNCA_TRABALHOU", async (p) => { await escalar(p, await vaga(A, "11 months"), ANO.fora, true); });
     await caso("Oferta Quase", "NO_PRAZO", async (p) => { await ofertar(p, await vaga(A, "11 months"), { criada: ANO.dentro }); });
     await caso("Oferta Vencida", "NUNCA_TRABALHOU", async (p) => { await ofertar(p, await vaga(A, "11 months"), { criada: ANO.fora }); });
+    await caso("Convite Retroativo", "NUNCA_TRABALHOU", async (p) => { await ofertar(p, await vaga(A, "11 months"), { criada: ANO.fora }); }, { ha: "2 months" });
     await caso("Reenvio Quase", "NO_PRAZO", async (p) => { await ofertar(p, await vaga(A, "11 months"), { criada: "13 months", link: ANO.dentro }); });
     await caso("Link Quase", "NO_PRAZO", async (p) => { await link(p, A, ANO.dentro); });
     const comLink = await caso("Link Vencido", "NUNCA_TRABALHOU", async (p) => { await link(p, A, ANO.fora); });
@@ -121,6 +122,7 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     const comReserva = await caso("Reserva Passada", "NUNCA_TRABALHOU", async (p) => { reservaPassada = await reservar(p, await vaga(A, "30 days")); });
     await caso("Convite Aberto", "CONVITE_ABERTO", async (p) => { await trabalhou(p, A, "6 years"); await ofertar(p, await vaga(A, "-20 days"), { criada: "1 hour", estado: "ABERTA", semReserva: true }); }, { ha: "8 years" });
     await caso("Espera Aberta", "CONVITE_ABERTO", async (p) => { await trabalhou(p, A, "6 years"); await ofertar(p, await vaga(A, "-20 days"), { criada: "1 hour", estado: "ESPERA", semReserva: true }); }, { ha: "8 years" });
+    await caso("Espera Vencida", "TRABALHOU", async (p) => { await trabalhou(p, A, "6 years"); await ofertar(p, await vaga(A, "-20 days"), { criada: "3 days", estado: "ESPERA", semReserva: true }); }, { ha: "8 years" });
     await caso("Link Aberto", "NO_APLICATIVO", async (p) => { await trabalhou(p, A, "6 years"); await link(p, A, "1 hour"); }, { ha: "8 years" });
     await caso("Usa Aplicativo", "NO_APLICATIVO", async (p) => { await c3.query("INSERT INTO equipe_pessoa_vinculos (empresa_id, prestador_id, pessoa_id, link_id, criado_em) VALUES ($1, $2, $3, $4, clock_timestamp() - interval '20 months')", [A, p, randomUUID(), await link(p, A, "20 months")]); });
     // Convidada há pouco, sem convite aberto, com a última festa há mais de 5 anos: vale o prazo de quem trabalhou.
@@ -145,8 +147,10 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     const TABELAS = ["prestadores", "festa_vagas", "festa_designacoes", "festa_equipe_eventos", "festa_vaga_reservas", "festa_vaga_ofertas", "festa_vaga_aceites", "festa_equipe_convite_eventos", "equipe_app_links", "equipe_app_eventos", "equipe_pessoa_vinculos"];
     const retrato = async () => Object.fromEntries(await Promise.all(TABELAS.map(async (x) => [x, (await um(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM ${x} t`)).h])));
     const cadastro = (p: string) => um("SELECT nome, telefone, funcoes, valor_padrao_centavos AS valor, ativo FROM prestadores WHERE id = $1", [p]);
-    const instalada = await limpezaInstalada(executor(c3));
-    assert.equal(instalada, process.env.KIDMAIS_POSTGRES_MODELO === "185", "o banco é o do modelo pedido");
+    const modelo = process.env.KIDMAIS_POSTGRES_MODELO;
+    assert.ok(modelo === "183" || modelo === "185", `modelo pedido: ${modelo}`);
+    const instalada = await leitura(limpezaInstalada);
+    assert.equal(instalada, modelo === "185", "o banco é o do modelo pedido");
 
     await t.test("só contar: os números certos e nada escrito", async () => {
       const antes = await retrato();
@@ -176,7 +180,21 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
         await trocar(ruim);
         try { assert.equal(await rodar("apagar"), null, ruim); assert.deepEqual(await retrato(), antes); } finally { await trocar(def); }
       }
-      assert.equal(await limpezaInstalada(executor(c3)), true);
+      assert.equal(await leitura(limpezaInstalada), true);
+      // A definição não depende de como a conexão escreve os identificadores.
+      await c1.query("SET quote_all_identifiers = on");
+      try {
+        assert.equal(await leitura(limpezaInstalada), true);
+        await trocar("CHECK (tipo <> '')"); assert.equal(await leitura(limpezaInstalada), false); await trocar(def);
+      } finally { await c1.query("RESET quote_all_identifiers"); }
+      // Trocado depois da conferência do ciclo e antes da pessoa: a transação dela confere de novo e não muda nada.
+      const trocada: Transacao = async (fn) => { await trocar("CHECK (tipo <> '')"); return porTransacao(c1)(fn); };
+      const anterior = (await um("SELECT max(id::text) AS i FROM prestadores WHERE id < $1::uuid", [antiga])).i as string | null;
+      try {
+        const r = (await processarLimpeza({ modo: "apagar", transacao: trocada, leitura, inicio: anterior, lote: 1, maxLotes: 1 }))!;
+        assert.deepEqual([r.analisados, r.decisoes.TRABALHOU, r.falhas, r.codigosFalha], [1, 0, 1, ["MIGRATION_AUSENTE"]]);
+        assert.deepEqual(await retrato(), antes);
+      } finally { await trocar(def); }
     });
 
     const so = async (p: string, transacao = porTransacao(c1)) => { // só esta pessoa: começa logo antes dela
