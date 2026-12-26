@@ -9,6 +9,8 @@ import { estadoDerivado } from '../festas/domain.ts';
  * - Nos dois casos saem telefone, funções, valor padrão, o nome copiado nos históricos e os motivos escritos à mão sobre a pessoa.
  */
 export const ANOS_DO_REGISTRO = 5;
+/** Quem nunca trabalhou: a limpeza por prazo (limpeza-prazo.ts) conta do último convite ou, sem convite, do cadastro. */
+export const MESES_SEM_TRABALHO = 12;
 export const NOME_REMOVIDO = 'Profissional removido';
 export { MOTIVO_REMOVIDO };
 

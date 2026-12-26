@@ -3,10 +3,10 @@ import { SQL_DADOS_REMOVIDOS } from '../contratos/services/equipe-dados-removido
 import { NOME_REMOVIDO } from './remocao-dados-regra';
 
 /**
- * Cadastro com os dados removidos a pedido (D-EF-8). O marcador é o evento da remoção: sem coluna nova. Fica à parte de
+ * Cadastro com os dados removidos, a pedido ou pelo prazo (D-EF-8). O marcador é o evento da remoção: sem coluna nova. Fica à parte de
  * remocao-dados.ts para o serviço da equipe e o aplicativo conferirem sem import circular.
  */
-export const MSG_JA_REMOVIDO = 'Os dados deste profissional já foram removidos a pedido. Para trabalhar de novo, faça um cadastro novo.';
+export const MSG_JA_REMOVIDO = 'Os dados deste profissional já foram removidos. Para trabalhar de novo, faça um cadastro novo.';
 export { SQL_DADOS_REMOVIDOS };
 /**
  * Nome para históricos e convites: de quem teve os dados removidos, sai o nome trocado. O do cadastro, quando ainda existe, é só do

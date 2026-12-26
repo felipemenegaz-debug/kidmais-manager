@@ -84,6 +84,8 @@ const defTiposEventos = tipos => `CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''
 const tiposEventosEquipe = (rotulo, tipos, semTabelaConfere = false) => [rotulo, `${semTabelaConfere ? "to_regclass('public.festa_equipe_eventos') IS NULL OR " : ''}EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_equipe_eventos') AND conname = 'kidmais167_eventos_tipo_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${defTiposEventos(tipos)}')`];
 /** Definição exata do CHECK da 182 como o banco devolve (a mesma do postcheck da 182). */
 const DEF_MINUTO_182 = 'CHECK (((mod(((EXTRACT(epoch FROM inicio) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0) AND (mod(((EXTRACT(epoch FROM fim) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0)))';
+/** Restrição pelo nome E pela definição exata validada (sha256 do que pg_get_constraintdef devolve). */
+const restricaoExata = (t, c, hash) => [`${c} (definição exata, validada)`, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND conname = '${c}' AND contype = 'c' AND convalidated AND encode(sha256(convert_to(pg_get_constraintdef(oid), 'UTF8')), 'hex') = '${hash}')`];
 const coluna = (t, c) => [`${t}.${c}`, `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}')`];
 const congelar = o => Object.freeze({...o, arquivos: Object.freeze(o.arquivos.map(a => Object.freeze(a))), criados: Object.freeze(o.criados), removidos: Object.freeze(o.removidos ?? []),
   proibidos: Object.freeze(o.proibidos ?? []), origem: Object.freeze(o.origem ?? []),
@@ -717,6 +719,16 @@ const MIGRATIONS = Object.freeze({
     // 167 confere o sha256 do conjunto de restrições de festa_vagas: com a 182 presente vale o hash do postcheck da 182
     // (SUCESSORA_DE_TRECHO '167', trecho da 182).
     privilegios: {criaNoSchema: false, alteradas: ['festa_vagas'], funcoes: [], referenciadas: []}}),
+  '185': congelar({escopo: 'evento da limpeza por prazo dos profissionais sem autor (D-EF-8): em festa_equipe_eventos, usuario_id passa a aceitar nulo, só no evento em que a rotina removeu os dados pelo fim do prazo (CHECK validado kidmais185_eventos_autor_check: PRESTADOR_ATUALIZADO com dados.remocao.origem = PRAZO); todo outro evento continua exigindo autor; nenhuma linha, índice, função ou gatilho muda; trava festa_equipe_eventos em ACCESS EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 185 (sem ela a limpeza só conta, não apaga) e a rotina fica atrás de EQUIPE_LIMPEZA_PRAZO, desligada por padrão; exige a 167 e a 170; segue a 170 no registro',
+    arquivos: [['precheck', 'database/checks/20261225_185_precheck.sql', 'b726cb35351c3429609d7dfe9ead8c073e5a64bbd9a13286f2e0359b856a3a54'],
+      ['migration', 'database/migrations/20261225_185_equipe_limpeza_sem_autor.sql', '179605b354233ca6ecd578badc9d27bdf3b71e03efb2ffcfacb1c5b89c35a09e'],
+      ['postcheck', 'database/checks/20261225_185_postcheck.sql', '3f532b12f92bc64e707d47f764d5503d147c678c92221fc2e030967a5791a737']],
+    // O CHECK pelo nome e pela definição exata validada: nome certo com outra definição (ou NOT VALID) é parcial, e as sucessoras de trecho
+    // da 167 e da 170 recusam (SUCESSORA_PARCIAL 185).
+    criados: [restricaoNaTabela('festa_equipe_eventos', 'kidmais185_eventos_autor_check'),
+      restricaoExata('festa_equipe_eventos', 'kidmais185_eventos_autor_check', 'd647087e471dd0f3cdfb95a50477b1b07a16681dac7a8f9871f5788faba30c1c')],
+    // ALTER TABLE em festa_equipe_eventos pede a posse dela; nada é criado no schema. Nenhuma linha muda. Sem GRANT.
+    privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -839,16 +851,22 @@ const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de:
 '167': Object.freeze([Object.freeze({via: '170', de: "'7f712b1e47c1c36777f9c0f21faf0f3ec5b7d2a34de4a41d8215a1d4e449e25a'",
   para: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'"}),
   Object.freeze({via: '182', de: "'271912e014b74f6b9cb494b3b9d75a194af6a372c31c22f246b21291adf3d52d'",
-    para: "'23186474f3bae36d4f8b40204a0a150bf3643227cc46543ec485ee504a1ebabf'"})]),
+    para: "'23186474f3bae36d4f8b40204a0a150bf3643227cc46543ec485ee504a1ebabf'"}),
+  // A 185 (limpeza por prazo) muda as colunas e as restrições de festa_equipe_eventos. Exige a 170, então o trecho das restrições parte do
+  // hash que a 170 deixou: a 170 vem antes nesta lista.
+  Object.freeze({via: '185', trechos: Object.freeze([
+    Object.freeze({de: "'b20921d0ad79648aa0af304d17dca5456280c4f93c04c9eb45d2dbdf218ff950'", para: "'937fbe0fe6c26c800079c73b5f4789a007b1515c0b7f3ec4f631892dce339496'"}),
+    Object.freeze({de: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'", para: "'16962c01df9b616cd3f15faa4bf7f848f4719faa771943aa4fda4393f1ccd397'"})])})]),
+'170': Object.freeze({via: '185', de: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'", para: "'16962c01df9b616cd3f15faa4bf7f848f4719faa771943aa4fda4393f1ccd397'"}),
 // B1b r1 (P2 do Astra): a 181 troca os CHECKs de origem de festa_vaga_aceites e festa_equipe_convite_eventos; com a 181 PRESENTE os
 // dois sha256 de conjunto de restrições dessas tabelas no postcheck da 175 viram os do postcheck da 181 (dois trechos; as demais
 // provas da 175 continuam as históricas). Sem isso, --conferir-175 e a antecessora da 181 dariam DIVERGENCIA num banco íntegro.
 '175': Object.freeze({via: '181', trechos: Object.freeze([
   Object.freeze({de: "'ce0a9b6b7799aa41250f11228f7942372a28e133e59ac3336c78a606f25cad10'", para: "'29375c09a62767e092ce7ed5414387a9632b75899b3800712af6dab2392d24ce'"}),
   Object.freeze({de: "'5d000204354bbc24d62de92c2ae71ae73bfeee08c84e1468283027b871ba35f6'", para: "'174d900c2bc4828d24521e72cf86763c25dd3b73e9d86db3ec6816d7206d1459'"})])})});
-/** Sucessoras de trecho de um id: uma entrada {via, ...} (125, 175) ou a lista delas, cada uma com a própria via (167: 170 e 182). */
+/** Sucessoras de trecho de um id: uma entrada {via, ...} (125, 170, 175) ou a lista delas, cada uma com a própria via (167: 170, 182 e 185). */
 const sucessorasDeTrecho = tr => (Array.isArray(tr) ? tr : [tr]);
-/** Trechos de uma sucessora de trecho: um par {de, para} (125, cada uma da 167) ou a lista trechos (175); de uma lista, os de todas. */
+/** Trechos de uma sucessora de trecho: um par {de, para} (125, 170 e as duas primeiras da 167) ou a lista trechos (175 e a 185 da 167); de uma lista, os de todas. */
 const trechosDe = tr => (Array.isArray(tr) ? tr.flatMap(trechosDe) : tr.trechos ?? [{de: tr.de, para: tr.para}]);
 /** Postcheck histórico do id com cada trecho trocado pelo da sucessora (ou das sucessoras, numa lista); cada trecho aparece uma única vez. */
 function aplicarTrechos(postcheck, tr, id) {
@@ -1201,7 +1219,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '185']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

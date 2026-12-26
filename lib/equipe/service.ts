@@ -175,7 +175,8 @@ const extremosMudam = (v: { inicio_us?: string; fim_us?: string }, turno: { inic
   || BigInt(v.inicio_us) !== BigInt(turno.inicio.getTime()) * 1000n || BigInt(v.fim_us) !== BigInt(turno.fim.getTime()) * 1000n;
 
 export async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
-  usuarioId: string; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
+  /** null: só a limpeza por prazo (limpeza-prazo.ts), que não tem autor; o banco aceita com a 185. */
+  usuarioId: string | null; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
   await tx.query(`INSERT INTO festa_equipe_eventos(empresa_id,festa_id,vaga_id,prestador_id,tipo,usuario_id,chave_idempotencia,payload_hash,dados,valores)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)`,
   [e.empresaId, e.festaId, e.vagaId ?? null, e.prestadorId ?? null, e.tipo, e.usuarioId, e.chave ?? null, e.payloadHash ?? null,
@@ -334,7 +335,7 @@ async function titularAberto(a: Ambito, vagaId: string) {
 const motivoDaSaida = (t: DesignacaoLinha | null, motivo: string) => t?.removido ? MOTIVO_REMOVIDO : motivo;
 /** Quem teve os dados removidos não volta à escala: a vaga dele não vai para um turno que ainda não terminou. */
 function exigirTitularComDados(t: DesignacaoLinha | null, turno: Intervalo) {
-  exigir(!t?.removido || turno.fim.getTime() <= Date.now(), 'Os dados do titular desta vaga foram removidos a pedido. Troque ou retire o titular antes de mudar o horário.');
+  exigir(!t?.removido || turno.fim.getTime() <= Date.now(), 'Os dados do titular desta vaga foram removidos. Troque ou retire o titular antes de mudar o horário.');
 }
 /**
  * Titular com o cadastro do profissional travado ANTES de ler conflitos (r4, P1 do Astra): mesma ordem do aceite público e da

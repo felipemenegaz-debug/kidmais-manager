@@ -814,7 +814,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       assert.equal(await rastro("Zeca Removível"), 0, "nenhum nome nos eventos nem nos motivos");
       const e = await ler(p.festaId);
       assert.equal(vaga(e, v1).titular?.nome, "Lia Fica Sintética");
-      assert.deepEqual(vaga(e, v1).historico.map((h) => h.motivoFim), ["Texto removido a pedido do profissional.", null]);
+      assert.deepEqual(vaga(e, v1).historico.map((h) => h.motivoFim), ["Texto removido com os dados do profissional.", null]);
       assert.ok(JSON.stringify(e.eventos).includes("Lia Fica Sintética"), "o nome da outra pessoa continua");
       // O cadastro não volta: editar e remover de novo recusam; a lista marca.
       await assert.rejects(naTela(c1, () => eq.comandarPrestador({ acao: "editar", chave: randomUUID(), id: zeca, revisao: 2, tipo: "PESSOA", nome: "Zeca", funcoes: [], ativo: true }, gA.ctx())), erro(409, /já foram removidos/));
@@ -831,7 +831,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       await designar(v6, lia); await designar(v6, bea, "Bea Entrou Sintética cobriu o turno"); await designar(v6, lia, "Voltou para a escala");
       await remover(bea, await visto(bea));
       assert.equal(await rastro("Bea Entrou"), 0);
-      assert.deepEqual(vaga(await ler(p.festaId), v6).historico.map((h) => h.motivoFim).sort(), ["Texto removido a pedido do profissional.", "Texto removido a pedido do profissional.", null].sort());
+      assert.deepEqual(vaga(await ler(p.festaId), v6).historico.map((h) => h.motivoFim).sort(), ["Texto removido com os dados do profissional.", "Texto removido com os dados do profissional.", null].sort());
 
       // Turno dela já terminou, mas a festa não: ainda está escalada.
       const passado = async (id: string, quem: string, antes: string) => {
@@ -873,7 +873,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       // Texto livre escrito depois da remoção não traz o nome de volta.
       await naQ({ acao: "remover_titular", motivo: "Rui Removível Sintético recebeu o pagamento" });
       assert.equal(await rastro("Rui Removível"), 0);
-      assert.deepEqual(vaga(await ler(q.festaId), vq).historico.map((h) => [h.nome, h.motivoFim]), [["Rui Removível Sintético", "Texto removido a pedido do profissional."]]);
+      assert.deepEqual(vaga(await ler(q.festaId), vq).historico.map((h) => [h.nome, h.motivoFim]), [["Rui Removível Sintético", "Texto removido com os dados do profissional."]]);
 
       // Duas trocas na mesma vaga com o mesmo texto: só muda a da pessoa removida.
       const v9 = await nova(), nomes9 = ["Ada Um Sintética", "Cid Dois Sintético", "Dea Três Sintética", "Edu Quatro Sintético"], ids9: string[] = [];
@@ -881,7 +881,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       for (const [n, motivo] of ["", "Cobertura de turno", "Outra saída", "Cobertura de turno"].entries()) await designar(v9, ids9[n], motivo);
       await remover(ids9[1], await visto(ids9[1]));
       const h9 = new Map(vaga(await ler(p.festaId), v9).historico.map((h) => [h.prestadorId, h.motivoFim]));
-      assert.deepEqual(ids9.map((id) => h9.get(id)), ["Texto removido a pedido do profissional.", "Texto removido a pedido do profissional.", "Cobertura de turno", null]);
+      assert.deepEqual(ids9.map((id) => h9.get(id)), ["Texto removido com os dados do profissional.", "Texto removido com os dados do profissional.", "Cobertura de turno", null]);
 
       // Contratação cancelada com texto sobre ela: o motivo sai da escala, da vaga e do evento, que não traz o id dela.
       const zoe = (await novoPrestador({ nome: "Zoe Cancelada Sintética" })).prestadorId, k = await festaFormal(A);
@@ -902,7 +902,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       await cancelarCom(k.contrato, "Zoe Cancelada Sintética ficou doente");
       assert.equal(await rastro("Zoe Cancelada") >= 3, true);
       await remover(zoe, await visto(zoe));
-      const FIXO = "Contratação cancelada. Texto removido a pedido do profissional.";
+      const FIXO = "Contratação cancelada. Texto removido com os dados do profissional.";
       assert.equal(vaga(await ler(k.festaId), vk).historico[0].motivoFim, FIXO);
       assert.equal(vaga(await ler(k.festaId), vl).historico[0].motivoFim, texto, "a escala de outra pessoa, encerrada à mão, não muda");
       assert.equal((await um("SELECT encerrada_motivo AS m FROM festa_vagas WHERE id=$1::uuid", [vl])).m, FIXO, "a vaga foi encerrada pelo cancelamento");
