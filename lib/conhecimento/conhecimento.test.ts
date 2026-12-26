@@ -178,17 +178,19 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "assistentes-externos": { versao: 2, sha256: "c3dd39339b422dbfe8eebe4ba32810dc890eff95e5fa0f9823f3408f032cfbe6", em: "2026-11-06" },
   // 17/12/2026 (Felipe: "Aprovo."): artigo novo da área da família, com o link único do cliente.
   "area-da-familia": { versao: 1, sha256: "4e71796cdc65888b2e4c362b6f05243f03a7dbe0de800fed21c576d5e340f858", em: "2026-12-17" },
-  "agenda-do-dia": { versao: 1, sha256: "8781baaf336afca70fb79d4c421707a1abfb9a5eb590020e329ad0406fd92c24", em: "2026-11-02" },
-  "contas-a-receber": { versao: 1, sha256: "2f103e22ed0937d299bb349ddc89f6bc56468bd0943a54f578d15aba174b13b0", em: "2026-11-02" },
+  // 25/12/2026 (Felipe: "Aprovo os 7"): nomes de menu e de tela atuais em 7 artigos (Resultados, Pedidos e contatos,
+  // Site do buffet, Acompanhamento, Meta, IA e créditos), iA.Fest no lugar de KidMais e o Pix reconhecido pelo Asaas.
+  "agenda-do-dia": { versao: 2, sha256: "f67ad3067be3ac3dd72ac9e708600f0a28abfacbbccfb618f7731e0cc4100161", em: "2026-12-25" },
+  "contas-a-receber": { versao: 2, sha256: "b9ea6c193496776f1954444aaeb4fad594b2b10948f5dfb8ebafea5b07ba55dc", em: "2026-12-25" },
   "agenda-e-horarios": { versao: 1, sha256: "5cfaf2463b32d7e9b34fb1a76185df8dcdccbf4d775c991d9d54f60f570a0ef4", em: "2026-11-02" },
   "assinatura-e-plano": { versao: 5, sha256: "da89cba2c671cc216731c1a111ad45652a73d83216a3f91b07b9d639c46de649", em: "2026-11-09" },
   "atendimento-whatsapp": { versao: 2, sha256: "25787ce3018d192c333cbb9680a0b0ae26a87cf10b6ef8aea27b98965ea7d193", em: "2026-11-07" },
   // 09/11/2026: v2 de production (vídeo do lote 2), trazida pelo back-merge de 12/11; staging não tinha mudado o texto.
   clientes: { versao: 2, sha256: "0a47f8e84d84104980cec6339e23c10d2b1983ac8928a53db86e447862332137", em: "2026-11-09" },
-  "conectar-whatsapp": { versao: 2, sha256: "e429c240934432806184b18d80f411036c0bfd48ada15be07cb632b80c70c0b3", em: "2026-11-07" },
+  "conectar-whatsapp": { versao: 3, sha256: "d3246dafadfd90741c4bd8ae55a7db733ad544c0fbcec150c7a527fb74a02df1", em: "2026-12-25" },
   "contas-a-pagar-e-caixa": { versao: 1, sha256: "257f4e9a6567c48cbb39798bae4b31a9c0963289e2a8511a04322d36c954700f", em: "2026-11-02" },
   convites: { versao: 1, sha256: "b67f5d6eaa5445f9b48df2745815956c5334e9f1a0401b02f96435a9b5580008", em: "2026-11-02" },
-  "creditos-de-ia": { versao: 1, sha256: "39a0fd9c10dd74e7d28da156dee574fdb2fa75c001b3821a1b8928850199aae6", em: "2026-11-02" },
+  "creditos-de-ia": { versao: 2, sha256: "8bb41c92fed519895214b2cd03065fd3838c36477974dfd6b69f97d3c77535fd", em: "2026-12-25" },
   dashboard: { versao: 1, sha256: "f1d5b9ad60e45e5f54d5a62beb1b36b4824f765c223ff94c38537be1256d80cb", em: "2026-11-02" },
   // 11/11/2026 (Felipe: "Aprovo os dois"): back-merge de production — texto de staging com o vídeo novo do lote 2 no topo;
   // o vídeo do piloto continua no meio do artigo.
@@ -196,17 +198,17 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "fechamento-de-festa": { versao: 5, sha256: "d1fd27dca0923564c49bfbd80685efc08ed6f31f57f107227e93008f25b8b5ec", em: "2026-12-07" },
   festas: { versao: 4, sha256: "14a96be857a47b179723a3c256e4d07478ce136511560bced41162c197674ee3", em: "2026-11-09" },
   // 07/12/2026 (Felipe: "Aprovo as duas"): mesmo texto do plano automático na assinatura.
-  "financeiro-recebimentos": { versao: 4, sha256: "deb1469e7538945e1af9e5c174de940ac4686edb9d3b8819f6b3b7fc7c622cb3", em: "2026-12-07" },
+  "financeiro-recebimentos": { versao: 5, sha256: "2700c118131f7b4cabc4e8babb669fee1413953e4c8212f676b0c54749342232", em: "2026-12-25" },
   // 08/12/2026 (Felipe: "Sim, aprovar artigos"): a tela virou Documentos, com o contrato do buffet no topo.
   // 08/12/2026 (Felipe: "Sim, ajustar o texto"): consequência de Deixar de usar e o botão Corrigir a última versão.
   // 09/12/2026 (Felipe: "Aprovo o texto"): a tela sem a demonstração com dados fictícios quando a importação não está liberada.
   "importar-documentos": { versao: 5, sha256: "790b44f16d27600909b9de3870fa0b4b34f97766bf3bbf776d81c6d7b127aedd", em: "2026-12-09" },
-  marketing: { versao: 1, sha256: "2e3d5885d48b805181afc4a5e7982d4eeaae6e326b6017b5361f4ad39a9eece5", em: "2026-11-02" },
+  marketing: { versao: 2, sha256: "065bbba6ac1074b369a82e0b37943176f491b9497a745681a7b7f22d165b1a93", em: "2026-12-25" },
   // 11/11/2026 (Felipe: "Aprovo os dois"): back-merge de production — texto de staging com o vídeo do lote 2 e os dois
   // trechos da v3 de production (assumir a administração; telefone ou WhatsApp em Contatos).
   "perfil-da-empresa": { versao: 4, sha256: "ab7c7829a4d0d59580c0658d9820f5872506d5d7de3024d1894aed17d189d7f9", em: "2026-11-11" },
   "perfil-e-senha": { versao: 2, sha256: "e1711f27fd0a91d9b4833589978a153f01c2f45b3cde30a815b9b35c0ec31639", em: "2026-11-07" },
-  "primeiros-passos": { versao: 5, sha256: "1f556d22f3bb1ac4a36049baa67d4c05d93651b05f318d3488e08d10ed56fac9", em: "2026-11-09" },
+  "primeiros-passos": { versao: 6, sha256: "4682c248a18807d696e04f170db3926208c0b190b343e4ffff15c3f70b583933", em: "2026-12-25" },
   "privacidade-e-exportacao": { versao: 1, sha256: "0a830cf0c2d5695b6060e2d7d3fc81f8d634b72424ead9e9f16f3eb43ba0934c", em: "2026-11-02" },
   "usuarios-e-acessos": { versao: 2, sha256: "959bd87ed706170f99f60a546149370ed91c6f00dc199917eb3ba59df0515852", em: "2026-11-07" },
   // 07/11/2026: rótulo do botão "Aprovar e assinar pelo buffet"; Felipe: "pode fazer todos."

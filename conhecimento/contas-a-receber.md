@@ -1,6 +1,6 @@
 # Contas a receber
 
-## Onde ver no KidMais
+## Onde ver no iA.Fest
 
 O detalhamento fica em Financeiro, Contas a receber. Ali aparecem as parcelas por cliente, vencimento e situação.
 
@@ -10,4 +10,4 @@ A posição atual: quanto está em aberto, quanto está vencido (até 30 dias, d
 
 ## Limites
 
-O resumo não traz clientes, parcelas individuais, histórico nem comparação entre períodos. Para cobrar ou dar baixa, use as telas do Financeiro no KidMais.
+O resumo não traz clientes, parcelas individuais, histórico nem comparação entre períodos. Para cobrar ou dar baixa, use as telas do Financeiro no iA.Fest.

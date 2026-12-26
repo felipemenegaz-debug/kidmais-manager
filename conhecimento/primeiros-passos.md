@@ -35,8 +35,8 @@ Você também encontra o atalho em [Ajuda e suporte](/admin/ajuda). Nada dessa l
 
 O WhatsApp não aparece na lista de Primeiros passos, mas pode ser conectado depois do básico:
 
-1. Abra [WhatsApp](/admin/configuracoes/whatsapp), no grupo Configurações do menu.
-2. Clique em **Conectar WhatsApp Business** e siga o passo a passo da Meta.
+1. Abra **Meta**, no grupo Configurações do menu.
+2. Em **Conectar WhatsApp Business**, siga o passo a passo da tela. Veja o artigo Conectar o WhatsApp da empresa.
 
 Se a tela disser que a conexão ainda não está disponível, fale com o suporte. Esse recurso depende de liberação para a sua empresa.
 
