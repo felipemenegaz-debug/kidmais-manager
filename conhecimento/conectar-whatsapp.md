@@ -2,7 +2,7 @@
 
 ## Onde fica
 
-Abra Configurações e escolha **WhatsApp**, ou vá direto para [WhatsApp](/admin/configuracoes/whatsapp). No topo aparece a situação atual, por exemplo **Não conectado**, **Aguardando conclusão na Meta** ou **Conectado**.
+Abra Configurações e escolha **Meta**, ou vá direto para [Meta](/admin/configuracoes/meta). No bloco **WhatsApp Business** aparece a situação atual, por exemplo **Não conectado**, **Aguardando conclusão na Meta** ou **Conectado**.
 
 Se você não vê essa opção no menu, peça a quem tem acesso de Gestão na empresa.
 
