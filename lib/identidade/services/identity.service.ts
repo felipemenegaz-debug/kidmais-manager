@@ -29,6 +29,7 @@ import {
   desfazerTroca,
   registrarEnvioOtp,
   registrarTentativaInvalida,
+  temCodigoMaisNovo,
   trocarDesafio,
   usoDeCodigosDoCliente,
   type ValidacaoIdentidadeCanal,
@@ -431,12 +432,12 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     const dados = { clienteId: cliente.id, finalidade, canal, codigoHash, codigoExpiraEm: expiraEm };
     let validacao: ValidacaoIdentidadeRecord;
     if (troca) {
-      const trocada = await trocarDesafio(troca.origemId, dados, customDb);
+      const trocada = await trocarDesafio(troca.origemId, dados);
       if (!trocada) throw pedidoSuperado();
       validacao = trocada;
       registrarReservaEmail(troca.motivo);
     } else {
-      const aberto = await abrirDesafio({ ...dados, maxTentativas, maxEnvios }, LIMITES_POR_CLIENTE, customDb);
+      const aberto = await abrirDesafio({ ...dados, maxTentativas, maxEnvios }, LIMITES_POR_CLIENTE);
       if (typeof aberto === "string") {
         throw new IdentityServiceError(
           "LIMITE_ENVIOS_OTP",
@@ -568,6 +569,8 @@ export function criarIdentityService(options: IdentityServiceOptions) {
         404,
       );
     }
+    // Cadastro mesclado depois do pedido: a troca entraria na conta de outro cliente. A pessoa pede um código novo.
+    if (cliente.id !== validacao.clienteId) throw indisponivel();
     const email = emailDeReserva(cliente, reservaEmail);
     if (!email) throw indisponivel();
     if (validacao.envios >= validacao.maxEnvios) {
@@ -585,7 +588,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     } catch (error) {
       // P2 do Astra (12/11): se o e-mail falha, o código do WhatsApp volta a valer (mesmo id, mesmo acesso da tela).
       const novoId = desafioDaFalha(error);
-      if (novoId) await desfazerTroca({ clienteId: cliente.id, origemId: validacao.id, novoId }, customDb).catch(() => null);
+      if (novoId) await desfazerTroca({ clienteId: cliente.id, origemId: validacao.id, novoId }).catch(() => null);
       throw error;
     }
     return { ...desafioPublico(emitido, "EMAIL", email), reserva: "PEDIDO_CLIENTE" };
@@ -608,7 +611,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     }
 
     // O erro que gasta tentativa é DEVOLVIDO, não lançado: a contagem precisa do COMMIT.
-    const resultado = await comTravaDoCliente(alvo.clienteId, customDb, (tx) => conferirCodigo(input, tx));
+    const resultado = await comTravaDoCliente(alvo.clienteId, (tx) => conferirCodigo(input, tx));
     if (resultado instanceof IdentityServiceError) throw resultado;
     return resultado;
   }
@@ -624,6 +627,7 @@ export function criarIdentityService(options: IdentityServiceOptions) {
     }
 
     assertValidacaoPendente(validacao);
+    if (await temCodigoMaisNovo(validacao.id, tx)) throw pedidoSuperado();
 
     if (
       !validacao.codigoHash ||

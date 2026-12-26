@@ -81,7 +81,8 @@ function montar(opcoes: {
       validacoes.set(id, registro);
       return { ...registro };
     },
-    comTravaDoCliente: async (_clienteId: string, db: any, work: any) => work(db),
+    comTravaDoCliente: async (_clienteId: string, work: any) => work(undefined),
+    temCodigoMaisNovo: async () => false,
     usoDeCodigosDoCliente: async (clienteId: string) => {
       const emissoes = new Map<string, number>();
       for (const v of validacoes.values()) if (v.clienteId === clienteId) emissoes.set(v.criadoEm + v.finalidade, Math.max(emissoes.get(v.criadoEm + v.finalidade) ?? 0, v.tentativas));
@@ -96,9 +97,10 @@ function montar(opcoes: {
       return repos.criarDesafioIdentidade(input);
     },
     trocarDesafio: async (origemId: string, input: any): Promise<any> => {
-      const origem = await repos.cancelarValidacaoPendente(origemId);
-      if (!origem) return null;
+      const origem = validacoes.get(origemId);
+      if (!origem || origem.status !== "PENDENTE" || origem.envios >= origem.maxEnvios) return null;
       const { finalidade, tentativas, envios, maxTentativas, maxEnvios, criadoEm } = origem;
+      Object.assign(origem, { status: "CANCELADA", envios: envios + 1 });
       return repos.criarDesafioIdentidade({ ...input, finalidade, tentativas, envios, maxTentativas, maxEnvios, criadoEm });
     },
     desfazerTroca: async (troca: any): Promise<any> =>

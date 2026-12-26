@@ -3,17 +3,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
-import { carregar, cenario, cpfValido, executor, id, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
+import { carregar, cenario, cpfValido, executor, id, poolDescartavel, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
 
 /**
  * Tetos por cliente do código de identidade (25/12/2026), no PostgreSQL DESCARTÁVEL e sem migration. Antes, cada desafio
  * novo devolvia 5 tentativas e nada somava os desafios do mesmo cliente: bastava trocar de origem e pedir outro código.
- * As corridas usam o pool, como nas rotas reais; os testes de uma conexão só rodam em autocommit. Nenhum envio real.
+ * Tudo usa o pool, como nas rotas reais; onde o teste passa `executor(a)`, prova que a trava não depende dele. Nenhum envio real.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const pular = () => ({ skip: !opt(), timeout: 300_000 });
 let a: Client;
 let c: Cenario;
+let restaurarPool = () => {};
 
 type Servicos = typeof import("./services/index.ts");
 type Envio = { canal: string; codigo: string; validacaoId: string };
@@ -55,8 +56,9 @@ test.before(async () => {
   if (!opt()) return;
   a = await conectarDescartavel();
   c = await cenario(a, 0);
+  restaurarPool = poolDescartavel(() => conectarDescartavel({ travar: false }));
 });
-test.after(async () => { if (a) await encerrarDescartavel(a); });
+test.after(async () => { restaurarPool(); if (a) await encerrarDescartavel(a); });
 
 test("1. código novo cancela o anterior: só o último recebido vale", pular(), async () => {
   const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados), db = executor(a);
@@ -115,16 +117,6 @@ test("5. no teto, a troca para o e-mail do último código continua funcionando"
   assert.ok((await s.confirmarCodigo({ validacaoId: d.validacaoId, codigo: enviados[6].codigo }, db)).provaToken);
 });
 
-/** O executor das rotas: sem customDb, cada transação e cada consulta solta usam a própria conexão. */
-function comPool() {
-  const g = globalThis as { __kidmaisPgPool?: unknown }, anterior = g.__kidmaisPgPool;
-  const connect = async () => {
-    const k = await conectarDescartavel({ travar: false });
-    return { query: (sql: string, v?: unknown[]) => k.query(sql, v), release: () => { void k.end().catch(() => undefined); } };
-  };
-  g.__kidmaisPgPool = { connect, query: async (sql: string, v?: unknown[]) => { const k = await connect(); try { return await k.query(sql, v); } finally { k.release(); } } };
-  return () => { g.__kidmaisPgPool = anterior; };
-}
 /** Faz o envio em curso parecer antigo (processo caiu no meio): o gatilho de atualizado_em é pulado só nesta conexão. */
 async function vencerEnvioEmCurso(clienteId: string) {
   await a.query("SET session_replication_role = replica");
@@ -134,30 +126,36 @@ async function vencerEnvioEmCurso(clienteId: string) {
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 for (const previos of [0, 5]) test(`6. corrida REAL com ${previos} emissões na hora: 12 pedidos juntos dão UM código, e é o entregue que vale`, pular(), async () => {
-  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados, () => espera(300));
-  const restaurar = comPool();
-  try {
-    for (let i = 0; i < previos; i++) await s.iniciarDesafio(pedido(cpf));
-    const r = await Promise.allSettled(Array.from({ length: 12 }, () => s.iniciarDesafio(pedido(cpf))));
-    const aceitos = r.flatMap((x) => (x.status === "fulfilled" ? [x.value] : []));
-    for (const x of r) if (x.status === "rejected") comCodigo("LIMITE_ENVIOS_OTP", 429)(x.reason);
-    assert.equal(aceitos.length, 1, "exatamente um vencedor");
-    assert.equal(enviados.length, previos + 1);
-    assert.equal((await situacao(clienteId)).filter((x) => x === "PENDENTE").length, 1);
-    const entregue = enviados.at(-1)!;
-    assert.equal(entregue.validacaoId, aceitos[0].validacaoId);
-    assert.ok((await s.confirmarCodigo({ validacaoId: aceitos[0].validacaoId, codigo: entregue.codigo })).provaToken);
-  } finally { restaurar(); }
+  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [];
+  // Barreira: o primeiro envio só termina depois que os outros 11 pedidos já foram respondidos.
+  let soltar = () => {}, barreira = Promise.resolve();
+  const s = servico(enviados, () => barreira);
+  for (let i = 0; i < previos; i++) await s.iniciarDesafio(pedido(cpf));
+  barreira = new Promise<void>((r) => { soltar = r; });
+  let recusados = 0;
+  const pedidos = Array.from({ length: 12 }, () => s.iniciarDesafio(pedido(cpf)).catch((e) => {
+    if (++recusados === 11) soltar();
+    throw e;
+  }));
+  const limite = setTimeout(() => soltar(), 60_000);
+  const r = await Promise.allSettled(pedidos);
+  clearTimeout(limite);
+  const aceitos = r.flatMap((x) => (x.status === "fulfilled" ? [x.value] : []));
+  for (const x of r) if (x.status === "rejected") comCodigo("LIMITE_ENVIOS_OTP", 429)(x.reason);
+  assert.equal(aceitos.length, 1, "exatamente um vencedor");
+  assert.equal(enviados.length, previos + 1);
+  assert.equal((await situacao(clienteId)).filter((x) => x === "PENDENTE").length, 1);
+  const entregue = enviados.at(-1)!;
+  assert.equal(entregue.validacaoId, aceitos[0].validacaoId);
+  assert.ok((await s.confirmarCodigo({ validacaoId: aceitos[0].validacaoId, codigo: entregue.codigo })).provaToken);
 });
 
 test("7. no teto, pedidos simultâneos recusados preservam o código que o cliente já tem", pular(), async () => {
-  const { cpf } = await cliente(), enviados: Envio[] = [], s = servico(enviados), restaurar = comPool();
-  try {
-    for (let i = 0; i < 6; i++) await s.iniciarDesafio(pedido(cpf));
-    const r = await Promise.allSettled(Array.from({ length: 6 }, () => s.iniciarDesafio(pedido(cpf))));
-    assert.ok(r.every((x) => x.status === "rejected"));
-    assert.ok((await s.confirmarCodigo({ validacaoId: enviados[5].validacaoId, codigo: enviados[5].codigo })).provaToken);
-  } finally { restaurar(); }
+  const { cpf } = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  for (let i = 0; i < 6; i++) await s.iniciarDesafio(pedido(cpf));
+  const r = await Promise.allSettled(Array.from({ length: 6 }, () => s.iniciarDesafio(pedido(cpf))));
+  assert.ok(r.every((x) => x.status === "rejected"));
+  assert.ok((await s.confirmarCodigo({ validacaoId: enviados[5].validacaoId, codigo: enviados[5].codigo })).provaToken);
 });
 
 test("8. a troca automática para o e-mail é a mesma emissão: seis pedidos com o WhatsApp fora cabem na hora", pular(), async () => {
@@ -170,21 +168,19 @@ test("8. a troca automática para o e-mail é a mesma emissão: seis pedidos com
 });
 
 test("9. os 15 erros do dia valem na confirmação, somando fechamento e contrato, também em pedidos simultâneos", pular(), async () => {
-  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados), restaurar = comPool();
-  try {
-    for (const erros of [5, 5, 4]) {
-      const { validacaoId } = await s.iniciarDesafio(pedido(cpf));
-      for (let i = 0; i < erros; i++) await assert.rejects(s.confirmarCodigo({ validacaoId, codigo: codigoErrado(enviados.at(-1)!.codigo) }));
-    }
-    const fechamento = enviados.at(-1)!;
-    await s.iniciarDesafio({ ...pedido(cpf), finalidade: "CONTRATO_ACEITE" });
-    const contrato = enviados.at(-1)!;
-    const r = await Promise.allSettled([fechamento, contrato, contrato, contrato].map((e) => s.confirmarCodigo({ validacaoId: e.validacaoId, codigo: codigoErrado(e.codigo) })));
-    for (const x of r) comCodigo("CODIGO_BLOQUEADO", 429)((x as PromiseRejectedResult).reason);
-    const soma = await a.query<{ n: number }>("SELECT sum(tentativas)::int AS n FROM validacoes_identidade_cliente WHERE cliente_id = $1::uuid", [clienteId]);
-    assert.equal(soma.rows[0].n, 15, "nenhum palpite além do teto foi avaliado");
-    await assert.rejects(s.confirmarCodigo({ validacaoId: contrato.validacaoId, codigo: contrato.codigo }), comCodigo("CODIGO_BLOQUEADO", 429));
-  } finally { restaurar(); }
+  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  for (const erros of [5, 5, 4]) {
+    const { validacaoId } = await s.iniciarDesafio(pedido(cpf));
+    for (let i = 0; i < erros; i++) await assert.rejects(s.confirmarCodigo({ validacaoId, codigo: codigoErrado(enviados.at(-1)!.codigo) }));
+  }
+  const fechamento = enviados.at(-1)!;
+  await s.iniciarDesafio({ ...pedido(cpf), finalidade: "CONTRATO_ACEITE" });
+  const contrato = enviados.at(-1)!;
+  const r = await Promise.allSettled([fechamento, contrato, contrato, contrato].map((e) => s.confirmarCodigo({ validacaoId: e.validacaoId, codigo: codigoErrado(e.codigo) })));
+  for (const x of r) comCodigo("CODIGO_BLOQUEADO", 429)((x as PromiseRejectedResult).reason);
+  const soma = await a.query<{ n: number }>("SELECT sum(tentativas)::int AS n FROM validacoes_identidade_cliente WHERE cliente_id = $1::uuid", [clienteId]);
+  assert.equal(soma.rows[0].n, 15, "nenhum palpite além do teto foi avaliado");
+  await assert.rejects(s.confirmarCodigo({ validacaoId: contrato.validacaoId, codigo: contrato.codigo }), comCodigo("CODIGO_BLOQUEADO", 429));
 });
 
 test("10. a troca de canal não repete os erros no total do dia", pular(), async () => {
@@ -239,4 +235,99 @@ test("13. envio que demorou além do prazo perde para o pedido mais novo: recusa
     assert.ok(!enviados.some((x) => x.canal === "EMAIL"));
     assert.ok((await normal.confirmarCodigo({ validacaoId: novo, codigo: e.codigo }, db)).provaToken);
   }
+});
+
+test("14. erro no fim da validade ainda conta até completar 24 horas dele, e não do pedido do código", pular(), async () => {
+  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  for (let d = 0; d < 3; d++) {
+    const { validacaoId } = await s.iniciarDesafio(pedido(cpf));
+    for (let i = 0; i < 5; i++) await assert.rejects(s.confirmarCodigo({ validacaoId, codigo: codigoErrado(enviados[d].codigo) }));
+  }
+  await envelhecer(clienteId, "24 hours 1 minute");
+  await assert.rejects(s.iniciarDesafio(pedido(cpf)), comCodigo("LIMITE_ENVIOS_OTP", 429));
+  await envelhecer(clienteId, "1 hour");
+  assert.ok((await s.iniciarDesafio(pedido(cpf))).validacaoId);
+});
+
+test("15. dois códigos pendentes de antes da mudança: só o mais novo confirma ou troca de canal, também depois de usado", pular(), async () => {
+  const { cpf } = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  const d1 = await s.iniciarDesafio(pedido(cpf)), d2 = await s.iniciarDesafio(pedido(cpf));
+  await a.query("UPDATE validacoes_identidade_cliente SET status = 'PENDENTE' WHERE id = $1::uuid", [d1.validacaoId]);
+  await espera(20);
+  const antigoNaoVale = async () => {
+    await assert.rejects(s.confirmarCodigo({ validacaoId: d1.validacaoId, codigo: enviados[0].codigo }), comCodigo("VALIDACAO_NAO_PENDENTE", 409));
+    await assert.rejects(s.receberCodigoPorEmail(d1.validacaoId), comCodigo("VALIDACAO_NAO_PENDENTE", 409));
+  };
+  await antigoNaoVale();
+  assert.ok((await s.confirmarCodigo({ validacaoId: d2.validacaoId, codigo: enviados[1].codigo })).provaToken);
+  await antigoNaoVale();
+  assert.equal(enviados.length, 2);
+});
+
+test("16. troca gravada pela versão anterior (e-mail com hora própria) conta como um pedido só, sem perder os erros", pular(), async () => {
+  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  for (let i = 0; i < 5; i++) {
+    const w = await s.iniciarDesafio(pedido(cpf));
+    await assert.rejects(s.confirmarCodigo({ validacaoId: w.validacaoId, codigo: codigoErrado(enviados.at(-1)!.codigo) }));
+    await espera(20);
+    const e = await s.receberCodigoPorEmail(w.validacaoId);
+    await a.query("UPDATE validacoes_identidade_cliente SET criado_em = criado_em + interval '1 millisecond' WHERE id = $1::uuid", [e.validacaoId]);
+  }
+  const repo = carregar<typeof import("./repositories/identidade.repository.ts")>("lib/identidade/repositories/identidade.repository.ts");
+  assert.deepEqual(await repo.usoDeCodigosDoCliente(clienteId, executor(a)), { hora: 5, dia: 5, erros: 5 });
+  await s.iniciarDesafio(pedido(cpf));
+  await assert.rejects(s.iniciarDesafio(pedido(cpf)), comCodigo("LIMITE_ENVIOS_OTP", 429));
+});
+
+test("17. cadastro mesclado entre o pedido e a troca: a troca é recusada e o código do cadastro principal segue o único dele", pular(), async () => {
+  const velho = await cliente(), principal = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  const w = await s.iniciarDesafio(pedido(velho.cpf));
+  const p = await s.iniciarDesafio(pedido(principal.cpf));
+  await a.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [velho.clienteId, principal.clienteId]);
+  await espera(20);
+  await assert.rejects(s.receberCodigoPorEmail(w.validacaoId), comCodigo("RESERVA_EMAIL_INDISPONIVEL", 409));
+  const repo = carregar<typeof import("./repositories/identidade.repository.ts")>("lib/identidade/repositories/identidade.repository.ts");
+  const outro = { clienteId: principal.clienteId, finalidade: "FECHAMENTO_PUBLICO" as const, canal: "EMAIL" as const, codigoHash: "x".repeat(64), codigoExpiraEm: new Date(Date.now() + 60_000).toISOString() };
+  assert.equal(await repo.trocarDesafio(w.validacaoId, outro), null, "a gravação também exige o mesmo cliente");
+  assert.deepEqual(await situacao(principal.clienteId), ["PENDENTE"]);
+  assert.ok((await s.confirmarCodigo({ validacaoId: p.validacaoId, codigo: enviados[1].codigo })).provaToken);
+});
+
+test("18. transação aberta de quem chama: a trava já caiu durante o envio e o rollback não desfaz a contagem", pular(), async () => {
+  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [];
+  let livre: boolean | undefined;
+  const obs = await conectarDescartavel({ travar: false });
+  const s = servico(enviados, async () => {
+    livre = (await obs.query<{ ok: boolean }>("SELECT pg_try_advisory_xact_lock(hashtextextended('kidmais:codigo-identidade:' || $1::text, 0)) AS ok", [clienteId])).rows[0].ok;
+  });
+  try {
+    await a.query("BEGIN");
+    try { await s.iniciarDesafio(pedido(cpf), executor(a)); } finally { await a.query("ROLLBACK"); }
+  } finally { await obs.end(); }
+  assert.equal(livre, true);
+  assert.deepEqual(await situacao(clienteId), ["PENDENTE"]);
+});
+
+test("19. o prazo do envio em curso começa na gravação, não no início de uma transação que esperou", pular(), async () => {
+  const { clienteId } = await cliente();
+  const repo = carregar<typeof import("./repositories/identidade.repository.ts")>("lib/identidade/repositories/identidade.repository.ts");
+  await a.query("BEGIN");
+  try {
+    await a.query("SELECT pg_sleep(0.5)");
+    await repo.criarDesafioIdentidade({ clienteId, canal: "WHATSAPP", codigoHash: "x".repeat(64), codigoExpiraEm: new Date(Date.now() + 60_000).toISOString() }, executor(a));
+    const r = await a.query<{ ok: boolean }>("SELECT atualizado_em >= now() + interval '0.5 seconds' AS ok FROM validacoes_identidade_cliente WHERE cliente_id = $1::uuid", [clienteId]);
+    assert.equal(r.rows[0].ok, true);
+  } finally { await a.query("ROLLBACK"); }
+});
+
+test("20. e-mail com resultado incerto gasta o envio: a repetição para no teto e o código do WhatsApp segue valendo", pular(), async () => {
+  const { cpf } = await cliente(), enviados: Envio[] = [];
+  let tentativas = 0;
+  const s = servico(enviados, async (canal) => { if (canal === "EMAIL") { tentativas++; throw new Error("tempo esgotado sintético"); } });
+  const w = await s.iniciarDesafio(pedido(cpf));
+  await espera(20);
+  for (let i = 0; i < 2; i++) await assert.rejects(s.receberCodigoPorEmail(w.validacaoId), comCodigo("FALHA_ENVIO_OTP", 503));
+  for (let i = 0; i < 2; i++) await assert.rejects(s.receberCodigoPorEmail(w.validacaoId), comCodigo("LIMITE_ENVIOS_OTP", 429));
+  assert.equal(tentativas, 2);
+  assert.ok((await s.confirmarCodigo({ validacaoId: w.validacaoId, codigo: enviados[0].codigo })).provaToken);
 });
