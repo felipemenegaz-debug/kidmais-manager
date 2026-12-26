@@ -364,6 +364,19 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272"
+    },
+    {
+      "arquivo": "app-do-freelancer.md",
+      "id": "app-do-freelancer",
+      "titulo": "Aplicativo do freelancer",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "52f7156c3d40716c300d737efe62ef176bbccc0efa69d715abf41dec4c3b282f"
     }
   ]
 }
