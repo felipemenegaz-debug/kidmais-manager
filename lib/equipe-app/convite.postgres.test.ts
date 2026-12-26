@@ -71,6 +71,7 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     const cv = usar<Conv>("lib/equipe/convites.ts"), pub = usar<Pub>("lib/equipe/convites-publico.ts"), eq = usar<Eq>("lib/equipe/service.ts");
     const planos = usar<Planos>("lib/assinatura/limites-usuarios.ts"), conta = usar<Conta>("lib/equipe-app/conta.ts"), painel = usar<Painel>("lib/equipe-app/painel.ts");
     const app = usar<App>("lib/equipe-app/convite.ts"), noite = usar<Noite>("lib/equipe/menor-noturno.ts");
+    const leitura = usar<{ consultarApp(token: string): Promise<{ dados: { convites: Array<{ id: string; cheia?: true }>; espera: Array<{ id: string }> } }> }>("lib/equipe-app/leitura.ts");
     const { versaoVigente } = usar<{ versaoVigente(d: string): { versao: string } }>("lib/cadastro/documentos-legais.ts"), { TERMOS_APP_VERSAO } = usar<{ TERMOS_APP_VERSAO: string }>("lib/equipe-app/textos.ts");
     const emTx = porTransacao(c3);
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
@@ -655,13 +656,55 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     const oEva = doConvite(chDia, eva).ofertaId, oFabio = doConvite(chDia, fabio).ofertaId;
     const vistoEva = await peloApp({ acao: "ver", ofertaId: oEva }, tokenEva);
     assert.equal(vistoEva.situacao, "ABERTA", JSON.stringify(vistoEva)); assert.equal(vistoEva.chamada, true, JSON.stringify(vistoEva)); assert.equal(vistoEva.cheia, false);
+    // B2b-3: a lista do app acompanha o link. Com a vaga livre, o convite do Fábio está entre os para responder, sem aviso de espera.
+    const listaDo = async (token: string) => (await naTela(c1, () => leitura.consultarApp(token))).dados;
+    assert.deepEqual((await listaDo(tokenFabio)).convites.filter((c) => c.id === oFabio).map((c) => c.cheia ?? false), [false]);
     assert.equal((await peloApp({ acao: "aceitar", ofertaId: oEva, termos: vistoEva.termos }, tokenEva)).situacao, "ACEITA");
     assert.deepEqual(await um("SELECT origem, vaga_id::text AS vaga FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [oEva]), { origem: "SESSAO_APP", vaga: vDG });
+    // Vaga âncora ocupada pela Eva (achado do teste em staging, 26/12/2026): o convite aberto do Fábio continua na lista, marcado
+    // como cheio, em vez de sumir.
+    assert.deepEqual((await listaDo(tokenFabio)).convites.filter((c) => c.id === oFabio).map((c) => c.cheia ?? false), [true], "chamada cheia continua no app");
     const vistoFabio = await peloApp({ acao: "ver", ofertaId: oFabio }, tokenFabio);
     assert.equal(vistoFabio.cheia, true, JSON.stringify(vistoFabio));
     assert.equal((await peloApp({ acao: "aceitar", ofertaId: oFabio, termos: vistoFabio.termos }, tokenFabio)).situacao, "ESPERA");
     assert.deepEqual(await um("SELECT origem, usuario_id FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_EM_ESPERA'", [oFabio]), { origem: "SESSAO_APP", usuario_id: null });
     assert.equal((await peloApp({ acao: "ver", ofertaId: oFabio }, tokenFabio)).situacao, "ESPERA");
+    {
+      const dF = await listaDo(tokenFabio);
+      assert.ok(!dF.convites.some((c) => c.id === oFabio), "depois do aceite sai dos para responder");
+      assert.deepEqual(dF.espera.map((c) => c.id), [oFabio], "e vai para a lista de espera");
+    }
+    // B2b-3, mais casos da lista: (1) chamada de duas vagas com a âncora ocupada e outra livre aparece sem aviso de espera; (2) quem
+    // já foi escalado, depois do convite, numa vaga do mesmo turno some da lista, como o link (que encerra o convite); (3) convite
+    // individual com a vaga ocupada continua fora. As escalas entram direto no banco: o teste não depende de o serviço revogar.
+    {
+      const hugo = await prestador("Hugo Adulto Sintético"), ivo = await prestador("Ivo Adulto Sintético"), gil = await prestador("Gil Titular Sintético");
+      const tokenIvo = await contaDoApp(ivo, "Ivo Adulto Sintético", "1990-02-02");
+      const fX = await festaFormal(A);
+      const vx1 = await novaVaga(fX, "09:00", "13:00"), vx2 = await novaVaga(fX, "09:00", "13:00");
+      const chX = await chamar(fX, vx1, [hugo, ivo]);
+      const oIvo = doConvite(chX, ivo).ofertaId;
+      assert.equal((await aceitarPeloLink(doConvite(chX, hugo).segredo!)).situacao, "ACEITA");
+      const ocupada = (await um("SELECT vaga_id::text AS v FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [doConvite(chX, hugo).ofertaId])).v as string;
+      const livre = ocupada === vx1 ? vx2 : vx1;
+      assert.deepEqual((await listaDo(tokenIvo)).convites.filter((c) => c.id === oIvo).map((c) => c.cheia ?? false), [false], "ainda há vaga: sem aviso de espera");
+      const escalarDireto = (ofertaId: string, vagaId: string, prestadorId: string) => emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por,inicio_vigencia)
+          SELECT o.empresa_id,$2::uuid,$3::uuid,o.valor_centavos,false,o.criado_por,clock_timestamp() FROM festa_vaga_ofertas o WHERE o.id=$1::uuid`, [ofertaId, vagaId, prestadorId]);
+      });
+      // (3) Individual: vaga nova, convite para o Ivo e titular gravado direto; a lista não mostra.
+      const vx3 = await novaVaga(fX, "15:00", "18:00");
+      const oInd = await oferta(fX, vx3, await reservaAprovada(fX, vx3, ivo));
+      assert.deepEqual((await listaDo(tokenIvo)).convites.filter((c) => c.id === oInd.ofertaId).map((c) => c.cheia ?? false), [false], "individual com a vaga livre aparece");
+      await escalarDireto(oInd.ofertaId, vx3, gil);
+      assert.ok(!(await listaDo(tokenIvo)).convites.some((c) => c.id === oInd.ofertaId), "individual com a vaga ocupada não aparece");
+      // (2) Ivo escalado direto na vaga livre do mesmo turno da chamada.
+      await escalarDireto(oIvo, livre, ivo);
+      assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oIvo]), { estado: "ABERTA" }, "o convite segue aberto no banco");
+      assert.ok(!(await listaDo(tokenIvo)).convites.some((c) => c.id === oIvo), "escalado no mesmo turno: some da lista");
+      assert.equal((await publico({ acao: "ver", segredo: doConvite(chX, ivo).segredo! })).situacao, pub.CONVITE_ENCERRADO.situacao, "o link também encerra");
+    }
     // Duas contas do mesmo buffet: o convite da outra pessoa responde o mesmo 404 de um convite inexistente.
     const msg404 = async (ofertaId: string, token: string, acao = "ver") => {
       try { await peloApp(acao === "ver" ? { acao, ofertaId } : { acao, ofertaId, termos: "0".repeat(64) }, token); } catch (e) { return [(e as { status?: number }).status, (e as Error).message]; }

@@ -26,7 +26,8 @@ export type FestaDoApp = Turno & {
   id: string; buffet: string; funcao: string; tarefas: string; local: { estabelecimento: string | null; salao: string | null };
   valorCentavos: number | null; compensacaoCentavos: number | null;
 };
-export type ConviteDoApp = FestaDoApp & { prazo: string };
+/** `cheia` (B2b-3): convite de chamada com as vagas iguais já preenchidas; aceitar leva à lista de espera. */
+export type ConviteDoApp = FestaDoApp & { prazo: string; cheia?: true };
 export type EscalaDoApp = FestaDoApp & { mudou: boolean };
 
 type Linha = VagaLinha & { linha_id: string; empresa_id: string; buffet: string; valor: number | null; compensacao: number | null;
@@ -60,7 +61,13 @@ function remarcada(l: Linha) {
 }
 
 /**
- * ABERTA: convite para responder, com a vaga na mesma revisão e sem titular. ESPERA (B2b-2): aceitou com as vagas iguais já
+ * ABERTA: convite para responder. O individual, com a vaga na mesma revisão e sem titular. O de chamada (B2b-3), como no link:
+ * a âncora aberta com os mesmos termos e sem remarcação, mesmo já ocupada (aceitar leva à lista de espera); sai se a pessoa é ou
+ * foi escalada, depois do convite, numa vaga da mesma função e do mesmo turno exato (o link encerra o convite para ela). `cheia` só
+ * quando nenhuma vaga aberta da mesma função e do mesmo turno exato está sem titular: esse conjunto contém o grupo do link, então
+ * `cheia` aqui nunca promete espera a quem ocuparia vaga (o contrário pode acontecer, por exemplo com vaga guardada para uma
+ * reabertura; quem decide é o "ver" do convite, que o detalhe mostra).
+ * ESPERA (B2b-2): aceitou com as vagas iguais já
  * preenchidas (só convite de chamada, 175); a vaga do convite (a âncora) continua aberta e na fila vale o prazo do convite, como no
  * link. Sai quem já foi escalado numa vaga da mesma função da festa depois do convite (o link da chamada encerra para ela).
  * Uma instrução só para os dois estados (r1 do Astra, P2): o aceite que manda o convite para a espera entre duas leituras não o
@@ -68,21 +75,31 @@ function remarcada(l: Linha) {
  * convite, ao abrir.
  */
 async function convites(tx: DbExecutor, s: SessaoApp): Promise<{ abertos: ConviteDoApp[]; espera: ConviteDoApp[] }> {
-  const linhas = (await tx.query<Linha & { prazo: Date; termos_hash: string; estado: 'ABERTA' | 'ESPERA'; encerrada_em: Date | null }>(`SELECT ${COMUNS},o.id AS linha_id,
-      o.valor_centavos::int AS valor,o.compensacao_centavos::int AS compensacao,o.prazo,o.termos_hash,o.estado,o.encerrada_em
+  // Convite de chamada sem depender da 175 no texto da consulta: antes dela a coluna não existe e todo convite é individual.
+  const CHAMADA = `to_jsonb(o)->>'chamada_id' IS NOT NULL`;
+  // Vagas `g` abertas da mesma função da festa da vaga `v`; com `turno`, só as do mesmo turno exato.
+  const IGUAIS = (turno: boolean) => `festa_vagas g WHERE g.empresa_id=v.empresa_id AND g.festa_id=v.festa_id AND g.funcao=v.funcao
+    ${turno ? 'AND g.encerrada_em IS NULL AND g.inicio=v.inicio AND g.fim=v.fim' : ''}`;
+  // A pessoa do convite é titular ou foi escalada depois do convite numa dessas vagas.
+  const ESCALADA = (turno: boolean) => `EXISTS(SELECT 1 FROM ${IGUAIS(turno)} AND EXISTS(SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=g.empresa_id
+    AND d.vaga_id=g.id AND d.prestador_id=o.prestador_id AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em)))`;
+  const SEM_TITULAR = (vaga: string) => `NOT EXISTS(SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=${vaga}.empresa_id AND d.vaga_id=${vaga}.id AND d.fim_vigencia IS NULL)`;
+  const linhas = (await tx.query<Linha & { prazo: Date; termos_hash: string; estado: 'ABERTA' | 'ESPERA'; encerrada_em: Date | null; cheia: boolean }>(`SELECT ${COMUNS},o.id AS linha_id,
+      o.valor_centavos::int AS valor,o.compensacao_centavos::int AS compensacao,o.prazo,o.termos_hash,o.estado,o.encerrada_em,
+      (o.estado='ABERTA' AND ${CHAMADA} AND NOT EXISTS(SELECT 1 FROM ${IGUAIS(true)} AND ${SEM_TITULAR('g')})) AS cheia
     FROM ${VINCULOS_DA_SESSAO}
     JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado IN ('ABERTA','ESPERA') AND o.prazo>clock_timestamp()
     JOIN festa_vagas v ON v.empresa_id=o.empresa_id AND v.id=o.vaga_id AND v.encerrada_em IS NULL ${FESTA_VALE}
     WHERE ${ABERTO_NA_SESSAO} AND (
-      (o.estado='ABERTA' AND v.revisao=o.vaga_revisao AND NOT EXISTS(SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=v.empresa_id AND d.vaga_id=v.id AND d.fim_vigencia IS NULL))
-      OR (o.estado='ESPERA' AND NOT EXISTS(SELECT 1 FROM festa_designacoes d JOIN festa_vagas g ON g.empresa_id=d.empresa_id AND g.id=d.vaga_id
-        WHERE d.empresa_id=o.empresa_id AND d.prestador_id=o.prestador_id AND g.festa_id=v.festa_id AND g.funcao=v.funcao
-        AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em))))
+      (o.estado='ABERTA' AND NOT ${CHAMADA} AND v.revisao=o.vaga_revisao AND ${SEM_TITULAR('v')})
+      OR (o.estado='ABERTA' AND ${CHAMADA} AND NOT ${ESCALADA(true)})
+      OR (o.estado='ESPERA' AND NOT ${ESCALADA(false)}))
     ORDER BY CASE WHEN o.estado='ABERTA' THEN o.prazo ELSE o.encerrada_em END,o.id`, [s.pessoaId, s.id])).rows;
   // Mesmas conferências do convite pelo link: remarcada ou com termos diferentes, o convite já não vale e não aparece.
   const valem = linhas.filter(l => !remarcada(l) && hashTermos(termosDaVaga(l, l.valor, l.compensacao)) === l.termos_hash);
   const unidades = await unidadesDe(tx, valem);
-  const lista = (estado: 'ABERTA' | 'ESPERA') => valem.filter(l => l.estado === estado).map(l => ({ ...saida(l, unidades), prazo: localSaoPaulo(new Date(l.prazo)) }));
+  const lista = (estado: 'ABERTA' | 'ESPERA'): ConviteDoApp[] => valem.filter(l => l.estado === estado)
+    .map(l => ({ ...saida(l, unidades), prazo: localSaoPaulo(new Date(l.prazo)), ...(l.cheia ? { cheia: true as const } : {}) }));
   return { abertos: lista('ABERTA'), espera: lista('ESPERA') };
 }
 
