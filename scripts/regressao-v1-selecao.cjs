@@ -504,7 +504,7 @@ const ESTADO_POSTGRES = {
   // Tela B B1b-2 (24/12): a 182 (horário da vaga no minuto cheio) exige só a 167 e chegou depois da 181. Ciclo sobre a 181; a chamada
   // e o convite pela conta do app rodam também com ela (o banco recusa o horário fora do minuto; sem ela, o código compara o minuto).
   "lib/equipe/migration-182.postgres.test.ts": { descartavel: "181" },
-  // Limpeza por prazo da equipe (25/12): a 185 exige só a 167 e a 170 (ciclo sobre a 182 e sobre a 172, sem o aplicativo, como production).
+  // Limpeza por prazo da equipe (25/12): a 185 exige só a 167 e a 170 (ciclo sobre a 182 e sobre a 172, sem o aplicativo: prova que ela não depende dele).
   // A rotina apaga com a 185 e, sem ela (modelo 182), conta e não apaga nada.
   "lib/equipe/migration-185.postgres.test.ts": { descartavel: "182", tambem: ["172"] },
   "lib/equipe/limpeza-prazo.postgres.test.ts": { descartavel: "185", tambem: ["182"] },

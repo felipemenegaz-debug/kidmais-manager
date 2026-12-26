@@ -8,7 +8,7 @@ import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-
 
 /**
  * 185 (evento da limpeza por prazo sem autor) — ciclo no PostgreSQL DESCARTÁVEL recriado do modelo 182 e do 172 (sem o aplicativo do
- * freelancer, como production): precheck, up e postcheck passam; repetidos recusam sem alterar nada; só o evento da limpeza por prazo
+ * freelancer: prova que a 185 não depende dele): precheck, up e postcheck passam; repetidos recusam sem alterar nada; só o evento da limpeza por prazo
  * aceita ficar sem autor; o down sem confirmação, com o registro ocupado, com evento sem autor ou com CHECK trocado recusa; o confirmado
  * volta ao catálogo exato. Os postchecks da 167 e da 170 conferem pelas sucessoras de trecho enquanto a 185 estiver aplicada.
  */
