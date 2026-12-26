@@ -723,13 +723,19 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
         await c3.query(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por,inicio_vigencia)
           SELECT o.empresa_id,$2::uuid,$3::uuid,o.valor_centavos,false,o.criado_por,clock_timestamp() FROM festa_vaga_ofertas o WHERE o.id=$1::uuid`, [oMia, vyT, mia]);
       });
-      assert.notEqual((await publico({ acao: "ver", segredo: doConvite(chY, mia).segredo! })).situacao, pub.CONVITE_ENCERRADO.situacao, "o link segue aberto");
+      assert.equal((await publico({ acao: "ver", segredo: doConvite(chY, mia).segredo! })).situacao, "ABERTA", "o link segue aberto");
       assert.deepEqual((await listaDo(tokenMia)).convites.filter((c) => c.id === oMia).map((c) => c.cheia ?? false), [true], "escalada em vaga de outras tarefas: continua na lista");
+      // (5b) r2 do Astra (P2): ela aceita pelo app, vai para a espera e a lista de espera continua mostrando o convite.
+      const vistoMia = await peloApp({ acao: "ver", ofertaId: oMia }, tokenMia);
+      assert.equal((await peloApp({ acao: "aceitar", ofertaId: oMia, termos: vistoMia.termos }, tokenMia)).situacao, "ESPERA");
+      const dMia = await listaDo(tokenMia);
+      assert.ok(!dMia.convites.some((c) => c.id === oMia), "saiu dos para responder");
+      assert.deepEqual(dMia.espera.map((c) => c.id), [oMia], "na espera, com a designação em vaga de outras tarefas");
     }
     // (6) A única vaga livre do grupo está guardada para a reabertura de outra pessoa: o link diz cheia e a lista avisa a espera.
     {
       const otto = await prestador("Otto Adulto Sintético"), pedro = await prestador("Pedro Adulto Sintético"), quim = await prestador("Quim Adulto Sintético");
-      const tokenQuim = await contaDoApp(quim, "Quim Adulto Sintético", "1989-05-05");
+      const tokenQuim = await contaDoApp(quim, "Quim Adulto Sintético", "1989-05-05"), tokenPedro = await contaDoApp(pedro, "Pedro Adulto Sintético", "1988-06-06");
       const fZ = await festaFormal(A);
       const vz = await novaVaga(fZ, "09:00", "13:00");
       const chZ = await chamar(fZ, vz, [otto, pedro, quim]);
@@ -737,9 +743,28 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.equal((await aceitarPeloLink(doConvite(chZ, otto).segredo!)).situacao, "ACEITA");
       assert.equal((await aceitarPeloLink(doConvite(chZ, pedro).segredo!)).situacao, "ESPERA");
       await eqCmd(fZ, { acao: "remover_titular", vagaId: vz, revisao: await revisaoDa(vz), motivo: "Desistiu (sintético)" });
-      await cmd(fZ, { acao: "reabrir_espera", vagaId: vz, ofertaId: doConvite(chZ, pedro).ofertaId, prazoMinutos: 120, confirmarAvisos: true });
+      const reZ = await cmd(fZ, { acao: "reabrir_espera", vagaId: vz, ofertaId: doConvite(chZ, pedro).ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as R & { ofertaId: string; segredo: string };
       assert.equal((await publico({ acao: "ver", segredo: doConvite(chZ, quim).segredo! })).cheia, true, "o link guarda a vaga para a reabertura");
       assert.deepEqual((await listaDo(tokenQuim)).convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "vaga guardada não conta como livre");
+      // r2 do Astra (P3): para o Pedro, dono da reabertura, a vaga guardada é dele: sem aviso de espera.
+      assert.deepEqual((await listaDo(tokenPedro)).convites.filter((c) => c.id === reZ.ofertaId).map((c) => c.cheia ?? false), [false], "a reabertura ocupa a vaga guardada");
+      // r2 do Astra (P2): o Pedro aceita a reabertura no meio da leitura da lista do Quim (logo depois de qualquer leitura de
+      // titulares feita à parte). Ocupação e reaberturas vêm do mesmo instantâneo, então a vaga nunca aparece livre para o Quim.
+      const termosPedro = (await publico({ acao: "ver", segredo: reZ.segredo })).termos;
+      let aceitou: Promise<unknown> | null = null;
+      const q = c1.query;
+      (c1 as { query: unknown }).query = (...a: unknown[]) => {
+        const r = (q as (...x: unknown[]) => Promise<unknown>).apply(c1, a);
+        if (aceitou || !String(a[0]).includes("SELECT vaga_id,prestador_id FROM festa_designacoes")) return r;
+        aceitou = r.then(async () => naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: reZ.segredo, termos: termosPedro })));
+        return aceitou.then(() => r);
+      };
+      let dQuim;
+      try { dQuim = await listaDo(tokenQuim); } finally { (c1 as { query: unknown }).query = q; }
+      if (!aceitou) assert.equal((await publico({ acao: "aceitar", segredo: reZ.segredo, termos: termosPedro })).situacao, "ACEITA");
+      assert.deepEqual(dQuim.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "aceite da reabertura durante a leitura: continua cheia");
+      assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [reZ.ofertaId]), { estado: "ACEITA" });
+      assert.deepEqual((await listaDo(tokenQuim)).convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "depois do aceite: cheia");
     }
     // Duas contas do mesmo buffet: o convite da outra pessoa responde o mesmo 404 de um convite inexistente.
     const msg404 = async (ofertaId: string, token: string, acao = "ver") => {

@@ -215,13 +215,33 @@ export async function reabertasNoPrazo(tx: DbExecutor, empresaId: string, vagas:
   // Sem em: o relógio do banco de agora (decisões de gravação). Com em (painel, B1b-2 r3): o instante único da leitura, em texto
   // do banco com microssegundos, comparado ao prazo sem truncar (B1b-3, P3 do Astra na r4 da B1b-2).
   const noPrazo = em ? '$4::timestamptz<n.prazo' : 'clock_timestamp()<n.prazo';
-  const linhas = (await tx.query<ComDesignadas>(
-    `SELECT n.id,n.vaga_id,n.termos_hash,n.valor_centavos::int AS valor_centavos,n.compensacao_centavos::int AS compensacao_centavos,${DESIGNADAS_SQL('n')}
+  const linhas = (await tx.query<ComDesignadas>(REABERTAS_SQL(noPrazo), [empresaId, vagas.map(v => v.id), MOTIVO_REABERTO, ...(em ? [em] : [])])).rows;
+  return linhas.filter(r => !afastadaNoGrupo(vagas, ref, r));
+}
+
+/** Convites reabertos ainda abertos no prazo (`noPrazo`) nas vagas $2, com as vagas em que a pessoa foi designada; $3 = MOTIVO_REABERTO. */
+const REABERTAS_SQL = (noPrazo: string) =>
+  `SELECT n.id,n.vaga_id,n.termos_hash,n.valor_centavos::int AS valor_centavos,n.compensacao_centavos::int AS compensacao_centavos,${DESIGNADAS_SQL('n')}
     FROM festa_vaga_ofertas n WHERE n.empresa_id=$1::uuid AND n.vaga_id=ANY($2::uuid[]) AND n.estado='ABERTA'
       AND n.chamada_id IS NOT NULL AND ${noPrazo} AND EXISTS (SELECT 1 FROM festa_vaga_ofertas a WHERE a.empresa_id=n.empresa_id
       AND a.reserva_id=n.reserva_id AND a.chamada_id=n.chamada_id AND a.id<>n.id AND a.estado='REVOGADA' AND a.motivo_fim=$3)
-    ORDER BY n.id`, [empresaId, vagas.map(v => v.id), MOTIVO_REABERTO, ...(em ? [em] : [])])).rows;
-  return linhas.filter(r => !afastadaNoGrupo(vagas, ref, r));
+    ORDER BY n.id`;
+
+/**
+ * Titulares vigentes e reaberturas no prazo (as de reabertasNoPrazo) das vagas dadas, lidos numa instrução só (B2b-3, r2 do
+ * Astra, P2): um instantâneo para os dois, sem trava. Para a lista do app, que só mostra; quem decide trava as vagas da função.
+ */
+export async function titularesEReabertas(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta) {
+  if (!vagas.length) return { titulares: new Map<string, string>(), reabertas: [] as ComDesignadas[] };
+  const [l] = (await tx.query<{ titulares: Array<{ vaga_id: string; prestador_id: string }>; reabertas: ComDesignadas[] }>(
+    `SELECT coalesce((SELECT json_agg(json_build_object('vaga_id',d.vaga_id,'prestador_id',d.prestador_id)) FROM festa_designacoes d
+        WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NULL),'[]'::json) AS titulares,
+      coalesce((SELECT json_agg(r ORDER BY r.id) FROM (${REABERTAS_SQL('clock_timestamp()<n.prazo')}) r),'[]'::json) AS reabertas`,
+    [empresaId, vagas.map(v => v.id), MOTIVO_REABERTO])).rows;
+  return {
+    titulares: new Map(l.titulares.map(t => [t.vaga_id, t.prestador_id] as const)),
+    reabertas: l.reabertas.filter(r => !afastadaNoGrupo(vagas, ref, r)),
+  };
 }
 
 /**
