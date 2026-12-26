@@ -82,7 +82,7 @@ function montar(opcoes: {
       return { ...registro };
     },
     comTravaDoCliente: async (_clienteId: string, work: any) => work(undefined),
-    temCodigoMaisNovo: async () => false,
+    ehCodigoCorrente: async () => true,
     usoDeCodigosDoCliente: async (clienteId: string) => {
       const emissoes = new Map<string, number>();
       for (const v of validacoes.values()) if (v.clienteId === clienteId) emissoes.set(v.criadoEm + v.finalidade, Math.max(emissoes.get(v.criadoEm + v.finalidade) ?? 0, v.tentativas));

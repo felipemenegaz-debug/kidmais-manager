@@ -180,7 +180,7 @@ export function comTravaDoCliente<T>(clienteId: string, work: (tx: DbExecutor) =
  * Uso do cliente nas últimas 24 horas. O desafio da troca de canal leva a hora e os erros do desafio de origem: os dois
  * são uma emissão só, com os erros contados uma vez.
  * O erro não tem hora própria; como todo código vence em minutos, somar os desafios de 25 horas cobre qualquer erro das
- * últimas 24. Até 25/12/2026 a troca gravava a hora dela: o WhatsApp cancelado por uma dessas não conta de novo.
+ * últimas 24. Trocas gravadas antes desta regra têm hora própria e contam como dois pedidos até saírem da janela.
  */
 export async function usoDeCodigosDoCliente(clienteId: string, customDb?: DbExecutor) {
   return (await executor(customDb).query<{ hora: number; dia: number; erros: number }>(
@@ -193,28 +193,25 @@ export async function usoDeCodigosDoCliente(clienteId: string, customDb?: DbExec
                 AND v.finalidade <> 'AREA_FAMILIA'
                 AND v.recuperacao_solicitada_em IS NULL
                 AND v.criado_em > clock_timestamp() - interval '25 hours'
-                AND NOT (v.canal = 'WHATSAPP' AND v.status = 'CANCELADA' AND EXISTS (
-                  SELECT 1 FROM validacoes_identidade_cliente e
-                   WHERE e.cliente_id = v.cliente_id AND e.finalidade = v.finalidade AND e.canal = 'EMAIL'
-                     AND e.criado_em > v.criado_em AND e.criado_em <= v.codigo_expira_em
-                     AND e.ultimo_envio_em IS NOT NULL AND e.tentativas >= v.tentativas
-                     AND NOT EXISTS (
-                       SELECT 1 FROM validacoes_identidade_cliente w
-                        WHERE w.cliente_id = e.cliente_id AND w.finalidade = e.finalidade AND w.canal = 'WHATSAPP'
-                          AND w.criado_em = e.criado_em)))
               GROUP BY v.finalidade, v.criado_em) emissoes`,
     [clienteId],
   )).rows[0];
 }
 
-/** Já existe código mais novo da mesma finalidade (que não falhou nem foi trocado)? Vale até se ele já foi usado. */
-export async function temCodigoMaisNovo(validacaoId: string, customDb?: DbExecutor): Promise<boolean> {
+/**
+ * Este é o código que vale? Não vale se já existe um mais novo da mesma finalidade (que não falhou nem foi trocado, mesmo
+ * já usado) nem se o cadastro dele foi mesclado em outro. Usar sob a trava: o cadastro fica como está até o COMMIT.
+ */
+export async function ehCodigoCorrente(validacaoId: string, customDb?: DbExecutor): Promise<boolean> {
   return (await executor(customDb).query(
     `SELECT 1 FROM validacoes_identidade_cliente v
-       JOIN validacoes_identidade_cliente n
-         ON n.cliente_id = v.cliente_id AND n.finalidade = v.finalidade AND n.criado_em > v.criado_em
-      WHERE v.id = $1::uuid AND n.status <> 'CANCELADA' AND n.recuperacao_solicitada_em IS NULL
-      LIMIT 1`,
+       JOIN clientes c ON c.id = v.cliente_id
+      WHERE v.id = $1::uuid AND c.status <> 'MESCLADO'
+        AND NOT EXISTS (
+          SELECT 1 FROM validacoes_identidade_cliente n
+           WHERE n.cliente_id = v.cliente_id AND n.finalidade = v.finalidade AND n.criado_em > v.criado_em
+             AND n.status <> 'CANCELADA' AND n.recuperacao_solicitada_em IS NULL)
+        FOR SHARE OF c`,
     [validacaoId],
   )).rows.length > 0;
 }
@@ -247,7 +244,7 @@ export async function abrirDesafio(
 
 /**
  * Troca de canal: cancela o desafio de origem e grava o novo no lugar, com os erros, envios e a hora dele. Devolve null se
- * a origem já não era o código corrente deste cliente (pedido mais novo, outro clique, código usado ou cadastro mesclado).
+ * a origem já não era o código corrente deste cliente (pedido mais novo, outro clique, código usado ou vencido, cadastro mesclado).
  * O envio é gasto na origem ANTES da chamada externa: se ele falhar com resultado incerto e a origem reabrir, fica gasto.
  */
 export async function trocarDesafio(
@@ -255,11 +252,12 @@ export async function trocarDesafio(
   input: CreateDesafioIdentidadeInput & { finalidade: ValidacaoIdentidadeRecord["finalidade"] },
 ): Promise<ValidacaoIdentidadeRecord | null> {
   return comTravaDoCliente(input.clienteId, async (tx) => {
-    if (await temCodigoMaisNovo(origemId, tx)) return null;
+    if (!(await ehCodigoCorrente(origemId, tx))) return null;
     const { rows } = await tx.query<ValidacaoIdentidadeRow>(
       `UPDATE validacoes_identidade_cliente
           SET status = 'CANCELADA', envios = envios + 1
         WHERE id = $1::uuid AND cliente_id = $2::uuid AND finalidade = $3 AND status = 'PENDENTE' AND envios < max_envios
+          AND codigo_expira_em > clock_timestamp()
         RETURNING ${validacaoColumns}`,
       [origemId, input.clienteId, input.finalidade],
     );

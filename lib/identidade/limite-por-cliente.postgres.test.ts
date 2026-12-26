@@ -46,6 +46,8 @@ async function cliente() {
   return { cpf, clienteId };
 }
 const pedido = (cpf: string) => ({ cpf, canal: "WHATSAPP" as const, escopo: { empresaId: c.empresa, incluirLegadoSemEmpresa: false } });
+const mesclar = (velho: string, principal: string) =>
+  a.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [velho, principal]);
 async function situacao(clienteId: string) {
   return (await a.query<{ status: string }>("SELECT status FROM validacoes_identidade_cliente WHERE cliente_id = $1::uuid ORDER BY criado_em", [clienteId])).rows.map((l) => l.status);
 }
@@ -264,32 +266,28 @@ test("15. dois códigos pendentes de antes da mudança: só o mais novo confirma
   assert.equal(enviados.length, 2);
 });
 
-test("16. troca gravada pela versão anterior (e-mail com hora própria) conta como um pedido só, sem perder os erros", pular(), async () => {
+test("16. pedidos independentes contam um a um, mesmo quando o cadastro passa a receber só por e-mail", pular(), async () => {
   const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados);
-  for (let i = 0; i < 5; i++) {
-    const w = await s.iniciarDesafio(pedido(cpf));
-    await assert.rejects(s.confirmarCodigo({ validacaoId: w.validacaoId, codigo: codigoErrado(enviados.at(-1)!.codigo) }));
-    await espera(20);
-    const e = await s.receberCodigoPorEmail(w.validacaoId);
-    await a.query("UPDATE validacoes_identidade_cliente SET criado_em = criado_em + interval '1 millisecond' WHERE id = $1::uuid", [e.validacaoId]);
-  }
-  const repo = carregar<typeof import("./repositories/identidade.repository.ts")>("lib/identidade/repositories/identidade.repository.ts");
-  assert.deepEqual(await repo.usoDeCodigosDoCliente(clienteId, executor(a)), { hora: 5, dia: 5, erros: 5 });
-  await s.iniciarDesafio(pedido(cpf));
-  await assert.rejects(s.iniciarDesafio(pedido(cpf)), comCodigo("LIMITE_ENVIOS_OTP", 429));
+  for (let i = 0; i < 5; i++) await s.iniciarDesafio(pedido(cpf));
+  await a.query("UPDATE clientes SET whatsapp = NULL WHERE id = $1::uuid", [clienteId]);
+  const porEmail = { ...pedido(cpf), canal: "EMAIL" as const };
+  await s.iniciarDesafio(porEmail);
+  await assert.rejects(s.iniciarDesafio(porEmail), comCodigo("LIMITE_ENVIOS_OTP", 429));
+  assert.equal(enviados.length, 6);
 });
 
-test("17. cadastro mesclado entre o pedido e a troca: a troca é recusada e o código do cadastro principal segue o único dele", pular(), async () => {
+test("17. cadastro mesclado entre o pedido e a troca: o código do cadastro antigo não troca nem confirma, e o do principal segue valendo", pular(), async () => {
   const velho = await cliente(), principal = await cliente(), enviados: Envio[] = [], s = servico(enviados);
   const w = await s.iniciarDesafio(pedido(velho.cpf));
   const p = await s.iniciarDesafio(pedido(principal.cpf));
-  await a.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [velho.clienteId, principal.clienteId]);
+  await mesclar(velho.clienteId, principal.clienteId);
   await espera(20);
   await assert.rejects(s.receberCodigoPorEmail(w.validacaoId), comCodigo("RESERVA_EMAIL_INDISPONIVEL", 409));
   const repo = carregar<typeof import("./repositories/identidade.repository.ts")>("lib/identidade/repositories/identidade.repository.ts");
   const outro = { clienteId: principal.clienteId, finalidade: "FECHAMENTO_PUBLICO" as const, canal: "EMAIL" as const, codigoHash: "x".repeat(64), codigoExpiraEm: new Date(Date.now() + 60_000).toISOString() };
   assert.equal(await repo.trocarDesafio(w.validacaoId, outro), null, "a gravação também exige o mesmo cliente");
   assert.deepEqual(await situacao(principal.clienteId), ["PENDENTE"]);
+  await assert.rejects(s.confirmarCodigo({ validacaoId: w.validacaoId, codigo: enviados[0].codigo }), comCodigo("VALIDACAO_NAO_PENDENTE", 409));
   assert.ok((await s.confirmarCodigo({ validacaoId: p.validacaoId, codigo: enviados[1].codigo })).provaToken);
 });
 
@@ -329,5 +327,52 @@ test("20. e-mail com resultado incerto gasta o envio: a repetição para no teto
   for (let i = 0; i < 2; i++) await assert.rejects(s.receberCodigoPorEmail(w.validacaoId), comCodigo("FALHA_ENVIO_OTP", 503));
   for (let i = 0; i < 2; i++) await assert.rejects(s.receberCodigoPorEmail(w.validacaoId), comCodigo("LIMITE_ENVIOS_OTP", 429));
   assert.equal(tentativas, 2);
+  assert.ok((await s.confirmarCodigo({ validacaoId: w.validacaoId, codigo: enviados[0].codigo })).provaToken);
+});
+
+test("21. cadastro mesclado enquanto o WhatsApp falha: nenhum código sai para o e-mail do cadastro antigo", pular(), async () => {
+  const velho = await cliente(), principal = await cliente(), enviados: Envio[] = [];
+  const s = servico(enviados, async (canal) => {
+    if (canal !== "WHATSAPP") return;
+    await mesclar(velho.clienteId, principal.clienteId);
+    throw new Error("falha sintética");
+  });
+  await assert.rejects(s.iniciarDesafio(pedido(velho.cpf)), comCodigo("VALIDACAO_NAO_PENDENTE", 409));
+  assert.equal(enviados.length, 0);
+});
+
+test("22. código que vence enquanto a troca espera a trava não ganha validade nova", pular(), async () => {
+  const { cpf, clienteId } = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  const w = await s.iniciarDesafio(pedido(cpf));
+  await espera(20);
+  const outra = await conectarDescartavel({ travar: false });
+  try {
+    await outra.query("BEGIN");
+    await outra.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:codigo-identidade:' || $1::text, 0))", [clienteId]);
+    const troca = assert.rejects(s.receberCodigoPorEmail(w.validacaoId), comCodigo("VALIDACAO_NAO_PENDENTE", 409));
+    for (let i = 0; ; i++) {
+      const { rows } = await a.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())");
+      if (rows[0].n) break;
+      assert.ok(i < 200, "a troca espera a trava");
+      await espera(25);
+    }
+    await a.query("UPDATE validacoes_identidade_cliente SET criado_em = criado_em - interval '10 minutes', codigo_expira_em = clock_timestamp() - interval '1 second' WHERE id = $1::uuid", [w.validacaoId]);
+    await outra.query("COMMIT");
+    await troca;
+  } finally { await outra.end(); }
+  assert.equal(enviados.length, 1);
+  assert.equal((await situacao(clienteId)).length, 1);
+});
+
+test("23. a troca não aceita o código de outro cliente", pular(), async () => {
+  const dono = await cliente(), outro = await cliente(), enviados: Envio[] = [], s = servico(enviados);
+  const repo = carregar<typeof import("./repositories/identidade.repository.ts")>("lib/identidade/repositories/identidade.repository.ts");
+  const w = await s.iniciarDesafio(pedido(dono.cpf));
+  const troca = await repo.trocarDesafio(w.validacaoId, {
+    clienteId: outro.clienteId, canal: "EMAIL", finalidade: "FECHAMENTO_PUBLICO",
+    codigoHash: "x".repeat(64), codigoExpiraEm: new Date(Date.now() + 60_000).toISOString(),
+  });
+  assert.equal(troca, null);
+  assert.deepEqual([await situacao(dono.clienteId), await situacao(outro.clienteId)], [["PENDENTE"], []]);
   assert.ok((await s.confirmarCodigo({ validacaoId: w.validacaoId, codigo: enviados[0].codigo })).provaToken);
 });
