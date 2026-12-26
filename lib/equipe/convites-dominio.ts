@@ -130,7 +130,7 @@ export const tokenConflito = (c: { designacao_id: string; inicio: Date | string;
 /** Token como a versão anterior gravava: instantes ISO truncados no milissegundo. */
 export const tokenLegado = (c: { designacao_id: string; inicio: Date | string; fim: Date | string }) =>
   `${c.designacao_id}|${new Date(c.inicio).toISOString()}|${new Date(c.fim).toISOString()}`;
-export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|(?:\d{1,18}\|\d{1,18}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/;
+export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|(?:-?\d{1,18}\|-?\d{1,18}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/;
 
 /**
  * O que fazer agora em cada vaga (texto curto para a tela).
