@@ -174,14 +174,14 @@
       "arquivo": "festas.md",
       "id": "festas",
       "titulo": "Festas",
-      "versao": 4,
-      "vigenteDesde": "2026-11-09",
+      "versao": 5,
+      "vigenteDesde": "2026-12-26",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "14a96be857a47b179723a3c256e4d07478ce136511560bced41162c197674ee3"
+      "sha256": "af4fc66978ff6cd5f2767783c5a8c78daac656dc4fed1b7532e55b6a69f398a8"
     },
     {
       "arquivo": "financeiro-recebimentos.md",
@@ -325,6 +325,45 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "4e71796cdc65888b2e4c362b6f05243f03a7dbe0de800fed21c576d5e340f858"
+    },
+    {
+      "arquivo": "equipe-da-festa.md",
+      "id": "equipe-da-festa",
+      "titulo": "Equipe da festa",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "d9749d3076be0a52388b04ba38e5f909813e3fc196786928b17fd091ab50d326"
+    },
+    {
+      "arquivo": "profissionais-e-regras-de-equipe.md",
+      "id": "profissionais-e-regras-de-equipe",
+      "titulo": "Profissionais e regra de equipe",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "96ea4fdd7a7f811c80e8aae4b5427af2add9518cda8c3290a7e178d96fc7b5c1"
+    },
+    {
+      "arquivo": "fornecedores.md",
+      "id": "fornecedores",
+      "titulo": "Fornecedores da festa",
+      "versao": 1,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272"
     }
   ]
 }

@@ -23,7 +23,9 @@ O preço oficial e a disponibilidade do horário são conferidos pelo sistema ao
 
 Em Festas, use as abas **Em contratação**, **Hoje**, **Próximas**, **Pendências** e **Histórico**. No Histórico, filtre por **Todas**, **Realizadas** ou **Canceladas**. Cada cartão mostra contratante, aniversariante, data, horário, pacote, convidados e situação: Próxima, Hoje, Realizada, Cancelada ou Removida por engano.
 
-Clique em **Ver detalhes** para abrir a festa. Lá estão as seções **Visão geral**, **Buffet**, **Checklist**, **Financeiro** e **Histórico**, onde a equipe registra tarefas, pendências, presentes, hora extra e itens adicionais.
+Clique em **Ver detalhes** para abrir a festa. Lá estão as seções **Visão geral**, **Buffet**, **Checklist**, **Equipe**, **Fornecedores**, **Financeiro** e **Histórico**, onde a equipe registra tarefas, pendências, presentes, hora extra e itens adicionais.
+
+Em **Equipe**, você monta a escala e chama os profissionais. Em **Fornecedores**, registra quem vai entregar o quê. Os passos estão nos artigos Equipe da festa e Fornecedores da festa.
 
 ![Aba Próximas em Festas com a festa e o botão Ver detalhes](/ajuda/imagens/festas-proximas.jpg)
 
