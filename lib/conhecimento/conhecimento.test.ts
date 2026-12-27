@@ -207,6 +207,9 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "pre-reserva-e-sinal": { versao: 1, sha256: "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827", em: "2026-12-26" },
   "pix-automatico": { versao: 1, sha256: "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89", em: "2026-12-26" },
   "descontos-e-promocoes": { versao: 1, sha256: "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa", em: "2026-12-26" },
+  // 27/12/2026 (Felipe: "Aprovo os 2"): lote 4, comercial e marketing.
+  "oportunidades": { versao: 1, sha256: "4a050a8a450bc7c5399a4133058e6dca19476f8358b537a045ed846b963f57cd", em: "2026-12-27" },
+  "canais-de-aquisicao": { versao: 1, sha256: "3bd2a40f84687306f80f4ecc372317171ae59360146608ea7dc6b73df0f55bc2", em: "2026-12-27" },
   // 26/12/2026 (Felipe: "Aprovo os 3"): lote 3, vendas e porta.
   "fechamento-negociado": { versao: 1, sha256: "3a171497434f6d6e5c7abd04bb2efab68ccb8793aa745607433469aee8267365", em: "2026-12-26" },
   "cancelar-fechamento": { versao: 1, sha256: "970b53c063b62e5a6c4f3d78df65526cbdc10d74aadee370c46db787a402bf07", em: "2026-12-26" },
