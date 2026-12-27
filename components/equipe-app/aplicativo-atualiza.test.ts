@@ -240,3 +240,15 @@ test('menu com um convite cheio e outro livre: conta os dois e avisa que um leva
   m.e.proxima = dados([convite('c2')]); a = await m.passar(60_000);
   assert.match(menu(a), /Convites1, 1 para responder(?!,)/); assert.doesNotMatch(menu(a), /com espera/, 'sem convite cheio, sem aviso');
 });
+
+test('resposta a caminho (rede lenta): a releitura que termina antes dela não fecha o detalhe; sem resposta dada, fecha', async (t) => {
+  const m = await montar(t as never, dados([convite('c1')])); let a = await m.pintar();
+  (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(convite('c1')); a = await m.pintar();
+  let r = elementos(a).find(n => n.type === m.Detalhe)!.props.resposta as Elemento;
+  (r.props.aoEnviar as (s: boolean) => void)(true); m.e.proxima = dados([]);
+  a = await m.passar(60_000);
+  const d = elementos(a).find(n => n.type === m.Detalhe);
+  assert.ok(d, 'a releitura do minuto, com o convite já fora da lista, não fecha o detalhe durante o envio'); assert.equal(d!.props.respondido, false, 'o prazo continua até a resposta chegar');
+  r = d!.props.resposta as Elemento; (r.props.aoEnviar as (s: boolean) => void)(false); a = await m.pintar();
+  assert.ok(!elementos(a).find(n => n.type === m.Detalhe), 'o envio acabou sem resposta e o convite saiu: o detalhe fecha');
+});

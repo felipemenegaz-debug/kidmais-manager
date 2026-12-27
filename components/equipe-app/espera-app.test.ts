@@ -25,7 +25,7 @@ test('aba Convites: a lista de espera aparece depois dos convites para responder
   assert.match(cards[1], /^Na lista de esperaAté 03\/01, 18:30MonitorBuffet Teste/); assert.match(cards[1], /Se abrir uma vaga, o buffet manda um convite novo\./);
   assert.equal(sub(a), 'Você tem 1 convite para responder.', 'a espera não conta como convite para responder');
   const ver = elementos(a).filter(n => n.type === 'button' && texto(n) === 'Ver detalhes') as Elemento[];
-  assert.equal(ver.length, 2); assert.equal(ver[0].props['aria-label'], 'Ver detalhes da lista de espera: Monitor, Buffet Teste', 'cada botão diz o que abre');
+  assert.equal(ver.length, 2); assert.equal(ver[0].props['aria-label'], 'Ver detalhes da lista de espera: Monitor, Buffet Teste, 2029-01-02T15:00 a 2029-01-02T19:00', 'cada botão diz o que abre');
   (ver[0].props.onClick as () => void)(); assert.equal((abertos[0] as { id: string }).id, 'w1');
 });
 
@@ -52,4 +52,11 @@ test('detalhe: na espera, em cima vai até quando a fila vale; respondido, nada'
   assert.match(texto(t.render('Detalhe', { f: c('c1'), voltar })), /Responda até 01\/01, 12:00/);
   const r = texto(t.render('Detalhe', { f: c('w1'), voltar, naEspera: true, respondido: true }));
   assert.doesNotMatch(r, /lista de espera até|Responda até/);
+});
+
+test('dois cartões de espera da mesma função e buffet: o "Ver detalhes" de cada um diz a data da festa', () => {
+  const outra = { ...c('w2'), inicio: '2029-02-09T15:00', fim: '2029-02-09T19:00' };
+  const a = telas().render('Convites', { d: d([], [c('w1'), outra]), abrir: () => {}, acao: null });
+  const rotulos = (elementos(a).filter(n => n.type === 'button' && texto(n) === 'Ver detalhes') as Elemento[]).map(b => b.props['aria-label']);
+  assert.equal(rotulos.length, 2); assert.notEqual(rotulos[0], rotulos[1]); assert.match(String(rotulos[1]), /2029-02-09T15:00/);
 });
