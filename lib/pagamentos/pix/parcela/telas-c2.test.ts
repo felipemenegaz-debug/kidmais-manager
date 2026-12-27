@@ -326,3 +326,22 @@ test('aviso no contrato e na festa: usa a lista filtrada, a mesma frase, só lev
   const festa = ler('components/festas/FestaConsole.tsx');
   assert.ok(festa.indexOf('<AvisoPixContrato') > 0 && festa.indexOf('<AvisoPixContrato') < festa.indexOf('aria-label="Seções da Festa"'));
 });
+
+test('valor devolvido no aviso: com número só quando a última leitura provou; sem ele, o texto de sempre', () => {
+  const uma = ['VALOR_DEVOLVIDO:1:921', 'pay_1:RECEIVED:1000:DEVOLUCAO_1'];
+  assert.equal(motivoParaConferir(uma, 'PAGA'),
+    'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução de R$ 9,21. Veja no Asaas e confira se o estorno já está registrado na parcela com esse valor.');
+  assert.equal(motivoParaConferir(uma), 'O Asaas mostra uma devolução de R$ 9,21 neste pagamento. Veja no Asaas antes de dar baixa.');
+  assert.match(motivoParaConferir(['VALOR_DEVOLVIDO:2:5000', 'pay_1:RECEIVED:10000:DEVOLUCAO_2', 'pay_1:RECEIVED:10000:DEVOLUCAO_1'], 'PAGA'), /mostra 2 devoluções, que somam R\$ 50,00\. /);
+  for (const estado of [undefined, 'CANCELADA']) assert.equal(motivoParaConferir(['VALOR_DEVOLVIDO:2:5000', 'pay_1:RECEIVED:10000:DEVOLUCAO_2'], estado),
+    'O Asaas mostra 2 devoluções neste pagamento, que somam R$ 50,00. Veja no Asaas antes de dar baixa.');
+  for (const marca of [[], ['VALOR_DEVOLVIDO:1:'], ['VALOR_DEVOLVIDO:0:921'], ['VALOR_DEVOLVIDO:1:9.21']]) {
+    const e = [...marca, 'pay_1:RECEIVED:1000:DEVOLUCAO_1'];
+    assert.equal(motivoParaConferir(e, 'PAGA'), 'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução. Veja no Asaas e confira se o estorno já está registrado na parcela.');
+    assert.equal(motivoParaConferir(e), 'O Asaas mostra uma devolução neste pagamento. Veja no Asaas antes de dar baixa.');
+  }
+  assert.doesNotMatch(motivoParaConferir(['VALOR_DEVOLVIDO:1:921', 'pay_1:CHARGEBACK_REQUESTED:1000:DEVOLUCAO_1']), /R\$/, 'a disputa vem antes');
+  assert.doesNotMatch(motivoParaConferir(['VALOR_DEVOLVIDO:1:921', 'pay_1:CHARGEBACK_REQUESTED:1000:DEVOLUCAO_1'], 'PAGA'), /R\$/);
+  for (const estado of [undefined, 'PAGA', 'CANCELADA']) assert.equal(motivoParaConferir(['VALOR_DEVOLVIDO:1:921', 'AVISO:x'], estado), motivoParaConferir(['AVISO:x'], estado), 'sem devolução na linha');
+  for (const estado of ['CANCELADA', 'EXPIRADA']) assert.match(motivoParaConferir(uma, estado), /^O Asaas mostra uma devolução de R\$ 9,21 neste pagamento\./);
+});

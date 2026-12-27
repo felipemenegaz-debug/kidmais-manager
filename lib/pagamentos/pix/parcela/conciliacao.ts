@@ -32,7 +32,7 @@ import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../pr
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { cadeiaDaParcela, contratanteDoPix } from './elegibilidade.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
-import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
+import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, ehMarcaDeValor, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, valorDevolvidoDe, versoesDe,
   decidirEncerrada, fatosNovos, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
@@ -175,7 +175,8 @@ export async function registrarLinha(tx: DbExecutor, c: Pick<LinhaCobrancaPix, '
     const tipo = aberta.tipo === 'PRONTO' && mesmoCredito ? 'PRONTO' : 'CONFERIR';
     const avisos = tipo === 'PRONTO' ? s!.avisos : aberta.sugestao_avisos;
     if (!novas.length && tipo === aberta.tipo && avisos === aberta.sugestao_avisos) return false;
-    const resumo = [...novas, ...aberta.evidencias.filter((e) => !gravadas.has(e))].slice(0, EVIDENCIAS_RESUMO);
+    // Fato novo tira o valor devolvido da leitura anterior (anotarValorDevolvido põe o desta, na mesma transação).
+    const resumo = [...novas, ...aberta.evidencias.filter((e) => !gravadas.has(e) && !(novas.length && ehMarcaDeValor(e)))].slice(0, EVIDENCIAS_RESUMO);
     await tx.query(`UPDATE pix_a_conferir SET tipo = $2, evidencias = $3::text[], evidencias_total = evidencias_total + $4, sugestao_avisos = $5::bigint,
                            revisao = revisao + 1 WHERE id = $1::uuid`, [aberta.id, tipo, resumo, novas.length, avisos]);
   } else if (novas.length) {
@@ -201,6 +202,26 @@ async function registrarEncerrada(tx: DbExecutor, c: LinhaCobrancaPix, evidencia
   await escopoPix(tx, c.empresa_id);
   const vistos = (await tx.query<{ valor: string }>(`SELECT valor FROM pix_cobranca_vistos WHERE cobranca_id = $1::uuid AND tipo = 'FATO'`, [c.id])).rows.map((v) => v.valor);
   return registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: fatosNovos(evidencias, vistos) }, log);
+}
+
+/**
+ * O valor devolvido na linha CONFERIR aberta (cobrança travada) é sempre o da última leitura: troca o anterior ou, sem certeza, tira. Não é
+ * fato: não abre linha, não vai a pix_cobranca_vistos e não reabre o conferido. Mudou o número na tela = revisão nova. Resumo cheio: sem
+ * número (nunca toma o lugar de um fato). evidencias_total (não aparece na tela) nunca desce, pela trava da 166: pode contar a marca uma vez.
+ */
+async function anotarValorDevolvido(tx: DbExecutor, c: LinhaCobrancaPix, valor: ReturnType<typeof valorDevolvidoDe>) {
+  await escopoPix(tx, c.empresa_id);
+  const l = (await tx.query<{ id: string; evidencias: string[] }>(
+    `SELECT id::text, evidencias FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' AND tipo = 'CONFERIR' FOR UPDATE`, [c.id])).rows[0];
+  if (!l) return;
+  const fatos = l.evidencias.filter((e) => !ehMarcaDeValor(e));
+  // O valor só vale para a devolução de que esta linha fala: a de outro pagamento da mesma cobrança pode já ter sido conferida.
+  const daLinha = fatos.filter((e) => /:DEVOLUCAO_(\d|NA_COBRANCA)|:(REFUND|PARTIALLY_REFUNDED)/.test(e));
+  const cabe = valor !== null && fatos.length < EVIDENCIAS_RESUMO && daLinha.length > 0 && daLinha.every((e) => e.startsWith(`${valor.pagamentoId}:`));
+  const novas = cabe ? [valor.marca, ...fatos] : fatos;
+  if (!fatos.length || novas.join('\n') === l.evidencias.join('\n')) return;
+  await tx.query(`UPDATE pix_a_conferir SET evidencias = $2::text[], evidencias_total = greatest(evidencias_total, cardinality($2::text[])), revisao = revisao + 1
+                   WHERE id = $1::uuid`, [l.id, novas]);
 }
 
 /** Guarda os ids do provedor descobertos para esta cobrança (fora do resumo): a leitura seguinte os consulta direto. */
@@ -272,10 +293,11 @@ export async function observar(provedor: ProvedorPix, c: Pick<LinhaCobrancaPix, 
   const ligados = new Set([...(c.id_externo ? [c.id_externo] : []), ...outros]);
   const { busca, buscaParcial } = buscaDaCobranca(c.id, ligados, bruta, parcial);
   const devolucao = new Map<string, number | 'FALHOU'>();
-  const o: Observacao = { principal, avisados: consultados, avisadosDemais: outros.length > AVISADOS_MAX, busca, buscaParcial, devolucao };
+  const devolvido = new Map<string, number>();
+  const o: Observacao = { principal, avisados: consultados, avisadosDemais: outros.length > AVISADOS_MAX, busca, buscaParcial, devolucao, devolvido };
   for (const p of pagamentosDe(o))
     if (versoesDe(o).some((v) => v.id === p.id && STATUS_CREDITO.has(v.status)))
-      devolucao.set(p.id, await provedor.devolucoes(p.id).catch(() => 'FALHOU' as const));
+      devolucao.set(p.id, await provedor.devolucoes(p.id, (centavos) => devolvido.set(p.id, centavos)).catch(() => 'FALHOU' as const));
   return o;
 }
 
@@ -380,6 +402,7 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
       const feito = await naMesma(deps, c, ids, async (tx, atual) => {
         if (ESTADOS_RELIDOS.has(atual.estado)) await registrarEncerrada(tx, atual, d.evidencias, deps.log);
         else await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: d.evidencias }, deps.log);
+        await anotarValorDevolvido(tx, atual, valorDevolvidoDe(o));
         return true;
       });
       return feito ? 'CONFERIR' : null;
@@ -429,6 +452,7 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
     // revisão nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU).
     const desceu = leitura !== null && atual.estado === c.estado && atual.id_externo === c.id_externo
       && await descerSeContradiz(tx, atual, c, leitura, deps.log);
+    if (leitura !== null && atual.id_externo === c.id_externo) await anotarValorDevolvido(tx, atual, valorDevolvidoDe(leitura.o));
     // Terminal (relida, ou que saiu da leitura no meio): nada de prazo.
     if (!ESTADOS_LIDOS.has(atual.estado)) return desceu;
     if (concluiu) {
