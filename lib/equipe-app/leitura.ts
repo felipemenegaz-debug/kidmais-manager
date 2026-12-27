@@ -11,7 +11,7 @@ import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { exclusaoInstalada } from './exclusao';
 import { historicoInstalado } from './historico';
 import { idadeEm, MAIORIDADE } from './idade';
-import { ABERTO_NA_SESSAO, AO_ALCANCE, CONTA_INTEIRA, exigirSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
+import { ABERTO_NA_SESSAO, AO_ALCANCE, appInstalado, CONTA_INTEIRA, exigirSessaoApp, lerSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
 import { MSG_SESSAO, primeiroNome, TERMOS_APP_VERSAO, TERMOS_COM_CONTATO } from './textos';
 
 /**
@@ -90,7 +90,7 @@ async function convites(tx: DbExecutor, s: SessaoApp): Promise<{ abertos: Convit
       o.valor_centavos::int AS valor,o.compensacao_centavos::int AS compensacao,o.prazo,o.termos_hash,o.estado,o.encerrada_em,o.prestador_id::text AS prestador_id,
       (${CHAMADA}) AS chamada,CASE WHEN ${CHAMADA} THEN ${DESIGNADAS} END AS designadas
     FROM ${VINCULOS_DA_SESSAO}
-    JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado IN ('ABERTA','ESPERA') AND o.prazo>clock_timestamp()
+    JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado IN ('ABERTA','ESPERA') AND o.prazo>transaction_timestamp()
     JOIN festa_vagas v ON v.empresa_id=o.empresa_id AND v.id=o.vaga_id AND v.encerrada_em IS NULL ${FESTA_VALE}
     WHERE ${ABERTO_NA_SESSAO} AND (
       (o.estado='ABERTA' AND NOT ${CHAMADA} AND v.revisao=o.vaga_revisao AND ${SEM_TITULAR('v')})
@@ -154,29 +154,33 @@ async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promi
       ${comConvites ? '(SELECT a.compensacao_centavos::int FROM festa_vaga_aceites a WHERE a.empresa_id=d.empresa_id AND a.designacao_id=d.id)' : 'NULL::int'} AS compensacao
     FROM ${VINCULOS_DA_SESSAO}
     JOIN festa_designacoes d ON d.empresa_id=w.empresa_id AND d.prestador_id=w.prestador_id AND d.fim_vigencia IS NULL
-    JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL AND v.fim>clock_timestamp() ${FESTA_VALE}
+    JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL AND v.fim>transaction_timestamp() ${FESTA_VALE}
     WHERE ${ABERTO_NA_SESSAO} ORDER BY v.inicio,d.id`, [s.pessoaId, s.id])).rows;
   const unidades = await unidadesDe(tx, linhas);
   return linhas.map(l => ({ ...saida(l, unidades), mudou: remarcada(l) }));
 }
 
 /**
- * Os convites saem de uma transação só de leitura (REPEATABLE READ READ ONLY), depois da que renova a sessão: todas as consultas
- * da lista (ofertas, vagas, titulares, reaberturas, idade) veem o mesmo instante, e nenhuma combinação de leituras de instantes
- * diferentes vira um aviso de espera que não existiu (B2b-3, r3 a r7 do Astra, P2). A sessão e o vínculo são relidos nesse
- * instante pela própria consulta (ABERTO_NA_SESSAO): encerrados no meio, a lista vem vazia.
+ * Duas transações (B2b-3, r3 a r8 do Astra): a primeira só confere e renova a sessão, com trava (é a única gravação). A segunda,
+ * só de leitura (REPEATABLE READ READ ONLY), relê a sessão sem trava e lê tudo o que a tela mostra (pessoa, buffets, aparelhos,
+ * agenda, convites e espera) no mesmo instante, com o mesmo relógio (transaction_timestamp): nenhuma combinação de leituras de
+ * instantes diferentes vira um aviso de espera que não existiu, uma festa sumida ou um convite de quem já perdeu o acesso. Sessão
+ * encerrada ou vencida entre as duas: 401.
  */
 export async function consultarApp(token: string | null) {
-  const { r, s, comConvites } = await withTransaction(async tx => {
-    const s = await exigirSessaoApp(tx, token, { renovar: true });
+  const { renovadaAte, id } = await withTransaction(tx => exigirSessaoApp(tx, token, { renovar: true }));
+  return withTransacaoLeitura(async tx => {
+    const lida = await appInstalado(tx) ? await lerSessaoApp(tx, token, { comBuffet: true }) : null;
+    const s = lida?.id === id ? lida : null;
+    exigir(s, MSG_SESSAO, 401);
     const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string; responsavel_nome: string | null; termos_versao: string; inteira: boolean; hoje: string }>(
       `SELECT q.nome,CASE WHEN c.inteira THEN q.email END AS email,CASE WHEN c.inteira THEN q.telefone END AS telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento,
-        CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,q.termos_versao,c.inteira,to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
+        CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,q.termos_versao,c.inteira,to_char(transaction_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
        FROM equipe_pessoas q CROSS JOIN (SELECT ${CONTA_INTEIRA} AS inteira) c WHERE q.id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
     const buffets = (await tx.query<{ nome: string; funcoes: string[]; cadastro: string }>(`SELECT e.nome,p.funcoes,p.nome AS cadastro FROM ${VINCULOS_DA_SESSAO} WHERE ${ABERTO_NA_SESSAO} ORDER BY e.nome,w.id`,
       [s.pessoaId, s.id])).rows;
     const aparelhos = (await tx.query<{ desde: Date; este: boolean }>(`SELECT x.criada_em AS desde,x.id=$2::uuid AS este FROM equipe_app_sessoes x
-      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND x.expira_em>clock_timestamp() AND (x.id=$2::uuid OR ${AO_ALCANCE}) ORDER BY este DESC,x.criada_em DESC LIMIT 20`, [s.pessoaId, s.id])).rows;
+      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND x.expira_em>transaction_timestamp() AND (x.id=$2::uuid OR ${AO_ALCANCE}) ORDER BY este DESC,x.criada_em DESC LIMIT 20`, [s.pessoaId, s.id])).rows;
     const comEquipe = await schemaInstalado(tx), comConvites = comEquipe && await convitesInstalados(tx);
     // Empresa e cadastro não ficam presos: se o último deixou de valer desde a conferência da sessão, a resposta é a mesma.
     exigir(buffets[0], MSG_SESSAO, 401);
@@ -184,22 +188,17 @@ export async function consultarApp(token: string | null) {
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
     const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
     const comEndereco = await cadastroAppInstalado(tx), endereco = comEndereco && p.inteira ? await lerEndereco(tx, s.pessoaId) : null;
-    const r = {
-      renovadaAte: s.renovadaAte,
+    const ofertas = comConvites ? await convites(tx, s) : { abertos: [], espera: [] };
+    return {
+      renovadaAte,
       dados: {
         hoje: p.hoje, primeiroNome: primeiroNome(nome),
         pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(await exclusaoInstalada(tx) ? { podeExcluir: p.inteira } : {}), ...(comEndereco ? { comEndereco: true as const, endereco, contatoAutorizado: TERMOS_COM_CONTATO.includes(p.termos_versao) } : {}), ...(p.termos_versao === TERMOS_APP_VERSAO ? {} : { aceiteNovo: true as const }) },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         comHistorico: comEquipe && await historicoInstalado(tx),
-        convites: [] as ConviteDoApp[], espera: [] as ConviteDoApp[], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
+        convites: ofertas.abertos, espera: ofertas.espera, agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
       },
     };
-    return { r, s, comConvites };
   });
-  if (comConvites) {
-    const ofertas = await withTransacaoLeitura(tx => convites(tx, s));
-    r.dados.convites = ofertas.abertos; r.dados.espera = ofertas.espera;
-  }
-  return r;
 }
 export type DadosDoApp = Awaited<ReturnType<typeof consultarApp>>['dados'];

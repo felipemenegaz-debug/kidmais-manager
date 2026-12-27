@@ -229,7 +229,7 @@ const REABERTAS_SQL = (noPrazo: string, ids = '$2::uuid[]') =>
 
 /**
  * Vagas da função na festa, titulares vigentes e reaberturas no prazo (as de reabertasNoPrazo), lidos numa instrução só (B2b-3,
- * r2 e r6 do Astra, P2): um instantâneo para os três, sem trava. Para a lista do app, que só mostra; quem decide trava as vagas.
+ * r2 e r6 do Astra, P2): um instantâneo para os três, sem trava, e o relógio da transação (o mesmo da lista; r8 do Astra, P2). Para a lista do app, que só mostra; quem decide trava as vagas.
  */
 export async function grupoNoInstante(tx: DbExecutor, empresaId: string, festaId: string, funcao: string, ref: RefFesta) {
   const ids = 'ARRAY(SELECT g.id FROM festa_vagas g WHERE g.empresa_id=$1::uuid AND g.festa_id=$2::uuid AND g.funcao=$4)';
@@ -238,7 +238,7 @@ export async function grupoNoInstante(tx: DbExecutor, empresaId: string, festaId
         WHERE v.empresa_id=$1::uuid AND v.festa_id=$2::uuid AND v.funcao=$4) x),'[]'::json) AS vagas,
       coalesce((SELECT json_agg(json_build_object('vaga_id',d.vaga_id,'prestador_id',d.prestador_id)) FROM festa_designacoes d
         WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY(${ids}) AND d.fim_vigencia IS NULL),'[]'::json) AS titulares,
-      coalesce((SELECT json_agg(r ORDER BY r.id) FROM (${REABERTAS_SQL('clock_timestamp()<n.prazo', ids)}) r),'[]'::json) AS reabertas`,
+      coalesce((SELECT json_agg(r ORDER BY r.id) FROM (${REABERTAS_SQL('transaction_timestamp()<n.prazo', ids)}) r),'[]'::json) AS reabertas`,
     [empresaId, festaId, MOTIVO_REABERTO, funcao])).rows;
   const vagas: VagaLinha[] = l.vagas.map(v => ({ ...v, inicio: new Date(v.inicio), fim: new Date(v.fim) }));
   return {
