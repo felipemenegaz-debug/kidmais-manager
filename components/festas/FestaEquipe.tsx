@@ -10,7 +10,7 @@ import { textoFaixa } from '@/lib/equipe/faixa-texto';
 import { diaEHora, linkDoConvite, linkWhatsApp, mensagemDeAviso, mensagemPronta, nomeNaSaudacao, numeroWhatsApp, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import { MSG_CHAMADA_MUDOU, MSG_CHAMADA_SEM_RECARGA, MSG_GESTAO_APROVA, MSG_SEM_RECARGA, detalhesDoTopo, fraseDoTopo, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, type AcaoDaChamada, type PedidoChamada, type PassoDaChamada } from '@/lib/equipe/chamar';
 import { ancoraQueCabe, bloqueadosDaLinha, MSG_RESERVAS_CHEIAS, origensParaCopiar, vagaDaEscala, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno,
-  nomesDoGrupo, resumoDasLinhas, semResposta,
+  nomesDoGrupo, resumoDasLinhas, semResposta, trocarLinkNasFilas,
   LIMITE_PESSOAS, MSG_ESPERA_EXPLICA, MSG_GRUPO_NOMES_IGUAIS, MSG_JA_COMBINEI_UMA, MSG_NAO_ENVIA, MSG_REPETIDA_SEM_LINKS, MSG_SEM_TURNO_LIVRE,
   type Candidato, type ChamadaDaTela, type FilaDeEnvio, type LinhaDaFuncao, type SituacaoEtiqueta, type UltimaFesta } from '@/lib/equipe/chamada-tela';
 import styles from './festa.module.css';
@@ -432,8 +432,11 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         const motivo = String((d as { motivo?: unknown }).motivo ?? 'a vaga mudou');
         setAviso(e.corpo.acao === 'gerar_link' ? `Nenhum link novo: ${motivo}.` : `Nada foi reaberto: ${motivo}.`);
       }
-      else if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string')
+      else if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string') {
         setLinkNovo({ vagaId: d.vagaId, ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') });
+        const novo = { ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') };
+        setFilas(fs => trocarLinkNasFilas(fs, novo)); setAbertas(xs => xs.filter(o => o !== novo.ofertaId));
+      }
       else if (d && (d as { vencida?: unknown }).vencida === true) setAviso(MSG_CONVITE_VENCEU);
       // Equipe sugerida: o texto vem do que o servidor criou (na repetição, o resultado original), também depois de confirmar os avisos.
       else if (e.corpo.acao === 'aplicar_sugestao' && d && typeof (d as { criadas?: unknown }).criadas === 'number')
@@ -772,6 +775,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {(form.tipo === 'remover' || form.tipo === 'encerrar') && <><h3 id="equipe-form-titulo">{form.tipo === 'remover' ? `Remover titular de ${form.vaga.funcao}` : `Encerrar vaga ${form.vaga.funcao}`}</h3>
         <label>Motivo<input name="motivo" required minLength={3} maxLength={300} /></label></>}
       {form.tipo === 'valor' && <><h3 id="equipe-form-titulo">Confirmar valor de {form.vaga.titular?.nome}</h3>
+        <p>{form.vaga.funcao} · {turnoTexto(form.vaga.inicio, form.vaga.fim)}</p>
         <label>Valor (R$; ex.: 220,00)<input name="valor" required inputMode="decimal" /></label></>}
       {form.tipo === 'revisar' && form.vaga.revisar && <><h3 id="equipe-form-titulo">Revisar turno: a festa mudou</h3>
         <ul>{linhasDaMudanca(form.vaga.revisar).map(l => <li key={l}>{l}</li>)}</ul>
@@ -968,7 +972,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           <a className={destaqueLink} href={linkWhatsApp(convite.telefone, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
         </div>
         {semCopiar === link.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}</div>}
-      {pode && aguardando && !link && <p className={styles.muted}>O link só aparece logo depois de criado. Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>}
+      {pode && aguardando && !link && <p className={styles.muted}>O link só aparece logo depois de criado. Gerar link novo faz o link anterior parar de funcionar. O convite e o prazo continuam os mesmos.</p>}
       {c?.oQueFazer && <p className={styles.muted}><strong>O que fazer agora:</strong> {c.oQueFazer}</p>}
 
       {temMais && <details className={styles.maisOpcoes}>
@@ -983,7 +987,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           {convite && !(aguardando && !noPlano) && <button type="button" disabled={travado} onClick={revogar} aria-label={`Revogar convite de ${convite.nome}`}>Revogar convite</button>}
           <button type="button" onClick={() => abrir({ tipo: 'encerrar', vaga: v })} aria-label={`Encerrar vaga: ${v.funcao}`}>Encerrar vaga</button>
         </div>}
-        {pode && convite && (!!link || !!v.titular) && <p className={styles.muted}>Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>}
+        {pode && convite && (!!link || !!v.titular) && <p className={styles.muted}>Gerar link novo faz o link anterior parar de funcionar. O convite e o prazo continuam os mesmos.</p>}
         {c && (pode || c.reservas.length > 0) && <section aria-label={`Reservas de ${v.funcao}`} className={styles.row}>
           {c.reservas.length > 0 ? <p><strong>Reservas em ordem ({c.reservas.length})</strong></p> : <p><strong>Reservas:</strong> nenhuma nesta vaga.</p>}
           {!v.titular && !modoB2 && <p className={styles.muted}>Quem está na lista pode ser chamado, na ordem, se o convite for recusado ou vencer.</p>}
@@ -1035,15 +1039,17 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const reabrir = l.chamadas.flatMap(c => c.espera.filter(e => e.podeReabrir).slice(0, 1).map(e => ({ ...e, vagaId: c.vagaId })));
     const aRevisar = l.vagas.filter(v => v.revisar), valorAConfirmar = (v: Vaga) => dados.veValores && !!v.titular?.aConfirmar && !v.revisar;
     const temAcao = aRevisar.length > 0 || reabrir.length > 0 || minhasFilas.length > 0 || l.vagas.some(v => valorAConfirmar(v) || !!v.titular?.conflitos.length)
-      || l.chamadas.some(c => c.aviso) || pendentes.some(p => linkNovo?.ofertaId === p.ofertaId) || (!!aviso && ids.has(avisoVaga)) || aberto || (!!vagaDoEditor && ids.has(vagaDoEditor));
+      || l.chamadas.some(c => c.aviso) || pendentes.length > 0 || aberto || (!!vagaDoEditor && ids.has(vagaDoEditor));
+    const naEspera = new Set(l.chamadas.flatMap(c => c.espera.map(e => e.prestadorId))).size;
     const completa = l.faltam <= 0, recolhida = completa && !temAcao && !verFuncao[l.chave];
     /** Ação de uma vaga aberta pela linha da pessoa: revisar o turno ou confirmar o valor. */
-    const acaoDaVaga = (v: Vaga, nome: string) => <div key={v.id}>
+    const acaoDaVaga = (v: Vaga, quem: string, comTurno = false) => { const nome = comTurno ? `${quem}, ${turnoTexto(v.inicio, v.fim)}` : quem; return <div key={v.id}>
+      {comTurno && <p className={styles.muted}>{turnoTexto(v.inicio, v.fim)}</p>}
       {ativa && <div className={styles.actions}>{v.revisar
         ? <button type="button" onClick={() => abrir({ tipo: 'revisar', vaga: v, naLinha: true })} aria-label={`Revisar turno de ${nome}`}>Revisar turno</button>
         : <button type="button" onClick={() => abrir({ tipo: 'valor', vaga: v, naLinha: true })} aria-label={`Confirmar valor: ${nome}`}>Confirmar valor</button>}</div>}
       {naLinha && vagaDoEditor === v.id && editor}
-    </div>;
+    </div>; };
     const origens = origensParaCopiar(l);
     const copiarDe = origens.find(v => v.id === origemMais[l.chave]) ?? origens[0] ?? null;
     const turnos = [...new Set(l.vagas.map(v => turnoTexto(v.inicio, v.fim)))];
@@ -1053,23 +1059,24 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       comandoRapido(v.id, { acao: 'mais_vagas', revisao: v.revisao, quantidade: 1 }, `Mais 1 vaga de ${l.funcao}. Agora é só chamar.`, urlEquipe);
     };
     /** Convite sem resposta na linha da pessoa: prazo, "Lembrar" e, em "Mais", "Gerar link novo". Com o link novo à mão, a mensagem pronta. */
+    const marcarAberta = (o: string) => setAbertas(xs => (xs.includes(o) ? xs : [...xs, o]));
     const semRespostaDa = (p: (typeof pendentes)[number]) => {
       const tel = p.telefone ?? telefoneDoProfissional(p.prestadorId), link = linkNovo?.ofertaId === p.ofertaId ? linkNovo : null;
       const msg = { nome: nomeNaSaudacao(p.nome, tipoDoProfissional(p.prestadorId)), buffet: convites?.buffet ?? '', funcao: l.funcao, inicio: p.inicio, fim: p.fim, prazo: p.prazo };
       const novo = link ? mensagemPronta({ ...msg, link: linkDoConvite(window.location.origin, link.segredo) }) : '';
       return <div key={p.ofertaId} className={styles.pessoaConvite}>
         <p className={styles.muted}>{turnos.length > 1 ? `${turnoTexto(p.inicio, p.fim)} · ` : ''}responder até {quando(p.prazo)} · {p.linkAbertoEm ? 'abriu o link' : 'ainda não abriu o link'}</p>
-        {ativa && !porMandar.has(p.ofertaId) && <>
-          {!link && <div className={styles.actions}><a className={styles.button} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, mensagemDeLembrete(msg))} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Lembrar pelo WhatsApp: ${p.nome}`}>Lembrar</a></div>}
+        {ativa && <>
+          {!porMandar.has(p.ofertaId) && (!link || abertas.includes(p.ofertaId)) && <div className={styles.actions}><a className={styles.button} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, mensagemDeLembrete(msg))} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Lembrar pelo WhatsApp: ${p.nome}`}>Lembrar</a></div>}
           <details className={styles.maisDaPessoa}><summary aria-label={`Mais sobre o convite de ${p.nome}`}>Mais</summary>
-            <p className={styles.muted}>Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>
+            <p className={styles.muted}>Gerar link novo faz o link anterior parar de funcionar. O convite e o prazo continuam os mesmos.</p>
             <div className={styles.actions}><button type="button" disabled={travadoB2} onClick={() => comandoRapido(p.ancoraId, { acao: 'gerar_link', ofertaId: p.ofertaId }, 'Link novo gerado: o anterior deixou de valer. Copie a mensagem ou abra no WhatsApp.')} aria-label={`Gerar link novo: ${p.nome}`}>Gerar link novo</button></div>
           </details></>}
         {link && <div className={styles.success} ref={mensagemRef}>
           <p className={[styles.bolha, styles.quebra].join(' ')}>{novo}</p>
           <div className={styles.actions}>
-            <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, novo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
-            <button type="button" onClick={() => copiar(novo, link.ofertaId)}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+            <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, novo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={() => marcarAberta(link.ofertaId)}>Abrir no WhatsApp</a>
+            <button type="button" onClick={() => copiar(novo, link.ofertaId, () => marcarAberta(link.ofertaId))}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
           </div>
           {semCopiar === link.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
         </div>}
@@ -1079,8 +1086,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       <h3>{l.funcao} <span className={styles.contaFuncao}>{conta}</span></h3>
       <p>{turnos.join(' · ')} · <strong>{falta}</strong>{l.aguardando ? ` · ${l.aguardando} aguardando resposta` : ''}</p>
       {completa && !temAcao && <div className={styles.recolhidaLinha}>
-        {recolhida && <p>{l.pessoas.filter(p => p.situacao === 'ok').map(p => p.nome).join(', ')}</p>}
+        {recolhida && <p>{l.pessoas.filter(p => p.situacao === 'ok').map(p => p.nome).join(', ')}{naEspera ? ` · ${naEspera} na lista de espera` : ''}</p>}
         <button type="button" aria-expanded={!recolhida} aria-label={`${recolhida ? 'Ver detalhes' : 'Recolher'}: ${l.funcao}`} onClick={() => setVerFuncao(m => ({ ...m, [l.chave]: recolhida }))}>{recolhida ? 'Ver detalhes' : 'Recolher'}</button></div>}
+      {l.avisoDaRegra && <p className={styles.muted} role="note">{l.avisoDaRegra}</p>}
+      {aviso && avisoVaga && ids.has(avisoVaga) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
       <div hidden={recolhida}>
       <ul className={styles.pessoas} aria-label={`Pessoas de ${l.funcao}`}>
         {l.pessoas.map(p => {
@@ -1088,7 +1097,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           return <li key={p.prestadorId} className={CLASSE_ETIQUETA[p.situacao]}>
             <p><strong>{p.nome}</strong> · {p.texto}</p>
             {dela.flatMap(v => v.titular?.conflitos ?? []).map((k, i) => <p key={i} className={styles.warning}>Conflito: também escalado como {k.funcao} em {turnoTexto(k.inicio, k.fim)}.</p>)}
-            {dela.filter(v => v.revisar || valorAConfirmar(v)).map(v => acaoDaVaga(v, p.nome))}
+            {dela.filter(v => v.revisar || valorAConfirmar(v)).map(v => acaoDaVaga(v, p.nome, dela.length > 1))}
+            {/* A etiqueta mostra só a situação mais forte: quem confirmou de manhã e espera vaga à tarde tem a espera dita aqui. */}
+            {(p.situacao !== 'espera' || turnos.length > 1) && l.chamadas.filter(c => c.espera.some(e => e.prestadorId === p.prestadorId)).map(c => { const v = l.vagas.find(x => x.id === c.vagaId);
+              return <p key={c.chamadaId} className={styles.muted}>na lista de espera{v ? `: ${turnoTexto(v.inicio, v.fim)}` : ''}</p>; })}
             {pendentes.filter(x => x.prestadorId === p.prestadorId).map(semRespostaDa)}
             {ativa && reabrir.filter(e => e.prestadorId === p.prestadorId).map(e => <div key={e.ofertaId} className={styles.actions}>
               <button type="button" disabled={travadoB2} onClick={() => comandoRapido(e.vagaId, { acao: 'reabrir_espera', ofertaId: e.ofertaId, prazoMinutos: 1440 }, `Convite de ${e.nome} reaberto. Copie a mensagem ou abra no WhatsApp.`)}>Reabrir convite de {e.nome}</button></div>)}
@@ -1097,7 +1109,6 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {l.vazios > 0 && <li className={styles.etiquetaVazia}>{l.vazios === 1 ? '1 vaga sem ninguém' : `${l.vazios} vagas sem ninguém`}</li>}
         {aRevisar.filter(v => !v.titular).map(v => <li key={v.id} className={styles.etiquetaNao}><p>Vaga com o turno a revisar: {turnoTexto(v.inicio, v.fim)}</p>{acaoDaVaga(v, l.funcao)}</li>)}
       </ul>
-      {l.avisoDaRegra && <p className={styles.muted} role="note">{l.avisoDaRegra}</p>}
       {l.chamadas.filter(c => c.aviso || c.espera.length > 1).map(c => <div key={c.chamadaId} className={styles.warning}>
         {c.aviso && <p>{c.aviso}</p>}
         {c.espera.length > 1 && <p><strong>Lista de espera, em ordem:</strong> {c.espera.map(e => e.nome).join(', ')}</p>}
@@ -1109,7 +1120,6 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           {origens.map(v => <option key={v.id} value={v.id}>{turnoTexto(v.inicio, v.fim)}{v.tarefas.trim() ? ` · ${v.tarefas.trim()}` : ''}{dados.veValores && v.valorCentavos != null ? ` · ${reais(v.valorCentavos)}` : ''}</option>)}</select></label>}
         <button type="button" disabled={travadoB2 || !copiarDe} onClick={maisUma} aria-label={`Mais uma vaga de ${l.funcao}`}>+1 vaga</button>
       </div>}
-      {aviso && avisoVaga && ids.has(avisoVaga) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
       {aberto && editor}
       {minhasFilas.map(fila => {
         const comLink = fila.itens.map(it => ({ ...it, link: linkDoConvite(window.location.origin, it.segredo) }));
@@ -1144,8 +1154,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
               <p className={[styles.bolha, styles.quebra].join(' ')}>{texto}</p>
               <div className={styles.actions}>
                 <a className={feito ? styles.button : `${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-                  onClick={() => setAbertas(xs => (xs.includes(it.ofertaId) ? xs : [...xs, it.ofertaId]))} aria-label={`Abrir no WhatsApp: ${it.nome}`}>Abrir no WhatsApp</a>
-                <button type="button" onClick={() => copiar(texto, it.ofertaId, () => setAbertas(xs => (xs.includes(it.ofertaId) ? xs : [...xs, it.ofertaId])))} aria-label={`Copiar mensagem de ${it.nome}`}>{copiado === it.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+                  onClick={() => marcarAberta(it.ofertaId)} aria-label={`Abrir no WhatsApp: ${it.nome}`}>Abrir no WhatsApp</a>
+                <button type="button" onClick={() => copiar(texto, it.ofertaId, () => marcarAberta(it.ofertaId))} aria-label={`Copiar mensagem de ${it.nome}`}>{copiado === it.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
               </div>
               {semCopiar === it.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
             </div>;
@@ -1194,7 +1204,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {operar && !dados.cancelada && !dados.removida && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Acrescentar outra função</button></div>}
     </> : dados.vagas.map(cartaoDaVaga)}
 
-    <details className={styles.card} data-mais=""><summary>Mais: {sug ? 'pacote, ' : ''}{dados.previsto.texto ? 'valores, ' : ''}profissionais e histórico</summary>
+    <details className={styles.card} data-mais=""><summary>Mais: {sug && !motivoNoTopo ? 'pacote, ' : ''}{dados.previsto.texto ? 'valores, ' : ''}profissionais e histórico</summary>
     {!motivoNoTopo && blocoSugestao}
     {dados.previsto.texto && <p><strong>Previsto da equipe:</strong> {dados.previsto.texto}</p>}
     <p className={styles.muted}>A equipe não cria contas a pagar nem muda a margem.</p>

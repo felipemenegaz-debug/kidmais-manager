@@ -64,7 +64,7 @@ test('rótulos com o nome em Aprovar, Convidar e Remover; aviso ao lado de "Gera
   for (const r of ['Aprovar de novo Ana Souza', 'Convidar Ana Souza', 'Remover Ana Souza']) assert.ok(botao(a, r), r);
   a = await pronto(montar(() => convites(true), []));
   assert.ok(botao(a, 'Gerar link novo'));
-  assert.match(texto(a), /Gerar link novo faz o link já enviado parar de funcionar/);
+  assert.match(texto(a), /Gerar link novo faz o link anterior parar de funcionar/);
   assert.match(texto(a), /sem compensação/, 'compensação zero aparece como "sem compensação"');
 });
 
@@ -768,7 +768,7 @@ test('tela A (itens 2, 3 e 5): uma ação de destaque por situação; o resto fi
   const gerar = botao(a, 'Gerar link novo')!;
   assert.equal(gerar.props.className, 'primary destaque'); assert.equal(dentroDeDetails(a, gerar), false);
   assert.match(texto(a), /Aguardando Ana Souza até 04\/06 às 12:00/);
-  assert.match(texto(a), /Gerar link novo faz o link já enviado parar de funcionar/);
+  assert.match(texto(a), /Gerar link novo faz o link anterior parar de funcionar/);
   assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined);
   const revogar = botao(a, 'Revogar convite de Ana Souza')!; assert.equal(dentroDeDetails(a, revogar), true);
   assert.ok(botao(a, 'Escalar direto'), 'escalar direto continua alcançável com convite aguardando'); assert.equal(dentroDeDetails(a, botao(a, 'Escalar direto')!), true);
@@ -1425,7 +1425,7 @@ test('proposta C: o topo conta quem foi chamado em lote; Lembrar fica na linha d
     assert.match(texto(linhaDe(a, 'Duda Melo')), /não respondeu no prazo$/);
     assert.equal(elementos(linhaDe(a, 'Ana Souza')!).filter(e => e.type === 'button' || e.type === 'a').length, 0, 'confirmada e sem pendência: nenhum botão');
     assert.equal(elementos(a).some(e => e.props['aria-label'] === 'Legenda das etiquetas'), false);
-    assert.doesNotMatch(texto(a), /enviadas?\b/);
+    assert.doesNotMatch(texto(a), /enviad[ao]s?\b/);
     // O que saiu da vista continua em "Mais".
     for (const r of ['Cadastrar profissional']) assert.equal(dentroDeDetails(a, botao(a, r)!), true, r);
     const mais = elementos(a).find(e => e.type === 'details' && e.props['data-mais'] === '')!;
@@ -1467,6 +1467,57 @@ test('proposta C: a regra do pacote só fica à vista quando há vaga a criar; s
     assert.equal(dentroDeDetails(a, bloco(a)), true);
     const sem = { ok: false, aplicavel: false, regraId: null, regraRevisao: null, convidados: null, motivo: 'PACOTE_NAO_IDENTIFICADO', mensagem: 'O contrato desta festa não identifica o pacote: não há equipe sugerida.' };
     a = await pronto(montar(() => convites(false), [], { ...equipe, vagas: [], sugestao: sem }));
+    assert.ok(bloco(a), 'o bloco existe');
+    assert.match(texto(bloco(a)), /não identifica o pacote/);
     assert.equal(dentroDeDetails(a, bloco(a)), false);
+    assert.doesNotMatch(texto(elementos(a).find(e => e.type === 'summary' && /^Mais:/.test(texto(e)))), /pacote/);
   });
+});
+
+test('proposta C (Astra): função completa com convite sem resposta fica aberta com Lembrar; dois turnos da mesma pessoa são identificados e cada valor vai para a vaga certa', async () => {
+  await comJanela(async () => {
+    const cheia = { ...equipeC, vagas: [{ ...equipeC.vagas[0] }] };
+    let m = montar(() => ({ ...convitesB2(), chamadas: [{ ...chamadaC([conviteC(2, 'Bia Lima', 'ABERTA')]), vagaId: G(1), vagas: [G(1)], livres: 0 }] }), [], cheia, prestadoresB2);
+    let a = await pronto(m);
+    assert.equal(botao(a, 'Ver detalhes: Garçom'), undefined, 'não recolhe');
+    assert.ok(elementos(linhaDe(a, 'Bia Lima')!).some(e => e.type === 'a' && texto(e) === 'Lembrar'));
+    const t = { ...titularAna, aConfirmar: true };
+    const dois = { ...equipeC, vagas: [{ ...equipeC.vagas[0], titular: t }, { ...equipeC.vagas[1], inicio: '2027-06-05T10:00', fim: '2027-06-05T14:00', titular: { ...t, designacaoId: 'd2' } }] };
+    m = montar(() => convitesB2(), [ok({})], dois, prestadoresB2);
+    a = await pronto(m);
+    const bs = elementos(linhaDe(a, 'Ana Souza')!).filter(e => e.type === 'button' && texto(e) === 'Confirmar valor');
+    assert.equal(bs.length, 2);
+    assert.equal(new Set(bs.map(b => b.props['aria-label'])).size, 2);
+    const daManha = bs.find(b => /10:00/.test(String(b.props['aria-label'])))!;
+    (daManha.props.onClick as (e?: unknown) => void)({ currentTarget: null });
+    await tique(); a = m.render();
+    assert.match(texto(editorDe(a)), /10:00/);
+    await salvar(m);
+    assert.equal(m.posts[0].corpo.vagaId, G(2));
+  }, { valor: '150,00' });
+});
+
+test('proposta C (Astra): link novo com a lista de mensagens aberta troca o link também na lista; Lembrar volta depois de copiar', async () => {
+  await comJanela(async () => {
+    const vivos = () => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', 'ABERTA')])] });
+    const m = montar(vivos, [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z',
+      convites: [{ ofertaId: 'of1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) }] }),
+      ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })],
+      equipeB2, [...prestadoresB2, { ...prestadoresB2[0], id: 'p9', nome: 'Zeca Dias' }]);
+    await pronto(m);
+    let a = await clicar(m, 'Chamar pessoas: Garçom');
+    (elementos(a).find(e => e.type === 'input' && e.props.type === 'checkbox')!.props.onChange as () => void)(); await tique();
+    a = await salvar(m);
+    assert.match(texto(a), /#t=B{43}/);
+    const lembrar = () => elementos(linhaDe(m.render(), 'Bia Lima')!).find(e => e.type === 'a' && texto(e) === 'Lembrar');
+    assert.equal(lembrar(), undefined, 'mensagem ainda por mandar');
+    a = await clicar(m, 'Gerar link novo: Bia Lima');
+    for (let i = 0; i < 6; i++) await tique();
+    a = m.render();
+    assert.doesNotMatch(texto(a), /#t=B{43}/, 'o link que deixou de valer some de toda a tela');
+    assert.match(texto(elementos(a).find(e => e.type === 'section' && /^Mensagens para mandar/.test(String(e.props['aria-label'])))), /#t=N{43}/);
+    const abrirNovo = elementos(linhaDe(a, 'Bia Lima')!).find(e => e.type === 'a' && texto(e) === 'Abrir no WhatsApp')!;
+    (abrirNovo.props.onClick as () => void)(); await tique();
+    assert.ok(lembrar(), 'Lembrar volta');
+  }, { prazoMinutos: '1440' });
 });

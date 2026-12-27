@@ -40,7 +40,7 @@ export type VagaDaLinha = {
 export type ConviteIndividual = { vagaId: string; convite: { id: string; prestadorId: string; nome: string; prazo: string; telefone?: string | null; linkAbertoEm?: string | null } | null;
   /** Lista de reservas da vaga (sem as removidas), para o limite de 50 por vaga. */
   reservas?: ReadonlyArray<{ prestadorId: string; nome: string }>;
-  historico?: ReadonlyArray<{ id: string; prestadorId?: string; nome: string; estado: string }> };
+  historico?: ReadonlyArray<{ id: string; prestadorId?: string; nome: string; estado: string; encerradaEm?: string | null }> };
 export type FuncaoDaRegra = { chave: string; rotulo: string; exigidas: number; soNaFesta?: boolean };
 
 export type SituacaoEtiqueta = 'ok' | 'esp' | 'espera' | 'nao';
@@ -103,10 +103,12 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
     const abertas = porChave.get(chave)!;
     const ids = new Set(abertas.map(v => v.id));
     const chamadas = (o.chamadas ?? []).filter(c => (c.funcao !== null && normalizarChave(c.funcao) === chave) || ids.has(c.vagaId));
-    const etiquetas = new Map<string, Etiqueta>();
-    const marcar = (prestadorId: string, nome: string, situacao: SituacaoEtiqueta, texto = TEXTO_SITUACAO[situacao]) => {
+    const etiquetas = new Map<string, Etiqueta>(), desfechoEm = new Map<string, string>();
+    const marcar = (prestadorId: string, nome: string, situacao: SituacaoEtiqueta, texto = TEXTO_SITUACAO[situacao], em = '') => {
       const atual = etiquetas.get(prestadorId);
-      if (!atual || PESO[situacao] > PESO[atual.situacao]) etiquetas.set(prestadorId, { prestadorId, nome, situacao, texto });
+      // Recusa e prazo vencido têm o mesmo peso: vale o desfecho mais recente (proposta C, P2 do Astra).
+      const maisNovo = situacao === 'nao' && atual?.situacao === 'nao' && em > (desfechoEm.get(prestadorId) ?? '');
+      if (!atual || PESO[situacao] > PESO[atual.situacao] || maisNovo) { etiquetas.set(prestadorId, { prestadorId, nome, situacao, texto }); desfechoEm.set(prestadorId, em); }
     };
     for (const v of abertas) if (v.titular) marcar(v.titular.prestadorId, v.titular.nome, 'ok');
     for (const i of o.individuais ?? []) if (ids.has(i.vagaId) && i.convite) marcar(i.convite.prestadorId, i.convite.nome, 'esp');
@@ -117,7 +119,7 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
       if (!ids.has(i.vagaId)) continue;
       for (const h of i.historico ?? []) {
         if (daChamada.has(h.id) || (h.estado !== 'RECUSADA' && h.estado !== 'VENCIDA')) continue;
-        if (h.prestadorId) marcar(h.prestadorId, h.nome, 'nao', TEXTO_SEM_ACEITE[h.estado]);
+        if (h.prestadorId) marcar(h.prestadorId, h.nome, 'nao', TEXTO_SEM_ACEITE[h.estado], h.encerradaEm ?? '');
       }
     }
     for (const c of chamadas) for (const x of c.convites) {
@@ -125,7 +127,7 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
       if (x.escaladaDireto) continue;
       if (x.estado === 'ABERTA') marcar(x.prestadorId, x.nome, 'esp');
       else if (x.estado === 'ESPERA') marcar(x.prestadorId, x.nome, 'espera');
-      else if (x.estado === 'RECUSADA' || x.estado === 'VENCIDA') marcar(x.prestadorId, x.nome, 'nao', TEXTO_SEM_ACEITE[x.estado]);
+      else if (x.estado === 'RECUSADA' || x.estado === 'VENCIDA') marcar(x.prestadorId, x.nome, 'nao', TEXTO_SEM_ACEITE[x.estado], x.encerradaEm ?? '');
     }
     const pessoas = [...etiquetas.values()].sort((a, b) => PESO[b.situacao] - PESO[a.situacao] || a.nome.localeCompare(b.nome, 'pt-BR'));
     const confirmados = abertas.filter(v => v.titular).length;
@@ -139,7 +141,9 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
     const grupos = gruposDaLinha(abertas);
     const esperando = new Map<string, Set<string>>();
     const anotar = (g: string | null | undefined, prestadorId: string) => { if (g) esperando.set(g, (esperando.get(g) ?? new Set()).add(prestadorId)); };
-    for (const i of o.individuais ?? []) if (i.convite) anotar(grupos.get(i.vagaId), i.convite.prestadorId);
+    // Convite individual vale só para a vaga dele: se ela já tem titular, não cobre outra vaga livre do grupo (proposta C, P2 do Astra).
+    const semTitular = new Set(abertas.filter(v => !v.titular).map(v => v.id));
+    for (const i of o.individuais ?? []) if (i.convite && semTitular.has(i.vagaId)) anotar(grupos.get(i.vagaId), i.convite.prestadorId);
     for (const c of chamadas) for (const x of c.convites) if (x.estado === 'ABERTA' && !x.escaladaDireto) anotar(grupoDaChamada(c, grupos), x.prestadorId);
     const livresPorGrupo = new Map<string, number>();
     for (const v of abertas) if (!v.titular) livresPorGrupo.set(grupos.get(v.id)!, (livresPorGrupo.get(grupos.get(v.id)!) ?? 0) + 1);
@@ -390,6 +394,19 @@ export function resumoDasLinhas(linhas: readonly LinhaDaFuncao[], individuais?: 
 /** Fila de envio guardada só na memória da tela: um convite por pessoa, com o link pessoal (nunca persistido). */
 export type ItemDaFila = { ofertaId: string; prestadorId: string; nome: string; segredo: string };
 export type FilaDeEnvio = { chamadaId: string; vagaId: string; funcao: string; inicio: string; fim: string; prazo: string; lugares: number; itens: ItemDaFila[] };
+
+/**
+ * Link novo de um convite que ainda está na lista de mensagens: o anterior deixou de valer, então a lista passa a usar o novo.
+ * Com outro prazo (convite reaberto) a mensagem da lista ficaria errada: o item sai, e a mensagem fica só na linha da pessoa.
+ */
+export function trocarLinkNasFilas(filas: readonly FilaDeEnvio[], novo: { ofertaId: string; segredo: string; prazo: string }): FilaDeEnvio[] {
+  return filas.flatMap(f => {
+    if (!f.itens.some(i => i.ofertaId === novo.ofertaId)) return [f];
+    const mesmoPrazo = !novo.prazo || Date.parse(novo.prazo) === Date.parse(f.prazo);
+    const itens = mesmoPrazo ? f.itens.map(i => (i.ofertaId === novo.ofertaId ? { ...i, segredo: novo.segredo } : i)) : f.itens.filter(i => i.ofertaId !== novo.ofertaId);
+    return itens.length ? [{ ...f, itens }] : [];
+  });
+}
 
 /** Lê a resposta do chamar_pessoas. Sem segredo (repetição), devolve `repetida` e nenhum item: os links não voltam. */
 export function filaDaResposta(d: unknown, ctx: { funcao: string; inicio: string; fim: string; lugares: number }): { fila: FilaDeEnvio | null; repetida: boolean } {
