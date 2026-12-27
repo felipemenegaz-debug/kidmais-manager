@@ -160,6 +160,7 @@ Situação conforme a relação do Aviso `2026-11-17-privacidade`.
 | Prestador | O que guarda de pessoal | Onde olhar e conter |
 |---|---|---|
 | **Render** (hospedagem, banco, disco; Virginia, EUA) | Tudo | Painel: logs, Recovery, Shell; troca de env; suporte pelo painel; página de status |
+| **Asaas, conta do buffet** (Pix das parcelas; Brasil) | Nome e CPF, ou razão social e CNPJ, de quem contratou a festa, e as cobranças das parcelas | Painel do Asaas do próprio buffet; no iA.Fest, "Desconectar conta" no Perfil da empresa. A chave de API do buffet fica cifrada; em suspeita, o buffet a revoga no Asaas |
 | **Asaas** (cobrança da assinatura; Brasil) | Razão social e CNPJ da empresa cliente, cobranças; dados que o pagador informa direto ao Asaas | Painel do Asaas: cobranças, logs de webhook, chaves (`ASAAS_API_KEY`, `ASAAS_WEBHOOK_TOKEN`) |
 | **Resend** (e-mails transacionais; EUA) | E-mail, nome, nome da empresa e links de acesso | Painel do Resend: histórico de envios, chaves (`RESEND_API_KEY`), webhooks (`RESEND_WEBHOOK_SECRET`), domínio de envio configurado |
 | **OpenAI** (só geração de convites com IA; EUA) | Dados selecionados da festa e, com confirmação a cada geração, fotografia e imagens da galeria. A OpenAI informa que conteúdos podem ser mantidos temporariamente para monitoramento de abuso; não há promessa de retenção zero | Plataforma da OpenAI: uso por projeto, chaves (`OPENAI_API_KEY`), configurações de dados; pedidos de privacidade pelo canal oficial da OpenAI |

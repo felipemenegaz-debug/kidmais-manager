@@ -54,7 +54,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-25-privacidade');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-27-privacidade');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
@@ -181,7 +181,7 @@ test('grupo B (22/10): contratante PF/PJ, teste por documento, Fundador com rese
     assert.match(privacidade, /nome civil e CPF \(pessoa física, que contrata em nome próprio\)/);
     assert.ok(DOCUMENTOS.PRIVACIDADE.secoes.some((x) => x.id === 'cpf'), '/privacidade#cpf');
     assert.match(privacidade, /O mascaramento não é anonimização/);
-    assert.match(privacidade, /Asaas \| Asaas Gestão Financeira Instituição de Pagamento S\.A\. \(Brasil\) \| Cobrança da assinatura e pagamentos \| Nome civil e CPF \(pessoa física\) ou razão social e CNPJ/);
+    assert.match(privacidade, /Asaas \| Asaas Gestão Financeira Instituição de Pagamento S\.A\. \(Brasil\) \| Cobrança da assinatura \| Nome civil e CPF \(pessoa física\) ou razão social e CNPJ/);
     assert.match(privacidade, /registros de continuidade CPF → CNPJ \| Durante o contrato/);
 });
 
@@ -510,7 +510,7 @@ test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante
 
 test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da família antes de ligar a chave em production', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-25-privacidade');
+    assert.equal(p.versao, '2026-12-27-privacidade');
     const titulos = p.secoes.map((s) => s.titulo);
     const area = p.secoes.find((s) => s.id === 'area-familia');
     assert.ok(area, 'seção própria com âncora');
@@ -582,7 +582,7 @@ test('textos 2026-12-10 (A3 do plano A): importação de contratos por IA descri
 
 test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área da família, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-25-privacidade');
+    assert.equal(p.versao, '2026-12-27-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const area = p.secoes.find((s) => s.id === 'area-familia');
@@ -604,7 +604,7 @@ test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área d
 
 test('Aviso de privacidade 2026-12-13 (fidelidade 3b, G-1/H-1/H-3): lembrete de aniversário autorizado na área, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-25-privacidade');
+    assert.equal(p.versao, '2026-12-27-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     assert.ok(textoCanonico(DOCUMENTOS.DPA).includes('Enquanto o sistema não registrar essa autorização'), 'a frase do DPA continua (G-1)');
@@ -630,7 +630,7 @@ test('Aviso de privacidade 2026-12-13 (fidelidade 3b, G-1/H-1/H-3): lembrete de 
 
 test('Aviso de privacidade 2026-12-16 (link do cliente, D-LC-10): link do cadastro na área da família, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-25-privacidade');
+    assert.equal(p.versao, '2026-12-27-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const area = p.secoes.find((s) => s.id === 'area-familia')!.paragrafos.join('\n');
@@ -648,7 +648,7 @@ test('Aviso de privacidade 2026-12-16 (link do cliente, D-LC-10): link do cadast
 
 test('Aviso de privacidade 2026-12-24 (D-EF-8): profissionais que trabalham nas festas, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-25-privacidade');
+    assert.equal(p.versao, '2026-12-27-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const secao = p.secoes.find((s) => s.id === 'profissionais')!.paragrafos.join('\n');
@@ -664,7 +664,7 @@ test('Aviso de privacidade 2026-12-24 (D-EF-8): profissionais que trabalham nas 
 
 test('Aviso de privacidade 2026-12-25: conta do aplicativo da equipe e exclusão pelo Perfil, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-25-privacidade');
+    assert.equal(p.versao, '2026-12-27-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const secao = p.secoes.find((s) => s.id === 'conta-equipe')!.paragrafos.join('\n');
@@ -674,4 +674,26 @@ test('Aviso de privacidade 2026-12-25: conta do aplicativo da equipe e exclusão
     assert.ok(p.secoes.find((s) => s.id === 'retencao')!.tabela!.linhas.some((l) => l[0] === 'Conta do aplicativo da equipe'), 'linha da retenção');
     const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-24-privacidade');
     assert.equal(anterior?.hash, '7f80965f8ba0742c077634a31e98e9617ded6655c0e96a4f5544ed3e14c98f28', 'o Aviso 2026-12-24 publicado fica no histórico');
+});
+
+test('Aviso de privacidade 2026-12-27: Pix das parcelas pela conta do buffet no Asaas, sem mudar Termos nem DPA', () => {
+    const p = DOCUMENTOS.PRIVACIDADE;
+    assert.equal(p.versao, '2026-12-27-privacidade');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
+    // Texto aprovado por Felipe em 27/12/2026, inteiro.
+    const area = p.secoes.find((s) => s.id === 'area-familia')!.paragrafos;
+    assert.ok(area.includes('O buffet pode conectar a própria conta do Asaas para receber por Pix as parcelas da festa. Nesse caso, quando a família toca em “Pagar com Pix” na área “Minha festa”, enviamos à conta do buffet no Asaas o nome e o CPF de quem contratou a festa, ou a razão social e o CNPJ, se for empresa, junto com o valor, o vencimento, o número da parcela e um código interno da cobrança. Não enviamos dados da criança, telefone, e-mail nem endereço, e pedimos ao Asaas que não mande avisos de cobrança à família. Depois, consultamos no Asaas a situação da cobrança, o valor, a tarifa, as datas e eventuais devoluções, para mostrar o pagamento à equipe do buffet, que confere e confirma o recebimento. O buffet é o controlador desses dados e a Demerzel Labs atua como operadora. Se o buffet desconectar a conta, deixamos de enviar dados novos; o que já está no Asaas continua na conta do buffet, conforme as regras do Asaas.'));
+    // O que o Aviso promete é o que o adaptador envia: cliente só com nome e documento, sem avisos; cobrança sem outro dado da pessoa.
+    const asaas = readFileSync('lib/pagamentos/pix/provedor/asaas.ts', 'utf8');
+    assert.ok(asaas.includes("chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true })"), 'cliente enviado ao Asaas');
+    assert.ok(asaas.includes("customer: cliente, billingType: 'PIX', value: valorCentavos / 100, dueDate: vencimento, description: descricao.slice(0, 100), externalReference: referencia,"), 'cobrança enviada ao Asaas');
+    const finalidade = p.secoes.find((s) => s.id === 'finalidades')!.tabela!.linhas.find((l) => l[0] === 'Pix das parcelas pelo Asaas');
+    assert.match(finalidade?.[1] ?? '', /^Buffet controlador; Demerzel Labs operadora/);
+    const linhas = p.secoes.flatMap((s) => s.tabela?.linhas ?? []);
+    assert.equal(linhas.find((l) => l[0] === 'Asaas')?.[2], 'Cobrança da assinatura');
+    assert.equal(linhas.find((l) => l[0] === 'Asaas (conta do buffet)')?.[4], 'Em uso somente nos buffets que conectam a própria conta');
+    assert.ok(!textoCanonico(p).includes('Asaas para cobrança e pagamentos'), 'sai a frase genérica');
+    const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-25-privacidade');
+    assert.equal(anterior?.hash, 'e361746bc262928f9551c355b003d0b085d3f6b46a5ed08c146b35d5bb220962', 'o Aviso 2026-12-25 publicado fica no histórico');
 });
