@@ -305,6 +305,35 @@ test("ficha: o motivo de não haver área aberta, em todos os estados do link", 
       await cancelar(f);
       assert.deepEqual(await motivo(f), ["CONTRATO_CANCELADO", null, 0], "todos cancelados");
     });
+    // Duas janelas vencidas, a mais recente sem assinatura: assinar não abre nada, vale o fechamento da festa assinada.
+    await isolado(async () => {
+      const semAssinar = await festa(60, { irma: f });
+      await mudarData(f, -90);
+      await mudarData(semAssinar, -40);
+      await semAssinatura(semAssinar);
+      assert.deepEqual(await motivo(f), ["AREA_ENCERRADA", await fechamento(-90), 0]);
+    });
+    // Festa antiga encerrada e contrato futuro assinado com a festa removida: falta a festa, não outra contratação.
+    await isolado(async () => {
+      await mudarData(f, -40);
+      const nova = await festa(60, { irma: f });
+      await remover(nova);
+      assert.deepEqual(await motivo(f), ["SEM_FESTA_VALIDA", null, 0]);
+      const outra = await festa(70, { irma: f });
+      await semAssinatura(outra);
+      assert.deepEqual(await motivo(f), ["CONTRATO_NAO_ASSINADO", null, 0], "a assinatura pendente no prazo vem antes");
+    });
+    // Só contrato com a janela vencida, sem assinatura ou com a festa removida: o prazo terminou. dia() conta em UTC: -30
+    // ainda está na janela e -32 já está fora a qualquer hora de São Paulo.
+    for (const [preparar, noPrazo] of [[semAssinatura, "CONTRATO_NAO_ASSINADO"], [remover, "SEM_FESTA_VALIDA"]] as const) {
+      await isolado(async () => {
+        await preparar(f);
+        await mudarData(f, -30);
+        assert.deepEqual(await motivo(f), [noPrazo, null, 0], "festa passada, janela ainda aberta");
+        await mudarData(f, -32);
+        assert.deepEqual(await motivo(f), ["PRAZO_ENCERRADO", null, 0], noPrazo + " com a janela vencida");
+      });
+    }
     // Várias abertas: a ordem de D-LC-5 na leitura da ficha (à frente, a mais próxima; depois a passada mais recente).
     await isolado(async () => {
       const perto = await festa(20, { irma: f });

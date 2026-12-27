@@ -16,6 +16,7 @@ function motivo({ semArea, areaEncerradaEm }: EstadoLinkCliente): string | null 
     case 'CONTRATO_NAO_ASSINADO': return 'Há um contrato deste cliente ainda sem assinatura. A área da família abre depois da assinatura.';
     case 'AREA_ENCERRADA': return `A área da família deste cliente foi encerrada depois da última festa${areaEncerradaEm ? `, em ${dia(areaEncerradaEm, 'numeric')}` : ''}. Ela volta a abrir quando houver uma nova festa contratada.`;
     case 'SEM_FESTA_VALIDA': return 'O contrato deste cliente está assinado, mas não há uma festa ativa ligada a ele. A área da família abre quando houver uma festa ativa.';
+    case 'PRAZO_ENCERRADO': return 'O prazo da área da família terminou para o contrato deste cliente. Ela fica disponível quando houver uma nova festa com contrato assinado.';
     default: return null;
   }
 }
