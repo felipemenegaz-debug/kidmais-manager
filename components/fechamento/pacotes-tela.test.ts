@@ -274,3 +274,16 @@ test('cartão do pacote: o texto do desconto diz se vem do dia, da promoção ou
     const tela = readFileSync('components/fechamento/EscolhaPacote.tsx', 'utf8');
     assert.match(tela, /Tabela \$\{numeroParaMoeda\(item\.precoData\.base\)\} · \$\{origemDescontoCartao\(item\.precoData\)\}\./);
 });
+
+test('mensagens de erro do fechamento público têm contraste legível', () => {
+    const css = readFileSync('components/fechamento/FechamentoWizard.module.css', 'utf8');
+    const cor = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        .reduce((soma, v, i) => soma + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const rosa = [...readFileSync('components/site/tokens-publicos.css', 'utf8').matchAll(/--ia-rosa:\s*(#[0-9a-f]{6})/gi)][0]?.[1];
+    const regra = css.match(/\.publico :is\(\.errorBox,\.inlineError\) \{ color: var\(--ia-rosa\); background: (#[0-9a-f]{6});/i);
+    assert.ok(rosa && regra, 'texto e fundo definidos na mesma regra');
+    assert.equal(css.match(/\.publico [^{\n]*\.inlineError/g)?.length, 1, 'nenhuma outra regra troca só uma das cores');
+    const [claro, escuro] = [cor(rosa), cor(regra[1])].sort((a, b) => b - a);
+    assert.ok((claro + 0.05) / (escuro + 0.05) >= 4.5, 'contraste mínimo de 4,5');
+});

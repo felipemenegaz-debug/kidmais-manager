@@ -1329,8 +1329,7 @@
 .publico :is(.packageCard,.paymentCard,.infoBox,.warningBox,.summaryCard,.contractNotice,.identificationPanel,.packageDetails,.liveTotals) :is(p,small) { color: var(--muted); }
 .publico :is(.packageBadge,.warningBox,.consultNotice) { color: var(--ia-ambar); background: #392d20; border-color: #815f34; }
 .publico .packageMotivo { color: var(--ia-ambar) !important; }
-.publico .errorBox { color: var(--ia-rosa); background: #3a232f; border-color: #985969; }
-.publico .inlineError { color: var(--ia-rosa); }
+.publico :is(.errorBox,.inlineError) { color: var(--ia-rosa); background: #3a232f; border-color: #985969; }
 .publico .field :is(input,textarea,select), .publico :is(.guestEditor,.stepper) input {
   background: var(--ia-painel); color: var(--ink); border-color: var(--border);
 }

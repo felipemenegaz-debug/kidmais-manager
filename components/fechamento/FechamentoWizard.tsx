@@ -2697,7 +2697,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                   <span className={styles.foundBadge}>Cadastro encontrado</span>
                   <h3>Encontramos um cadastro para este {cnpjDaIdentificacao(cpfIdentificacao) ? "CNPJ" : "CPF"}.</h3>
                   <p className={styles.identificationText}>
-                    Para proteger seus dados, nenhuma informação pessoal é exibida antes da validação.
+                    Para proteger seus dados, nenhuma informação pessoal é exibida antes da validação.{" "}
                     {canaisIdentidade.length > 0 && canaisIdentidade.every((item) => item.canal === "EMAIL")
                       ? "O código será enviado para o e-mail cadastrado."
                       : "O código será enviado pelo WhatsApp transacional oficial para o número cadastrado."}
