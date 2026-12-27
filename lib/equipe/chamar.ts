@@ -84,18 +84,17 @@ export function resumoDaEquipe(vagas: ReadonlyArray<{ id: string; encerrada: boo
   return { total: abertas.length, confirmados, aguardando, semNinguem: abertas.length - confirmados - aguardando };
 }
 
-/**
- * Contadores curtos do resumo: "2 de 3 confirmados", "1 aguardando resposta", "0 sem ninguém".
- * Rodada 2 (P3-6): sem convites nesta festa (fora do plano ou sem a 168), `aguardando` é null e a etiqueta não aparece; só
- * volta se houver convite antigo ainda aguardando, para a conta fechar.
- */
-export function textosDoResumo(r: ResumoDaEquipe, comConvites = true): { confirmados: string; aguardando: string | null; semNinguem: string } {
-  if (!comConvites && r.aguardando === 0) return { ...textosDoResumo(r), aguardando: null };
-  return {
-    confirmados: `${r.confirmados} de ${r.total} ${r.confirmados === 1 ? 'confirmado' : 'confirmados'}`,
-    aguardando: `${r.aguardando} aguardando resposta`,
-    semNinguem: `${r.semNinguem} sem ninguém`,
-  };
+/** Frase do topo (proposta C, 27/12/2026): "Faltam 4 de 6 pessoas", ou "Equipe completa: 6 pessoas". Conta as vagas abertas sem titular. */
+export function fraseDoTopo(r: Pick<ResumoDaEquipe, 'total' | 'confirmados'>) {
+  const pessoas = r.total === 1 ? 'pessoa' : 'pessoas', faltam = r.total - r.confirmados;
+  if (faltam <= 0) return `Equipe completa: ${r.total} ${pessoas}`;
+  return `${faltam === 1 ? 'Falta' : 'Faltam'} ${faltam} de ${r.total} ${pessoas}`;
+}
+
+/** O que vem depois da frase, só quando existe: quem ainda não respondeu e, nesse caso, quantas vagas continuam sem ninguém chamado. */
+export function detalhesDoTopo(r: ResumoDaEquipe) {
+  if (r.aguardando <= 0) return [];
+  return [`${r.aguardando} aguardando resposta`, ...(r.semNinguem > 0 ? [r.semNinguem === 1 ? '1 vaga sem ninguém chamado' : `${r.semNinguem} vagas sem ninguém chamado`] : [])];
 }
 
 /** Pendências que só aparecem quando existem: "1 turno a revisar", "2 conflitos de horário", "1 valor a confirmar". */

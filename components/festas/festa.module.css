@@ -54,7 +54,6 @@
 /* Equipe da festa, tela A (21/12/2026): resumo de relance no topo, "Mais opções" por vaga e formulário dentro do cartão. */
 .resumoEquipe{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:12px 0;padding:0}
 .resumoEquipe li{padding:6px 12px;border-radius:999px;border:1px solid var(--input-border);background:var(--input-bg);font-weight:600;overflow-wrap:anywhere;min-width:0}
-.resumoEquipe li.resumoOk{border-color:var(--km-teal,#21663c)}
 .resumoEquipe li.resumoAlerta{border-color:#945000}
 .maisOpcoes{margin-top:12px;border-top:1px solid var(--input-border)}
 .page .maisOpcoes>summary{min-height:44px;padding:12px 0;font-weight:600}
@@ -75,13 +74,24 @@
 /* Tela B2 (22/12/2026): linha por função, etiquetas por estado, painel de chamar e fila de envio. */
 .linhaFuncao h3{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}
 .contaFuncao{font-size:1.2rem;font-weight:700}
-.legenda,.etiquetas{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:10px 0;padding:0}
-.legenda li,.etiquetas li{padding:4px 12px;border-radius:999px;border:1px solid var(--input-border);background:var(--input-bg);overflow-wrap:anywhere;min-width:0}
-.legenda li.etiquetaOk,.etiquetas li.etiquetaOk{border-color:var(--km-teal,#21663c);border-left-width:6px}
-.legenda li.etiquetaEsp,.etiquetas li.etiquetaEsp{border-color:var(--primary-violet,#7C3AED);border-left-width:6px}
-.legenda li.etiquetaEspera,.etiquetas li.etiquetaEspera{border-style:dashed;border-color:var(--primary-violet,#7C3AED)}
-.legenda li.etiquetaNao,.etiquetas li.etiquetaNao{border-color:#945000;opacity:.85}
-.legenda li.etiquetaVazia,.etiquetas li.etiquetaVazia{border-style:dashed;background:transparent}
+/* Proposta C (27/12/2026): uma linha por pessoa; a borda à esquerda repete a situação que o texto diz. */
+.fraseTopo{font-size:1.35rem;font-weight:700;margin:8px 0}
+.pessoas{list-style:none;margin:10px 0;padding:0}
+.pessoas>li{padding:8px 0 8px 14px;margin:8px 0;border-left:6px solid var(--input-border);overflow-wrap:anywhere;min-width:0}
+.pessoas>li>p{margin:0}
+/* "Lembrar" e "Mais" na mesma linha, também a 360 px; "Mais" aberto e a mensagem pronta ocupam a linha toda. */
+.pessoaConvite{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
+.pessoaConvite>p,.pessoaConvite>.success,.pessoaConvite>.maisDaPessoa[open]{flex:1 1 100%;min-width:0;margin:0}
+.pessoaConvite>.actions{margin:4px 0}
+.page .pessoaConvite>.actions>a.button{width:auto;border:2px solid #39657e}
+.page .maisDaPessoa>summary{min-height:44px;padding:10px 0;width:fit-content}
+.recolhidaLinha{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.recolhidaLinha p{margin:0;min-width:0;overflow-wrap:anywhere}
+.pessoas>li.etiquetaOk{border-color:var(--km-teal,#21663c)}
+.pessoas>li.etiquetaEsp{border-color:var(--primary-violet,#7C3AED)}
+.pessoas>li.etiquetaEspera{border-left-style:dashed;border-color:var(--primary-violet,#7C3AED)}
+.pessoas>li.etiquetaNao{border-color:#945000}
+.pessoas>li.etiquetaVazia{border-left-style:dashed}
 .page label.candidato{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:10px 0}
 .filaItem{padding:12px 0;border-bottom:1px solid var(--input-border)}.filaItem:last-child{border-bottom:0}
 .bolha{background:var(--input-bg);border-radius:10px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere}

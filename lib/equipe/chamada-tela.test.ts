@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { vagaDaEscala, LIMITE_PESSOAS, MSG_SEM_TURNO_LIVRE, MSG_TURNO_A_REVISAR, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao,
-  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, semResposta, vagaParaCopiar,
+  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, resumoDasLinhas, semResposta, apagarLinkNasFilas, trocarLinkNasFilas, vagaParaCopiar,
   type ChamadaDaTela, type ConviteDaChamada, type VagaDaLinha } from './chamada-tela.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
 
@@ -29,6 +29,16 @@ test('linha por função: denominador são as vagas abertas, a regra só avisa; 
   assert.equal(m.chave, 'monitor');
   assert.equal(m.avisoDaRegra, null, 'regra igual às vagas abertas: sem aviso');
   assert.equal(m.chamadas.length, 0);
+});
+
+test('proposta C: o resumo do topo conta os convites de "Chamar pessoas"; a mesma pessoa em duas funções conta uma vez; a etiqueta separa quem recusou de quem não respondeu', () => {
+  const vagas = [vaga(1, { titular: { prestadorId: id(101), nome: 'Pessoa 1' } }), vaga(2), vaga(3), vaga(4), vaga(5, { funcao: 'Monitor' }), vaga(6, { encerrada: true })];
+  const g = chamada([convite(2, 'ABERTA'), convite(3, 'ABERTA'), convite(4, 'RECUSADA'), convite(6, 'VENCIDA')], { vagas: [id(1), id(2), id(3), id(4)] });
+  const m = chamada([convite(2, 'ABERTA', { ofertaId: id(950) })], { chamadaId: id(901), vagaId: id(5), funcao: 'Monitor', vagas: [id(5)], livres: 1 });
+  const linhas = linhasPorFuncao(vagas, { chamadas: [g, m] });
+  assert.deepEqual(resumoDasLinhas(linhas), { total: 5, confirmados: 1, semNinguem: 1, aguardando: 2 });
+  assert.deepEqual(linhas[0].pessoas.filter(p => p.situacao === 'nao').map(p => [p.nome, p.texto]), [['Pessoa 4', 'recusou'], ['Pessoa 6', 'não respondeu no prazo']]);
+  assert.deepEqual(resumoDasLinhas([]), { total: 0, confirmados: 0, semNinguem: 0, aguardando: 0 });
 });
 
 test('turnos: vaga com titular ou turno a revisar não é âncora; termos diferentes viram turnos separados', () => {
@@ -214,7 +224,7 @@ test('mensagem do grupo: primeiro nome e link pessoal de cada um, sem valores; l
   assert.doesNotMatch(g, /R\$/);
   assert.match(mensagemDoGrupo({ buffet: '', funcao: 'Monitor', inicio: '2027-01-09T15:00', fim: '2027-01-09T20:00', prazo: '2027-01-08T21:00:00.000Z', lugares: 1, pessoas: [] }), /^Olá, pessoal! Precisamos de 1 pessoa para/);
   const l = mensagemDeLembrete({ nome: 'Ana', buffet: 'Casa Alegria', funcao: 'Garçom', inicio: '2027-01-09T15:00', fim: '2027-01-09T20:00', prazo: '2027-01-08T21:00:00.000Z' });
-  assert.equal(l, 'Olá, Ana! Casa Alegria lembra: falta você responder o convite para trabalhar como Garçom no dia 09/01, das 15:00 às 20:00. Use o link que mandamos antes e responda até 08/01 às 18:00.');
+  assert.equal(l, 'Olá, Ana! Casa Alegria lembra: falta você responder o convite para trabalhar como Garçom no dia 09/01, das 15:00 às 20:00. Responda pelo link do convite até 08/01 às 18:00. Se não encontrar o link, avise por aqui.');
   assert.doesNotMatch(l, /http/);
 });
 
@@ -242,4 +252,37 @@ test('corpos da tela B2 passam nos schemas do servidor', () => {
   ok(comandoConviteSchema.safeParse({ ...base, acao: 'gerar_link', vagaId: id(3), ofertaId: id(501) }));
   assert.ok(!comandoConviteSchema.safeParse({ ...base, acao: 'chamar_pessoas', vagaId: id(3), revisao: 2, pessoas: Array.from({ length: LIMITE_PESSOAS + 1 }, (_, i) => id(100 + i)) }).success, 'mais de 20 pessoas');
   ok(comandoConviteSchema.safeParse({ ...base, acao: 'chamar_pessoas', vagaId: id(3), revisao: 2, pessoas: Array.from({ length: LIMITE_PESSOAS }, (_, i) => id(100 + i)) }));
+});
+
+test('proposta C (Astra): convite individual de vaga já coberta não cobre a vaga livre; entre recusa e prazo vencido vale o mais recente; link novo substitui o da lista de mensagens', () => {
+  const vagas = [vaga(1, { titular: { prestadorId: id(101), nome: 'Pessoa 1' } }), vaga(2)];
+  const conv = { id: id(700), prestadorId: id(105), nome: 'Eva', prazo: '2027-01-08T18:00:00Z' };
+  assert.equal(linhasPorFuncao(vagas, { individuais: [{ vagaId: id(1), convite: conv }] })[0].vazios, 1);
+  assert.equal(linhasPorFuncao(vagas, { individuais: [{ vagaId: id(2), convite: conv }] })[0].vazios, 0);
+
+  const duas = [vaga(2), vaga(3)];
+  const [ana] = linhasPorFuncao(duas, { individuais: duas.map((v, i) => ({ vagaId: v.id, convite: { ...conv, id: id(710 + i) } })) });
+  assert.deepEqual([ana.vazios, ana.aguardando], [0, 1], 'duas vagas com convite, uma pessoa aguardando');
+  assert.equal(linhasPorFuncao(duas, { individuais: [{ vagaId: id(2), convite: conv }], chamadas: [chamada([convite(2, 'ABERTA')], { vagas: [id(2), id(3)] })] })[0].vazios, 0);
+
+  const historico = (em: string) => [{ vagaId: id(2), convite: null, historico: [{ id: id(701), prestadorId: id(104), nome: 'Pessoa 4', estado: 'RECUSADA', encerradaEm: em }] }];
+  const texto = (em: string) => linhasPorFuncao(vagas, { individuais: historico(em), chamadas: [chamada([convite(4, 'VENCIDA')])] })[0].pessoas.find(p => p.nome === 'Pessoa 4')?.texto;
+  assert.equal(texto('2027-01-05T10:00'), 'não respondeu no prazo');
+  assert.equal(texto('2027-01-09T10:00'), 'recusou');
+
+  const fila = { chamadaId: id(900), vagaId: id(2), funcao: 'Garçom', inicio: '', fim: '', prazo: '2027-01-08T18:00:00.000Z', lugares: 1,
+    itens: [{ ofertaId: 'o1', prestadorId: 'p1', nome: 'Ana', segredo: 'A' }, { ofertaId: 'o2', prestadorId: 'p2', nome: 'Bia', segredo: 'B' }] };
+  assert.deepEqual(trocarLinkNasFilas([fila], { ofertaId: 'o1', segredo: 'N', prazo: '2027-01-08T18:00:00Z' })[0].itens.map(i => i.segredo), ['N', 'B']);
+  assert.deepEqual(trocarLinkNasFilas([fila], { ofertaId: 'o1', segredo: 'N', prazo: '2027-01-09T18:00:00Z' })[0].itens.map(i => i.segredo), ['B'], 'outro prazo: sai da lista');
+  assert.deepEqual(trocarLinkNasFilas([{ ...fila, itens: fila.itens.slice(0, 1) }], { ofertaId: 'o1', segredo: 'N', prazo: '2027-01-09T18:00:00Z' }), []);
+  assert.deepEqual(trocarLinkNasFilas([fila], { ofertaId: 'x', segredo: 'N', prazo: '' }), [fila]);
+  const sem = apagarLinkNasFilas([fila], o => o === 'o1');
+  assert.deepEqual(sem[0].itens.map(i => [i.ofertaId, i.segredo]), [['o1', null], ['o2', 'B']], 'a pessoa continua na lista');
+  assert.deepEqual(trocarLinkNasFilas(sem, { ofertaId: 'o1', segredo: 'N', prazo: fila.prazo })[0].itens.map(i => i.segredo), ['N', 'B'], 'o link novo completa');
+
+  // Vencimento 45 s depois da recusa; e recusa depois do prazo, com o vencimento registrado só mais tarde.
+  const com = (recusa: string, prazo: string, registro: string | null) => linhasPorFuncao(vagas, { individuais: historico(recusa), chamadas: [chamada([convite(4, 'VENCIDA', { prazo, encerradaEm: registro })])] })[0]
+    .pessoas.find(p => p.nome === 'Pessoa 4')?.texto;
+  assert.equal(com('2027-01-08T10:00', '2027-01-08T13:00:45.000Z', null), 'não respondeu no prazo');
+  assert.equal(com('2027-01-08T11:00', '2027-01-08T13:00:00.000Z', '2027-01-08T12:00'), 'recusou');
 });
