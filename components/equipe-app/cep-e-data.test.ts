@@ -175,6 +175,8 @@ test('as barras entram sozinhas ao digitar, e a data só vale completa, real e a
 test('data colada: só a clara entra; com número a mais ou grupo torto, nada é cortado nem completado', () => {
   for (const [colada, tela] of [['1998-09-05', '05/09/1998'], [' 05/09/1998 ', '05/09/1998'], ['5-9-1998', '05/09/1998'], ['05091998', '05/09/1998'], ['5.9.1998', '05/09/1998']])
     for (const antes of ['', '01/01/1990']) assert.equal(data.aoDigitar(colada, antes, true), tela, colada);
+  assert.equal(data.aoDigitar('1998-09-05', '01/01/1990'), '05/09/1998', 'preenchida pelo navegador por cima de outra'); assert.equal(data.aoDigitar('5/9/1998', '01/01/1990'), '05/09/1998');
+  assert.equal(data.aoDigitar('1/1998', '15/09/1998'), '1/1998', 'apagar um pedaço não completa nada');
   for (const torta of ['011/2/2000', '05/091998', '05/09/19987', '050919987', '105/09/1998', '1/2/3/1998', '5/9/98', 'abc']) assert.equal(data.dataDigitada(data.aoDigitar(torta, '', true), HOJE), '', torta);
 });
 

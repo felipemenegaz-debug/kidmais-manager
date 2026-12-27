@@ -24,7 +24,8 @@ const semLetras = (t: string) => (/\d/.test(t) ? t.replace(/[^\d/.-]/g, '').slic
  * normal ("5/" vira 05/). Em qualquer correção no meio, o texto fica como ela deixou: completar ali trocaria a data.
  */
 export function aoDigitar(texto: string, anterior: string, inteira = false) {
-  if (inteira || !anterior) return dataInteira(texto);
+  // Data completa posta por cima de outra (preenchimento do navegador): mais de um caractere de diferença ou em ISO não é uma tecla.
+  if (inteira || !anterior || dataParaTela(texto) || Math.abs(texto.length - anterior.length) > 1) return dataInteira(texto);
   const noFim = NORMAL.test(anterior) && (anterior.slice(0, -1) === texto || texto.slice(0, -1) === anterior);
   if (!noFim) return semLetras(texto);
   if (texto.length > 10) return anterior;
