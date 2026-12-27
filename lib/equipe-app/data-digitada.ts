@@ -6,31 +6,33 @@ export function dataParaTela(iso: string) {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
 }
 
-/**
- * Coloca as barras enquanto a pessoa digita. "5/9/1998" vira 05/09/1998; a data em ISO (preenchimento do navegador) também entra.
- * Só números: divide por posição. Já com separador: respeita os grupos, e só o último, ainda sendo escrito, passa do tamanho.
- * Grupo malformado ("011/2/2000") fica como veio, para a data não virar outra.
- */
-export function comBarras(texto: string) {
-  const pronta = dataParaTela(texto.trim());
+const NORMAL = /^(\d{0,2}|\d\d\/\d{1,2}|\d\d\/\d\d\/\d{1,4})$/;
+const porPosicao = (d: string) => [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join('/');
+
+/** Texto que chega inteiro (colado ou preenchido pelo navegador). O que não for uma data clara fica como veio: nada é cortado nem completado. */
+export function dataInteira(texto: string, completar = true) {
+  const t = texto.trim(), pronta = dataParaTela(t);
   if (pronta) return pronta;
-  if (!/\d/.test(texto)) return '';
-  const partes = texto.trim().split(/\D+/), fechada = partes.at(-1) === '';
-  if (fechada) partes.pop();
-  const inteira = (i: number) => fechada || i < partes.length - 1;
-  if (partes.length > 3 || partes.some((p, i) => !p || (i < 2 && inteira(i) && p.length > 2)) || (partes[2] ?? '').length > 4) return partes.join('/') + (fechada ? '/' : '');
-  const d = partes.map((p, i) => (i < 2 && inteira(i) ? p.padStart(2, '0') : p)).join('').slice(0, 8);
-  return [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join('/');
+  if (/^\d{1,8}$/.test(t)) return porPosicao(t);
+  const m = /^(\d{1,2})\s*[/.\-\s]\s*(\d{1,2})\s*[/.\-\s]\s*(\d{4})$/.exec(t);
+  if (m && (completar || m[1].length + m[2].length === 4)) return `${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}/${m[3]}`;
+  return t.length > 1 && /\d/.test(t) ? t.slice(0, 20) : semLetras(t);
 }
+const ESTRANHO = /[^\d/.-]/;
+const semLetras = (t: string) => (/\d/.test(t) ? t.replace(/[^\d/.-]/g, '').slice(0, 20) : '');
 
 /**
- * Cada tecla. Escrevendo ou apagando no fim, as barras entram sozinhas. Corrigindo um número no meio, o texto fica como a pessoa
- * deixou: completar com zero ali trocaria a data (15/09 sem o 5 viraria 01/09). O campo avisa para conferir.
+ * O texto do campo depois de cada mudança. As barras entram sozinhas só quando a pessoa escreve ou apaga no fim de uma data na forma
+ * normal ("5/" vira 05/). Um número a mais aparece e invalida a data. Em qualquer correção no meio, o texto fica como ela deixou: completar ali trocaria a data.
  */
-export function aoDigitar(texto: string, anterior: string) {
-  const noFim = texto.startsWith(anterior) || anterior.startsWith(texto);
-  if (noFim || !texto.includes('/')) return comBarras(texto);
-  return texto.replace(/[^\d/]/g, '');
+export function aoDigitar(texto: string, anterior: string, inteira = false) {
+  // Data completa posta por cima de outra (preenchimento do navegador): mais de um caractere de diferença ou em ISO não é uma tecla.
+  if (inteira || !anterior || dataParaTela(texto) || Math.abs(texto.length - anterior.length) > 1) return dataInteira(texto, NORMAL.test(anterior));
+  const noFim = NORMAL.test(anterior) && (anterior.slice(0, -1) === texto || texto.slice(0, -1) === anterior);
+  // Texto torto colado continua como está até a pessoa corrigir: tirar as letras dele formaria uma data que ninguém escreveu.
+  if (!noFim) return ESTRANHO.test(anterior) ? texto.slice(0, 20) : semLetras(texto);
+  if (texto.length > 10) return /\d$/.test(texto) ? texto : anterior;
+  return porPosicao(texto.replace(/^(\d)\D$/, (_t, dia: string) => `0${dia}/`).replace(/^(\d\d\/)(\d)\D$/, (_t, dia: string, mes: string) => `${dia}0${mes}/`).replace(/\D/g, ''));
 }
 
 /** A data em ISO, ou '' enquanto estiver incompleta, não existir no calendário ou ficar fora de 1900 até hoje. */
