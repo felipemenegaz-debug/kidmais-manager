@@ -78,6 +78,8 @@ async function festa(diasAteFesta: number, c?: Cenario, cliente?: Cliente, anive
   const gerado = await contratos.gerarContrato({ fechamentoId: fechamento } as never, { usuarioId: c.usuario, origem: "SISTEMA", executor: executor(a) } as never) as { contrato: { id: string }; versao: { id: string } };
   const adm = carregar<typeof import("../contratos/services/administrativo.service.ts")>("lib/contratos/services/administrativo.service.ts");
   await congelarEAssinarKidmais(a, adm.operarContrato as unknown as Operar, gerado.versao.id, c.empresa, c.token, nativo.tokenRepresentante);
+  // Cada contrato do mesmo cliente é de outro dia: o limite de códigos por cliente (6 por hora, 12 por dia) não está em teste aqui.
+  await a.query("UPDATE validacoes_identidade_cliente SET criado_em = criado_em - interval '26 hours' WHERE cliente_id = $1::uuid", [clienteId]);
   await assinarComoCliente(gerado.contrato.id, cpf);
   const festaId = (await a.query<{ id: string }>("SELECT id::text AS id FROM festas WHERE contrato_id = $1::uuid", [gerado.contrato.id])).rows[0]?.id;
   assert.ok(festaId, "a festa nasce na formalização");
