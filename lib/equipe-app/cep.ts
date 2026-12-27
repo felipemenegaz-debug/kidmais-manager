@@ -10,6 +10,19 @@ export function cepNaTela(cep: string) {
   return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
 }
 
+/** Cada tecla: no fim, o hífen entra sozinho; no meio, o texto fica como a pessoa deixou, para o cursor não pular. */
+export function cepAoDigitar(texto: string, anterior: string) {
+  const noFim = texto.startsWith(anterior) || anterior.startsWith(texto);
+  return noFim || cepSoNumeros(texto).length === 8 ? cepNaTela(texto) : texto.replace(/[^\d-]/g, '').slice(0, 9);
+}
+
+/** O mesmo CEP digitado de novo: volta só o que ficou vazio. */
+export function reporVazios(atual: Endereco, achado: AchadoPeloCep): Endereco {
+  const r = { ...atual };
+  for (const k of CAMPOS) if (!r[k].trim()) r[k] = achado[k];
+  return r;
+}
+
 /**
  * Junta o que a consulta trouxe. Os campos em que a pessoa mexeu durante a consulta (`mexidos`) ficam como ela deixou. Cidade de CEP único vem sem rua:
  * o que ela escreveu continua, mas a rua que veio de um CEP anterior sai.
