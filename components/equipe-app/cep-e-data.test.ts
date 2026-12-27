@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { carregarComponente, cssFalso, elementos, moduloReal, texto, tique } from '../admin/teste-componente.ts';
+import * as cep from '../../lib/equipe-app/cep.ts';
+import * as data from '../../lib/equipe-app/data-digitada.ts';
+import * as endereco from '../../lib/equipe-app/endereco-texto.ts';
+
+// Teste de Felipe no iPhone (27/12/2026): o CEP não puxava o endereço e o nascimento só entrava pelo calendário.
+type Endereco = endereco.Endereco;
+const HOJE = '2026-12-27';
+const pecas = () => moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso });
+
+function montarEndereco(inicial: Partial<Endereco> = {}) {
+  let valor: Endereco = { ...endereco.ENDERECO_VAZIO, ...inicial };
+  const pedidos: { url: string; corpo: unknown; responder: (status: number, json: object) => void; cair: () => void }[] = [];
+  const antes = globalThis.fetch;
+  globalThis.fetch = ((url: string, o: { body: string }) => new Promise((ok, falha) => pedidos.push({ url, corpo: JSON.parse(o.body),
+    responder: (status, json) => ok({ ok: status < 400, status, json: async () => json }), cair: () => falha(new Error('rede')) }))) as never;
+  const c = carregarComponente('components/equipe-app/CamposEndereco.tsx', { '@/lib/equipe-app/cep': cep, '@/lib/equipe-app/endereco-texto': endereco, './AppEquipe.module.css': cssFalso, './pecas': pecas() });
+  const tela = () => c.render('CamposEndereco', { valor, mudar: (v: Endereco | ((a: Endereco) => Endereco)) => { valor = typeof v === 'function' ? v(valor) : v; } });
+  const digitar = (id: string, value: string) => (elementos(tela()).find(e => e.props.id === id)!.props.onChange as (x: object) => void)({ target: { value } });
+  const esperar = async () => { for (let k = 0; k < 8; k += 1) await tique(); };
+  return { pedidos, digitar, esperar, valor: () => valor, aviso: () => elementos(tela()).filter(e => e.props.role === 'status').map(texto).join(), fim: () => { globalThis.fetch = antes; } };
+}
+const SBN = { ok: true, cep: '70040010', logradouro: 'SBN Quadra 1', bairro: 'Asa Norte', cidade: 'Brasília', uf: 'DF' };
+
+test('CEP completo busca uma vez, só com o CEP, e preenche rua, bairro, cidade e estado', async () => {
+  const m = montarEndereco({ numero: '12' });
+  try {
+    m.digitar('end-cep', '7004001'); assert.equal(m.pedidos.length, 0);
+    m.digitar('end-cep', '70040010'); m.digitar('end-cep', '70040-010');
+    assert.equal(m.pedidos.length, 1); assert.equal(m.pedidos[0].url, '/api/endereco/consultar-cep'); assert.deepEqual(m.pedidos[0].corpo, { cep: '70040010' });
+    assert.match(m.aviso(), /Buscando/);
+    m.pedidos[0].responder(200, SBN); await m.esperar();
+    assert.deepEqual(m.valor(), { cep: '70040-010', logradouro: 'SBN Quadra 1', numero: '12', complemento: '', bairro: 'Asa Norte', cidade: 'Brasília', uf: 'DF' });
+    assert.match(m.aviso(), /Confira e coloque o número/);
+  } finally { m.fim(); }
+});
+
+test('resposta atrasada de um CEP trocado não entra', async () => {
+  const m = montarEndereco();
+  try {
+    m.digitar('end-cep', '70040010'); m.digitar('end-cep', '01001000');
+    m.pedidos[1].responder(200, { ...SBN, cep: '01001000', logradouro: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' }); await m.esperar();
+    m.pedidos[0].responder(200, SBN); await m.esperar();
+    assert.equal(m.valor().logradouro, 'Praça da Sé'); assert.equal(m.valor().uf, 'SP');
+  } finally { m.fim(); }
+});
+
+test('o que a pessoa escreve durante a busca fica; cidade de CEP único tira a rua do CEP anterior', async () => {
+  const m = montarEndereco();
+  try {
+    m.digitar('end-cep', '70040010'); m.digitar('end-bairro', 'Meu bairro'); m.pedidos[0].responder(200, SBN); await m.esperar();
+    assert.equal(m.valor().bairro, 'Meu bairro'); assert.equal(m.valor().logradouro, 'SBN Quadra 1');
+    m.digitar('end-cep', '73750000'); m.pedidos[1].responder(200, { ok: true, cep: '73750000', logradouro: '', bairro: '', cidade: 'Planaltina', uf: 'GO' }); await m.esperar();
+    assert.equal(m.valor().logradouro, ''); assert.equal(m.valor().bairro, 'Meu bairro'); assert.equal(m.valor().cidade, 'Planaltina');
+    assert.match(m.aviso(), /Complete a rua/);
+  } finally { m.fim(); }
+});
+
+test('CEP inexistente, serviço fora e sem internet: avisa e deixa preencher à mão', async () => {
+  const m = montarEndereco({ logradouro: 'Rua A' });
+  try {
+    m.digitar('end-cep', '99999999'); m.pedidos[0].responder(404, { ok: false }); await m.esperar(); assert.match(m.aviso(), /CEP não encontrado/);
+    m.digitar('end-cep', '99999998'); m.pedidos[1].responder(503, { ok: false }); await m.esperar(); assert.match(m.aviso(), /Não deu para buscar/);
+    m.digitar('end-cep', '99999997'); m.pedidos[2].cair(); await m.esperar(); assert.match(m.aviso(), /Não deu para buscar/);
+    assert.equal(m.valor().logradouro, 'Rua A');
+  } finally { m.fim(); }
+});
+
+test('as barras entram sozinhas, e a data só vale completa, real e até hoje', () => {
+  for (const [digitado, tela] of [['0', '0'], ['05', '05'], ['050', '05/0'], ['05091998', '05/09/1998'], ['5/9/1998', '05/09/1998'], ['05/9/1998', '05/09/1998'], ['05/09/', '05/09'], ['1998-09-05', '05/09/1998'], ['050919987', '05/09/1998']])
+    assert.equal(data.comBarras(digitado), tela, digitado);
+  assert.equal(data.dataDigitada('05/09/1998', HOJE), '1998-09-05'); assert.equal(data.dataDigitada('29/02/2000', HOJE), '2000-02-29');
+  for (const ruim of ['05/09', '31/02/1998', '29/02/1999', '05/13/1998', '31/12/1899', '28/12/2026', '']) assert.equal(data.dataDigitada(ruim, HOJE), '', ruim);
+});
+
+test('o nascimento entra digitando ou pelo calendário', () => {
+  let valor = '';
+  const c = carregarComponente('components/equipe-app/CampoData.tsx', { '@/lib/equipe-app/data-digitada': data, './AppEquipe.module.css': cssFalso, './pecas': pecas() });
+  const tela = () => c.render('CampoData', { nome: 'Data de nascimento', id: 'nascimento', hoje: HOJE, valor, aoMudar: (v: string) => { valor = v; } });
+  const campo = (tipo: string) => elementos(tela()).find(e => e.type === 'input' && e.props.type === tipo)!;
+  const mudar = (tipo: string, value: string) => (campo(tipo).props.onChange as (x: object) => void)({ target: { value } });
+  assert.equal(campo('text').props.inputMode, 'numeric');
+  mudar('text', '05091998'); assert.equal(valor, '1998-09-05'); assert.equal(campo('text').props.value, '05/09/1998'); assert.equal(campo('date').props.value, '1998-09-05');
+  mudar('text', '05/09/199'); assert.equal(valor, ''); assert.ok(!elementos(tela()).some(e => e.props.role === 'alert'));
+  mudar('text', '31/02/1998'); assert.equal(valor, ''); assert.match(texto(elementos(tela()).find(e => e.props.role === 'alert')), /Confira a data/);
+  mudar('date', '1990-05-10'); assert.equal(valor, '1990-05-10'); assert.equal(campo('text').props.value, '10/05/1990'); assert.ok(!elementos(tela()).some(e => e.props.role === 'alert'));
+});

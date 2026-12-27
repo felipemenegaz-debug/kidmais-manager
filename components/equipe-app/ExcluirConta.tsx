@@ -4,7 +4,8 @@ import { postarPublico } from '@/components/acesso/token';
 import type { PreviaDaExclusao } from '@/lib/equipe-app/exclusao';
 import { quando } from '@/lib/equipe-app/textos';
 import e from './AppEquipe.module.css';
-import { Campo, Topo } from './pecas';
+import { CampoData } from './CampoData';
+import { Topo } from './pecas';
 
 /**
  * Excluir a própria conta, no Perfil. Antes de confirmar, a pessoa vê o que sai, o que fica com cada buffet e, se tiver festa marcada,
@@ -58,7 +59,7 @@ export function ExcluirConta({ hoje, comResponsavel, aoExcluir, aoPerderAcesso }
     <p><strong>Fica com o buffet:</strong> o cadastro que ele tem de você, com nome e telefone, e o registro das festas, dos valores e da nota. Se você está na lista de espera de uma festa, continua nela.{comResponsavel ? ' A regra que proíbe trabalhar entre 22h e 5h continua valendo por até 2 anos.' : ''}</p>
     <label className={e.marcar}><input type="checkbox" checked={pedir} onChange={ev => setPedir(ev.target.checked)} /><span>Pedir aos buffets que removam meu cadastro</span></label>
     <p className={e.nota}>O pedido vai para todos os buffets em que você já usou o aplicativo. Cada um recebe o pedido e responde por ele. O registro dos pagamentos pode ficar guardado por até 5 anos.</p>
-    <Campo nome="Para confirmar, informe sua data de nascimento" id="excluir-nascimento" type="date" min="1900-01-01" max={hoje} required value={nascimento} onChange={ev => { setNascimento(ev.target.value); setErro(''); }} aria-invalid={!!erro} aria-describedby={erro ? 'erro-excluir' : undefined} />
+    <CampoData nome="Para confirmar, informe sua data de nascimento" id="excluir-nascimento" hoje={hoje} valor={nascimento} aoMudar={v => { setNascimento(v); setErro(''); }} erroId={erro ? 'erro-excluir' : undefined} />
     {erro && <p className={e.erro} role="alert" id="erro-excluir">{erro}</p>}
     <button className={e.perigo} disabled={ocupado}>{ocupado ? 'Excluindo…' : 'Excluir minha conta'}</button>
     <button type="button" className={e.discreto} disabled={ocupado} onClick={desistir}>Cancelar</button></form>;
