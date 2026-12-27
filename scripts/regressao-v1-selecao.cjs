@@ -488,7 +488,7 @@ const ESTADO_POSTGRES = {
   // ciclo da migration parte do modelo 170.
   "lib/equipe-app/migration-171.postgres.test.ts": { descartavel: "170" },
   // As rotas do aplicativo rodam na 171 e, sem ela (modelo 170), provam "indisponível" sem SQL nas tabelas novas.
-  "lib/equipe-app/aplicativo.postgres.test.ts": { descartavel: "171", tambem: ["170"] },
+  "lib/equipe-app/aplicativo.postgres.test.ts": { descartavel: "171", tambem: ["170", "183"] },
   // M02-F5b (22/12): a 178 exige a 171. O cadastro pelo aplicativo roda na 178 e, no 171, prova "indisponível" sem SQL nas tabelas novas.
   "lib/equipe-app/migration-178.postgres.test.ts": { descartavel: "176" },
   "lib/equipe-app/pedidos.postgres.test.ts": { descartavel: "178", tambem: ["183", "171"] },
