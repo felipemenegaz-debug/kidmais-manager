@@ -494,6 +494,45 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "3bd2a40f84687306f80f4ecc372317171ae59360146608ea7dc6b73df0f55bc2"
+    },
+    {
+      "arquivo": "configurar-wall-e.md",
+      "id": "configurar-wall-e",
+      "titulo": "Configurar e testar o Wall-e",
+      "versao": 1,
+      "vigenteDesde": "2026-12-27",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "0206c9ecd1b4788131a2e549d06291b8d86062315796a01d0e67fb748690589f"
+    },
+    {
+      "arquivo": "site-do-buffet.md",
+      "id": "site-do-buffet",
+      "titulo": "Site do buffet",
+      "versao": 1,
+      "vigenteDesde": "2026-12-27",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "1e83bbdf81673004530579dd307bc4ab4c4fc33b5f550f78a4d7032dc95e3f8b"
+    },
+    {
+      "arquivo": "conversoes-da-meta.md",
+      "id": "conversoes-da-meta",
+      "titulo": "Conversões dos anúncios da Meta",
+      "versao": 1,
+      "vigenteDesde": "2026-12-27",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "703fb1f475356bfd04a2b2a9bfabb7bfb0dc1a72e2ebb1fdc12286382d74dc82"
     }
   ]
 }

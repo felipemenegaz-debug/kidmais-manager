@@ -213,6 +213,10 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // 27/12/2026 (Felipe: "Aprovo os 2"): lote 4, comercial e marketing.
   "oportunidades": { versao: 1, sha256: "4a050a8a450bc7c5399a4133058e6dca19476f8358b537a045ed846b963f57cd", em: "2026-12-27" },
   "canais-de-aquisicao": { versao: 1, sha256: "3bd2a40f84687306f80f4ecc372317171ae59360146608ea7dc6b73df0f55bc2", em: "2026-12-27" },
+  // 27/12/2026 (Felipe: "Aprovo os 3"): lote 5, Wall-e, site e Meta.
+  "configurar-wall-e": { versao: 1, sha256: "0206c9ecd1b4788131a2e549d06291b8d86062315796a01d0e67fb748690589f", em: "2026-12-27" },
+  "site-do-buffet": { versao: 1, sha256: "1e83bbdf81673004530579dd307bc4ab4c4fc33b5f550f78a4d7032dc95e3f8b", em: "2026-12-27" },
+  "conversoes-da-meta": { versao: 1, sha256: "703fb1f475356bfd04a2b2a9bfabb7bfb0dc1a72e2ebb1fdc12286382d74dc82", em: "2026-12-27" },
   // 26/12/2026 (Felipe: "Aprovo os 3"): lote 3, vendas e porta.
   "fechamento-negociado": { versao: 1, sha256: "3a171497434f6d6e5c7abd04bb2efab68ccb8793aa745607433469aee8267365", em: "2026-12-26" },
   "cancelar-fechamento": { versao: 1, sha256: "970b53c063b62e5a6c4f3d78df65526cbdc10d74aadee370c46db787a402bf07", em: "2026-12-26" },
