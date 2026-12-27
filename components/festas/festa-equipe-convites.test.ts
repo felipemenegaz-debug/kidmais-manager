@@ -1483,41 +1483,78 @@ test('proposta C (Astra): função completa com convite sem resposta fica aberta
     assert.ok(elementos(linhaDe(a, 'Bia Lima')!).some(e => e.type === 'a' && texto(e) === 'Lembrar'));
     const t = { ...titularAna, aConfirmar: true };
     const dois = { ...equipeC, vagas: [{ ...equipeC.vagas[0], titular: t }, { ...equipeC.vagas[1], inicio: '2027-06-05T10:00', fim: '2027-06-05T14:00', titular: { ...t, designacaoId: 'd2' } }] };
-    m = montar(() => convitesB2(), [ok({})], dois, prestadoresB2);
-    a = await pronto(m);
-    const bs = elementos(linhaDe(a, 'Ana Souza')!).filter(e => e.type === 'button' && texto(e) === 'Confirmar valor');
-    assert.equal(bs.length, 2);
-    assert.equal(new Set(bs.map(b => b.props['aria-label'])).size, 2);
-    const daManha = bs.find(b => /10:00/.test(String(b.props['aria-label'])))!;
-    (daManha.props.onClick as (e?: unknown) => void)({ currentTarget: null });
-    await tique(); a = m.render();
-    assert.match(texto(editorDe(a)), /10:00/);
-    await salvar(m);
-    assert.equal(m.posts[0].corpo.vagaId, G(2));
+    for (const [hora, vaga] of [['10:00', G(2)], ['15:00', G(1)]] as const) {
+      m = montar(() => convitesB2(), [ok({})], dois, prestadoresB2);
+      a = await pronto(m);
+      const bs = elementos(linhaDe(a, 'Ana Souza')!).filter(e => e.type === 'button' && texto(e) === 'Confirmar valor');
+      assert.equal(bs.length, 2);
+      const doTurno = bs.filter(b => String(b.props['aria-label']).includes(hora));
+      assert.equal(doTurno.length, 1, hora);
+      (doTurno[0].props.onClick as (e?: unknown) => void)({ currentTarget: null });
+      await tique(); a = m.render();
+      assert.ok(texto(editorDe(a)).includes(hora));
+      await salvar(m);
+      assert.equal(m.posts[0].corpo.vagaId, vaga);
+    }
   }, { valor: '150,00' });
 });
 
-test('proposta C (Astra): link novo com a lista de mensagens aberta troca o link também na lista; Lembrar volta depois de copiar', async () => {
+const filaAberta = async (respostas: Resposta[]) => {
+  const vivos = () => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', 'ABERTA')])] });
+  const m = montar(vivos, [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z',
+    convites: [{ ofertaId: 'of1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) }] }), ...respostas],
+    equipeB2, [...prestadoresB2, { ...prestadoresB2[0], id: 'p9', nome: 'Zeca Dias' }]);
+  await pronto(m);
+  const a = await clicar(m, 'Chamar pessoas: Garçom');
+  (elementos(a).find(e => e.type === 'input' && e.props.type === 'checkbox')!.props.onChange as () => void)(); await tique();
+  assert.match(texto(await salvar(m)), /#t=B{43}/);
+  return m;
+};
+const depoisDoLink = async (m: Awaited<ReturnType<typeof filaAberta>>) => { await clicar(m, 'Gerar link novo: Bia Lima'); for (let i = 0; i < 6; i++) await tique(); return m.render(); };
+
+test('proposta C (Astra): link novo com a lista de mensagens aberta troca o link também na lista; Lembrar volta depois de abrir', async () => {
   await comJanela(async () => {
-    const vivos = () => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', 'ABERTA')])] });
-    const m = montar(vivos, [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z',
-      convites: [{ ofertaId: 'of1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) }] }),
-      ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })],
-      equipeB2, [...prestadoresB2, { ...prestadoresB2[0], id: 'p9', nome: 'Zeca Dias' }]);
-    await pronto(m);
-    let a = await clicar(m, 'Chamar pessoas: Garçom');
-    (elementos(a).find(e => e.type === 'input' && e.props.type === 'checkbox')!.props.onChange as () => void)(); await tique();
-    a = await salvar(m);
-    assert.match(texto(a), /#t=B{43}/);
+    const m = await filaAberta([ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })]);
     const lembrar = () => elementos(linhaDe(m.render(), 'Bia Lima')!).find(e => e.type === 'a' && texto(e) === 'Lembrar');
     assert.equal(lembrar(), undefined, 'mensagem ainda por mandar');
-    a = await clicar(m, 'Gerar link novo: Bia Lima');
-    for (let i = 0; i < 6; i++) await tique();
-    a = m.render();
+    const a = await depoisDoLink(m);
     assert.doesNotMatch(texto(a), /#t=B{43}/, 'o link que deixou de valer some de toda a tela');
     assert.match(texto(elementos(a).find(e => e.type === 'section' && /^Mensagens para mandar/.test(String(e.props['aria-label'])))), /#t=N{43}/);
     const abrirNovo = elementos(linhaDe(a, 'Bia Lima')!).find(e => e.type === 'a' && texto(e) === 'Abrir no WhatsApp')!;
     (abrirNovo.props.onClick as () => void)(); await tique();
     assert.ok(lembrar(), 'Lembrar volta');
   }, { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r2): sem link novo à mão (repetição, vencido, encerrado ou resposta perdida) o anterior sai da lista; recusa do servidor não mexe nela', async () => {
+  await comJanela(async () => {
+    const casos: Array<[string, Resposta, boolean]> = [
+      ['repetido', ok({ vagaId: G(2), ofertaId: 'of2', repetido: true }), false],
+      ['vencida', ok({ vagaId: G(2), ofertaId: 'of2', vencida: true }), false],
+      ['encerrada', ok({ encerrada: true, motivo: 'a vaga mudou' }), false],
+      ['resposta perdida', async () => { throw new Error('rede'); }, false],
+      ['recusa', async () => ({ status: 409, json: async () => ({ ok: false, codigo: 'CONFLITO', erro: 'Não foi possível.' }) }), true],
+    ];
+    for (const [nome, resposta, fica] of casos) {
+      const a = await depoisDoLink(await filaAberta([resposta]));
+      const lista = elementos(a).find(e => e.type === 'section' && /^Mensagens para mandar/.test(String(e.props['aria-label'])));
+      assert.match(texto(lista), /#t=A{43}/, nome + ': a mensagem da Ana fica');
+      assert.equal(/#t=B{43}/.test(JSON.stringify(elementos(a).map(e => [texto(e), e.props.href ?? '']))), fica, nome);
+    }
+  }, { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r2): mesma pessoa em primeiro na espera de dois turnos: cada botão diz o turno e reabre a oferta certa', async () => {
+  await comJanela(async () => {
+    const dois = { ...equipeB2, vagas: [{ ...equipeB2.vagas[0] }, { ...equipeB2.vagas[1], inicio: '2027-06-05T10:00', fim: '2027-06-05T14:00' }] };
+    const espera = (n: number, oferta: string) => ({ ...chamadaC([conviteC(2, 'Bia Lima', 'ESPERA', { ofertaId: oferta })]), chamadaId: 'c' + n, vagaId: G(n), vagas: [G(n)],
+      espera: [{ ofertaId: oferta, prestadorId: 'p2', nome: 'Bia Lima', desde: '2027-06-01T10:00', podeReabrir: true }] });
+    for (const [hora, vaga, oferta] of [['15:00', G(1), 'e1'], ['10:00', G(2), 'e2']] as const) {
+      const m = montar(() => ({ ...convitesB2(), chamadas: [espera(1, 'e1'), espera(2, 'e2')] }), [ok({ vagaId: vaga, ofertaId: oferta, segredo: 'R'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })], dois, prestadoresB2);
+      const bs = elementos(linhaDe(await pronto(m), 'Bia Lima')!).filter(e => e.type === 'button' && String(e.props['aria-label']).includes(hora));
+      assert.equal(bs.length, 1, hora);
+      (bs[0].props.onClick as (e?: unknown) => void)({ currentTarget: null }); for (let i = 0; i < 6; i++) await tique();
+      assert.deepEqual([m.posts[0].corpo.acao, m.posts[0].corpo.vagaId, m.posts[0].corpo.ofertaId], ['reabrir_espera', vaga, oferta]);
+    }
+  });
 });

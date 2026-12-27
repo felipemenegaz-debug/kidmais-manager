@@ -1,6 +1,7 @@
 import { normalizarChave } from './regra-calculo.ts';
 import type { ResumoDaEquipe } from './chamar.ts';
 import { diaEHora } from './convites-mensagem.ts';
+import { localSaoPaulo } from './domain.ts';
 
 /**
  * Equipe da festa, tela B2 (22/12/2026): chamada em lote vista por função. Regras puras da tela, sem banco e sem React.
@@ -40,7 +41,7 @@ export type VagaDaLinha = {
 export type ConviteIndividual = { vagaId: string; convite: { id: string; prestadorId: string; nome: string; prazo: string; telefone?: string | null; linkAbertoEm?: string | null } | null;
   /** Lista de reservas da vaga (sem as removidas), para o limite de 50 por vaga. */
   reservas?: ReadonlyArray<{ prestadorId: string; nome: string }>;
-  historico?: ReadonlyArray<{ id: string; prestadorId?: string; nome: string; estado: string; encerradaEm?: string | null }> };
+  historico?: ReadonlyArray<{ id: string; prestadorId?: string; nome: string; estado: string; prazo?: string; encerradaEm?: string | null }> };
 export type FuncaoDaRegra = { chave: string; rotulo: string; exigidas: number; soNaFesta?: boolean };
 
 export type SituacaoEtiqueta = 'ok' | 'esp' | 'espera' | 'nao';
@@ -60,6 +61,11 @@ export type LinhaDaFuncao<V extends VagaDaLinha = VagaDaLinha> = {
 export const LIMITE_PESSOAS = 20;
 export const TEXTO_SITUACAO: Record<SituacaoEtiqueta, string> = { ok: 'confirmou', esp: 'aguardando resposta', espera: 'lista de espera', nao: 'recusou ou o prazo venceu' };
 /** Proposta C: a linha da pessoa diz qual dos dois aconteceu. */
+/** Quando o convite acabou sem aceite, no horário local. O vencido acaba no prazo: o registro do vencimento pode faltar ou vir depois. */
+function quandoAcabou(estado: 'RECUSADA' | 'VENCIDA', x: { prazo?: string; encerradaEm?: string | null }) {
+  const prazo = estado === 'VENCIDA' && x.prazo ? new Date(x.prazo) : null;
+  return prazo && !Number.isNaN(prazo.getTime()) ? localSaoPaulo(prazo) : x.encerradaEm ?? '';
+}
 const TEXTO_SEM_ACEITE = { RECUSADA: 'recusou', VENCIDA: 'não respondeu no prazo' } as const;
 export const MSG_ESPERA_EXPLICA = 'Pode chamar mais gente que lugares: os primeiros que aceitarem ficam, os outros vão para a lista de espera.';
 export const MSG_NAO_ENVIA = 'O iA.Fest não envia nada: você abre o WhatsApp ou copia a mensagem e manda do seu celular.';
@@ -119,7 +125,7 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
       if (!ids.has(i.vagaId)) continue;
       for (const h of i.historico ?? []) {
         if (daChamada.has(h.id) || (h.estado !== 'RECUSADA' && h.estado !== 'VENCIDA')) continue;
-        if (h.prestadorId) marcar(h.prestadorId, h.nome, 'nao', TEXTO_SEM_ACEITE[h.estado], h.encerradaEm ?? '');
+        if (h.prestadorId) marcar(h.prestadorId, h.nome, 'nao', TEXTO_SEM_ACEITE[h.estado], quandoAcabou(h.estado, h));
       }
     }
     for (const c of chamadas) for (const x of c.convites) {
@@ -127,7 +133,7 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
       if (x.escaladaDireto) continue;
       if (x.estado === 'ABERTA') marcar(x.prestadorId, x.nome, 'esp');
       else if (x.estado === 'ESPERA') marcar(x.prestadorId, x.nome, 'espera');
-      else if (x.estado === 'RECUSADA' || x.estado === 'VENCIDA') marcar(x.prestadorId, x.nome, 'nao', TEXTO_SEM_ACEITE[x.estado], x.encerradaEm ?? '');
+      else if (x.estado === 'RECUSADA' || x.estado === 'VENCIDA') marcar(x.prestadorId, x.nome, 'nao', TEXTO_SEM_ACEITE[x.estado], quandoAcabou(x.estado, x));
     }
     const pessoas = [...etiquetas.values()].sort((a, b) => PESO[b.situacao] - PESO[a.situacao] || a.nome.localeCompare(b.nome, 'pt-BR'));
     const confirmados = abertas.filter(v => v.titular).length;
@@ -141,12 +147,11 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
     const grupos = gruposDaLinha(abertas);
     const esperando = new Map<string, Set<string>>();
     const anotar = (g: string | null | undefined, prestadorId: string) => { if (g) esperando.set(g, (esperando.get(g) ?? new Set()).add(prestadorId)); };
-    // Convite individual vale só para a vaga dele: se ela já tem titular, não cobre outra vaga livre do grupo (proposta C, P2 do Astra).
-    const semTitular = new Set(abertas.filter(v => !v.titular).map(v => v.id));
-    for (const i of o.individuais ?? []) if (i.convite && semTitular.has(i.vagaId)) anotar(grupos.get(i.vagaId), i.convite.prestadorId);
+    // Convite individual cobre só a vaga dele, e o do lote, qualquer vaga livre do grupo que sobrar (proposta C, P2 do Astra).
+    const comIndividual = new Set((o.individuais ?? []).filter(i => i.convite).map(i => i.vagaId));
     for (const c of chamadas) for (const x of c.convites) if (x.estado === 'ABERTA' && !x.escaladaDireto) anotar(grupoDaChamada(c, grupos), x.prestadorId);
     const livresPorGrupo = new Map<string, number>();
-    for (const v of abertas) if (!v.titular) livresPorGrupo.set(grupos.get(v.id)!, (livresPorGrupo.get(grupos.get(v.id)!) ?? 0) + 1);
+    for (const v of abertas) if (!v.titular && !comIndividual.has(v.id)) livresPorGrupo.set(grupos.get(v.id)!, (livresPorGrupo.get(grupos.get(v.id)!) ?? 0) + 1);
     let vazios = 0;
     for (const [g, n] of livresPorGrupo) vazios += Math.max(0, n - (esperando.get(g)?.size ?? 0));
     const turnos = new Map<string, TurnoDaLinha>();
@@ -350,11 +355,11 @@ export function mensagemDoGrupo(m: { buffet: string; funcao: string; inicio: str
     + `Quem aceitar primeiro fica com o lugar; depois de completo, quem aceitar entra na lista de espera.\n\n${linhas.join('\n')}`;
 }
 
-/** Lembrete para quem ainda não respondeu: sem link (o link já foi mandado; se perdeu, "Gerar link novo"). */
+/** Lembrete para quem ainda não respondeu: sem link e sem afirmar que ele foi mandado, porque o sistema não sabe. */
 export function mensagemDeLembrete(m: { nome: string; buffet: string; funcao: string; inicio: string; fim: string; prazo: string }) {
   const quem = m.buffet.trim() ? `${m.buffet.trim()} lembra` : 'Lembrete';
   return `Olá, ${m.nome}! ${quem}: falta você responder o convite para trabalhar como ${m.funcao} ${turnoDaMensagem(m.inicio, m.fim)}. `
-    + `Use o link que mandamos antes e responda até ${diaEHora(m.prazo)}.`;
+    + `Responda pelo link do convite até ${diaEHora(m.prazo)}. Se não encontrar o link, avise por aqui.`;
 }
 
 /** Quem ainda não respondeu: `ancoraId` é a vaga do gerar_link; `inicio`/`fim`, o turno do convite (para o lembrete). */
@@ -405,6 +410,14 @@ export function trocarLinkNasFilas(filas: readonly FilaDeEnvio[], novo: { oferta
     const mesmoPrazo = !novo.prazo || Date.parse(novo.prazo) === Date.parse(f.prazo);
     const itens = mesmoPrazo ? f.itens.map(i => (i.ofertaId === novo.ofertaId ? { ...i, segredo: novo.segredo } : i)) : f.itens.filter(i => i.ofertaId !== novo.ofertaId);
     return itens.length ? [{ ...f, itens }] : [];
+  });
+}
+
+/** Convite cujo link deixou de valer, ou pode ter deixado, sem outro no lugar: sai da lista de mensagens. */
+export function tirarDasFilas(filas: readonly FilaDeEnvio[], sai: (ofertaId: string) => boolean): FilaDeEnvio[] {
+  return filas.flatMap(f => {
+    const itens = f.itens.filter(i => !sai(i.ofertaId));
+    return itens.length === f.itens.length ? [f] : itens.length ? [{ ...f, itens }] : [];
   });
 }
 

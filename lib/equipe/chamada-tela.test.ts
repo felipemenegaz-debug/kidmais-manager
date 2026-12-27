@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { vagaDaEscala, LIMITE_PESSOAS, MSG_SEM_TURNO_LIVRE, MSG_TURNO_A_REVISAR, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao,
-  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, resumoDasLinhas, semResposta, trocarLinkNasFilas, vagaParaCopiar,
+  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, resumoDasLinhas, semResposta, tirarDasFilas, trocarLinkNasFilas, vagaParaCopiar,
   type ChamadaDaTela, type ConviteDaChamada, type VagaDaLinha } from './chamada-tela.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
 
@@ -224,7 +224,7 @@ test('mensagem do grupo: primeiro nome e link pessoal de cada um, sem valores; l
   assert.doesNotMatch(g, /R\$/);
   assert.match(mensagemDoGrupo({ buffet: '', funcao: 'Monitor', inicio: '2027-01-09T15:00', fim: '2027-01-09T20:00', prazo: '2027-01-08T21:00:00.000Z', lugares: 1, pessoas: [] }), /^Olá, pessoal! Precisamos de 1 pessoa para/);
   const l = mensagemDeLembrete({ nome: 'Ana', buffet: 'Casa Alegria', funcao: 'Garçom', inicio: '2027-01-09T15:00', fim: '2027-01-09T20:00', prazo: '2027-01-08T21:00:00.000Z' });
-  assert.equal(l, 'Olá, Ana! Casa Alegria lembra: falta você responder o convite para trabalhar como Garçom no dia 09/01, das 15:00 às 20:00. Use o link que mandamos antes e responda até 08/01 às 18:00.');
+  assert.equal(l, 'Olá, Ana! Casa Alegria lembra: falta você responder o convite para trabalhar como Garçom no dia 09/01, das 15:00 às 20:00. Responda pelo link do convite até 08/01 às 18:00. Se não encontrar o link, avise por aqui.');
   assert.doesNotMatch(l, /http/);
 });
 
@@ -260,8 +260,13 @@ test('proposta C (Astra): convite individual de vaga já coberta não cobre a va
   assert.equal(linhasPorFuncao(vagas, { individuais: [{ vagaId: id(1), convite: conv }] })[0].vazios, 1);
   assert.equal(linhasPorFuncao(vagas, { individuais: [{ vagaId: id(2), convite: conv }] })[0].vazios, 0);
 
+  const duas = [vaga(2), vaga(3)];
+  const [ana] = linhasPorFuncao(duas, { individuais: duas.map((v, i) => ({ vagaId: v.id, convite: { ...conv, id: id(710 + i) } })) });
+  assert.deepEqual([ana.vazios, ana.aguardando], [0, 1], 'duas vagas com convite, uma pessoa aguardando');
+  assert.equal(linhasPorFuncao(duas, { individuais: [{ vagaId: id(2), convite: conv }], chamadas: [chamada([convite(2, 'ABERTA')], { vagas: [id(2), id(3)] })] })[0].vazios, 0);
+
   const historico = (em: string) => [{ vagaId: id(2), convite: null, historico: [{ id: id(701), prestadorId: id(104), nome: 'Pessoa 4', estado: 'RECUSADA', encerradaEm: em }] }];
-  const texto = (em: string) => linhasPorFuncao(vagas, { individuais: historico(em), chamadas: [chamada([convite(4, 'VENCIDA', { encerradaEm: '2027-01-08T18:00' })])] })[0].pessoas.find(p => p.nome === 'Pessoa 4')?.texto;
+  const texto = (em: string) => linhasPorFuncao(vagas, { individuais: historico(em), chamadas: [chamada([convite(4, 'VENCIDA')])] })[0].pessoas.find(p => p.nome === 'Pessoa 4')?.texto;
   assert.equal(texto('2027-01-05T10:00'), 'não respondeu no prazo');
   assert.equal(texto('2027-01-09T10:00'), 'recusou');
 
@@ -271,4 +276,6 @@ test('proposta C (Astra): convite individual de vaga já coberta não cobre a va
   assert.deepEqual(trocarLinkNasFilas([fila], { ofertaId: 'o1', segredo: 'N', prazo: '2027-01-09T18:00:00Z' })[0].itens.map(i => i.segredo), ['B'], 'outro prazo: sai da lista');
   assert.deepEqual(trocarLinkNasFilas([{ ...fila, itens: fila.itens.slice(0, 1) }], { ofertaId: 'o1', segredo: 'N', prazo: '2027-01-09T18:00:00Z' }), []);
   assert.deepEqual(trocarLinkNasFilas([fila], { ofertaId: 'x', segredo: 'N', prazo: '' }), [fila]);
+  assert.deepEqual(tirarDasFilas([fila], o => o === 'o1')[0].itens.map(i => i.ofertaId), ['o2']);
+  assert.deepEqual(tirarDasFilas([fila], () => true), []);
 });
