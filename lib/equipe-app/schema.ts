@@ -29,6 +29,11 @@ export const dadosSchema = z.union([
   z.object({ aceite: z.literal(true), termosVersao: campo, privacidadeVersao: campo }).strict(),
 ]);
 export const sairSchema = z.object({ outros: z.boolean().default(false) }).strict();
+/** Excluir a conta: `vistos` é o código dos convites que a prévia mostrou, para um convite novo não sumir sem a pessoa ver. */
+export const contaSchema = z.discriminatedUnion('acao', [
+  z.object({ acao: z.literal('previa') }).strict(),
+  z.object({ acao: z.literal('excluir'), nascimento: campo, vistos: z.string().regex(/^[0-9a-f]{64}$/), pedirRemocao: z.boolean() }).strict(),
+]);
 export const painelSchema = z.object({ acao: z.enum(['emitir', 'encerrar']) }).strict();
 export const idSchema = z.uuid();
 

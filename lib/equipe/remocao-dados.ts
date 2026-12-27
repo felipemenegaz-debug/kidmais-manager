@@ -54,6 +54,7 @@ export const agoraDoBanco = async (tx: DbExecutor) => new Date((await tx.query<{
 
 /**
  * Escalas em que a pessoa ainda está: enquanto o turno dela OU a festa não terminou (quem sai mais cedo ainda está na festa em andamento).
+ * Vale também para a pessoa excluir a própria conta (lib/equipe-app/exclusao.ts).
  */
 export async function escalasNaoTerminadas(tx: DbExecutor, empresaId: string, prestadorId: string, agora?: Date) {
   const instanteAgora = agora ?? await agoraDoBanco(tx);

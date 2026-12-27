@@ -489,10 +489,10 @@ const ESTADO_POSTGRES = {
   "lib/equipe-app/aplicativo.postgres.test.ts": { descartavel: "171", tambem: ["170"] },
   // M02-F5b (22/12): a 178 exige a 171. O cadastro pelo aplicativo roda na 178 e, no 171, prova "indisponível" sem SQL nas tabelas novas.
   "lib/equipe-app/migration-178.postgres.test.ts": { descartavel: "176" },
-  "lib/equipe-app/pedidos.postgres.test.ts": { descartavel: "178", tambem: ["171"] },
+  "lib/equipe-app/pedidos.postgres.test.ts": { descartavel: "178", tambem: ["183", "171"] },
   // A 180 exige a 168 e a 171. O histórico roda na 180 e, no 178, prova "indisponível" sem SQL nas tabelas novas.
   "lib/equipe-app/migration-180.postgres.test.ts": { descartavel: "178" },
-  "lib/equipe-app/historico.postgres.test.ts": { descartavel: "180", tambem: ["178", "182"] },
+  "lib/equipe-app/historico.postgres.test.ts": { descartavel: "180", tambem: ["178", "183", "182"] },
   // Tela B (22/12): a 175 chegou depois da 180 (ordem de chegada; exige só a 168). A chamada em lote roda com a 175 e, na 172 e na 168
   // (sem ela), prova o 503 de chamar pessoas e reabrir a espera, com o caminho antigo dos convites intacto.
   "lib/equipe/migration-175.postgres.test.ts": { descartavel: "180" },
@@ -500,14 +500,18 @@ const ESTADO_POSTGRES = {
   // Tela B B1b (23/12): a 181 exige a 168 e a 171 e chegou depois da 175. O convite pela conta do app roda com a 181 e, na 175
   // (sem ela), prova o 503 do app com o link e a trava de 16 e 17 anos intactos.
   "lib/equipe-app/migration-181.postgres.test.ts": { descartavel: "175" },
-  "lib/equipe-app/convite.postgres.test.ts": { descartavel: "181", tambem: ["182", "175"] },
+  "lib/equipe-app/convite.postgres.test.ts": { descartavel: "181", tambem: ["183", "182", "175"] },
   // Tela B B1b-2 (24/12): a 182 (horário da vaga no minuto cheio) exige só a 167 e chegou depois da 181. Ciclo sobre a 181; a chamada
   // e o convite pela conta do app rodam também com ela (o banco recusa o horário fora do minuto; sem ela, o código compara o minuto).
   "lib/equipe/migration-182.postgres.test.ts": { descartavel: "181" },
-  // Limpeza por prazo da equipe (25/12): a 185 exige só a 167 e a 170 (ciclo sobre a 182 e sobre a 172, sem o aplicativo: prova que ela não depende dele).
-  // A rotina apaga com a 185 e, sem ela (modelo 182), conta e não apaga nada.
-  "lib/equipe/migration-185.postgres.test.ts": { descartavel: "182", tambem: ["172"] },
-  "lib/equipe/limpeza-prazo.postgres.test.ts": { descartavel: "185", tambem: ["182"] },
+  // Excluir a conta do aplicativo (24/12): a 183 exige a 171 e a 181. O ciclo parte da 182; a exclusão roda na 183 e, na 182 (sem
+  // ela), prova o 503 com o caminho do e-mail. Entrar, pedir cadastro, histórico e convite pela conta rodam também com a 183.
+  "lib/equipe-app/migration-183.postgres.test.ts": { descartavel: "182" },
+  "lib/equipe-app/exclusao.postgres.test.ts": { descartavel: "183", tambem: ["182"] },
+  // Limpeza por prazo da equipe (25/12): a 185 exige só a 167 e a 170 (ciclo sobre a 183 e sobre a 172, sem o aplicativo, como production).
+  // A rotina apaga com a 185 e, sem ela (modelo 183), conta e não apaga nada.
+  "lib/equipe/migration-185.postgres.test.ts": { descartavel: "183", tambem: ["172"] },
+  "lib/equipe/limpeza-prazo.postgres.test.ts": { descartavel: "185", tambem: ["183"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },

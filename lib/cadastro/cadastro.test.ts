@@ -54,7 +54,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-24-privacidade');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-25-privacidade');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
@@ -510,7 +510,7 @@ test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante
 
 test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da família antes de ligar a chave em production', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-24-privacidade');
+    assert.equal(p.versao, '2026-12-25-privacidade');
     const titulos = p.secoes.map((s) => s.titulo);
     const area = p.secoes.find((s) => s.id === 'area-familia');
     assert.ok(area, 'seção própria com âncora');
@@ -582,7 +582,7 @@ test('textos 2026-12-10 (A3 do plano A): importação de contratos por IA descri
 
 test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área da família, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-24-privacidade');
+    assert.equal(p.versao, '2026-12-25-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const area = p.secoes.find((s) => s.id === 'area-familia');
@@ -604,7 +604,7 @@ test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área d
 
 test('Aviso de privacidade 2026-12-13 (fidelidade 3b, G-1/H-1/H-3): lembrete de aniversário autorizado na área, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-24-privacidade');
+    assert.equal(p.versao, '2026-12-25-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     assert.ok(textoCanonico(DOCUMENTOS.DPA).includes('Enquanto o sistema não registrar essa autorização'), 'a frase do DPA continua (G-1)');
@@ -630,7 +630,7 @@ test('Aviso de privacidade 2026-12-13 (fidelidade 3b, G-1/H-1/H-3): lembrete de 
 
 test('Aviso de privacidade 2026-12-16 (link do cliente, D-LC-10): link do cadastro na área da família, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-24-privacidade');
+    assert.equal(p.versao, '2026-12-25-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const area = p.secoes.find((s) => s.id === 'area-familia')!.paragrafos.join('\n');
@@ -648,7 +648,7 @@ test('Aviso de privacidade 2026-12-16 (link do cliente, D-LC-10): link do cadast
 
 test('Aviso de privacidade 2026-12-24 (D-EF-8): profissionais que trabalham nas festas, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-24-privacidade');
+    assert.equal(p.versao, '2026-12-25-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const secao = p.secoes.find((s) => s.id === 'profissionais')!.paragrafos.join('\n');
@@ -660,4 +660,18 @@ test('Aviso de privacidade 2026-12-24 (D-EF-8): profissionais que trabalham nas 
     assert.ok(readFileSync('app/acesso/equipe/page.tsx', 'utf8').includes('href="/privacidade#profissionais"'), 'a página do convite leva à seção');
     const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-16-privacidade');
     assert.equal(anterior?.hash, '781e59e8ea1c0c723d21e68b49879c5eedc0f203815685eafedfb4d3ce3077dd', 'o Aviso 2026-12-16 publicado fica no histórico');
+});
+
+test('Aviso de privacidade 2026-12-25: conta do aplicativo da equipe e exclusão pelo Perfil, sem mudar Termos nem DPA', () => {
+    const p = DOCUMENTOS.PRIVACIDADE;
+    assert.equal(p.versao, '2026-12-25-privacidade');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
+    const secao = p.secoes.find((s) => s.id === 'conta-equipe')!.paragrafos.join('\n');
+    // As três regras aprovadas por Felipe em 24/12/2026: a ficha fica com o buffet, festa que não terminou impede, a data de nascimento confirma.
+    for (const trecho of ['A exclusão não apaga o cadastro nem o registro das festas que ficam com cada buffet', 'desde que não esteja na equipe de uma festa que ainda não terminou', 'confirmando a data de nascimento',
+        'O buffet não vê o CPF, a data de nascimento nem os outros buffets da pessoa', 'por até 2 anos']) assert.ok(secao.includes(trecho), trecho);
+    assert.ok(p.secoes.find((s) => s.id === 'retencao')!.tabela!.linhas.some((l) => l[0] === 'Conta do aplicativo da equipe'), 'linha da retenção');
+    const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-24-privacidade');
+    assert.equal(anterior?.hash, '7f80965f8ba0742c077634a31e98e9617ded6655c0e96a4f5544ed3e14c98f28', 'o Aviso 2026-12-24 publicado fica no histórico');
 });

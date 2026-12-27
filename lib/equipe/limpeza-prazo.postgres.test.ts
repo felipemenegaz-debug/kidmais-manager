@@ -12,7 +12,7 @@ import { cod, empresa, executor, porTransacao, SENHA_FALSA } from "../marketing/
 
 /**
  * Limpeza por prazo dos profissionais (D-EF-8) pela ROTINA REAL no PostgreSQL DESCARTÁVEL, com dados commitados e 100% sintéticos.
- * Modelo 185: conta, apaga e confere os limites dos prazos com um minuto de folga de cada lado (o relógio é o do banco). Modelo 182 (sem
+ * Modelo 185: conta, apaga e confere os limites dos prazos com um minuto de folga de cada lado (o relógio é o do banco). Modelo 183 (sem
  * a 185): conta igual e, no modo apagar, não faz nada. Festas e escalas são gravadas direto (replica): as guardas da formalização não
  * são o objeto aqui, e o serviço não aceita datas de anos atrás.
  */
@@ -148,7 +148,7 @@ test("limpeza por prazo: limites dos prazos, recusas, só contar, empresas separ
     const retrato = async () => Object.fromEntries(await Promise.all(TABELAS.map(async (x) => [x, (await um(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM ${x} t`)).h])));
     const cadastro = (p: string) => um("SELECT nome, telefone, funcoes, valor_padrao_centavos AS valor, ativo FROM prestadores WHERE id = $1", [p]);
     const modelo = process.env.KIDMAIS_POSTGRES_MODELO;
-    assert.ok(modelo === "182" || modelo === "185", `modelo pedido: ${modelo}`);
+    assert.ok(modelo === "183" || modelo === "185", `modelo pedido: ${modelo}`);
     const instalada = await leitura(limpezaInstalada);
     assert.equal(instalada, modelo === "185", "o banco é o do modelo pedido");
 
