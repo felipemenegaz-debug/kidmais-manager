@@ -25,6 +25,7 @@ export function Convites({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: Convite
         <div className={e.entre}><h2>Convite novo</h2><span className={e.chip}>{prazo(c.prazo)}</span></div>
         <div className={e.entre}><div><p className={e.forte}>{c.funcao}</p><p className={e.nota}>{c.buffet}</p></div><span className={e.valor}>{textoValor(c.valorCentavos)}</span></div>
         <p>{quando(c.inicio, c.fim)}</p>
+        {c.cheia && <p className={e.nota}>As vagas já foram preenchidas. Se aceitar, você entra na lista de espera.</p>}
         <button type="button" className={e.botao} onClick={() => abrir(c)}>Ver convite</button>
       </section>)}
       {fila.map(c => <section key={c.id} className={e.card}>
