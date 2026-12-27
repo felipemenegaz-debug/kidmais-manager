@@ -8,10 +8,10 @@ import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_C
 import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/equipe/domain';
 import { textoFaixa } from '@/lib/equipe/faixa-texto';
 import { diaEHora, linkDoConvite, linkWhatsApp, mensagemDeAviso, mensagemPronta, nomeNaSaudacao, numeroWhatsApp, textoCompensacao } from '@/lib/equipe/convites-mensagem';
-import { MSG_CHAMADA_MUDOU, MSG_CHAMADA_SEM_RECARGA, MSG_GESTAO_APROVA, MSG_SEM_RECARGA, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, textosDoResumo, type AcaoDaChamada, type PedidoChamada, type PassoDaChamada } from '@/lib/equipe/chamar';
+import { MSG_CHAMADA_MUDOU, MSG_CHAMADA_SEM_RECARGA, MSG_GESTAO_APROVA, MSG_SEM_RECARGA, detalhesDoTopo, fraseDoTopo, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, type AcaoDaChamada, type PedidoChamada, type PassoDaChamada } from '@/lib/equipe/chamar';
 import { ancoraQueCabe, bloqueadosDaLinha, MSG_RESERVAS_CHEIAS, origensParaCopiar, vagaDaEscala, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno,
-  nomesDoGrupo, semResposta,
-  LIMITE_PESSOAS, MSG_ESPERA_EXPLICA, MSG_GRUPO_NOMES_IGUAIS, MSG_JA_COMBINEI_UMA, MSG_NAO_ENVIA, MSG_REPETIDA_SEM_LINKS, MSG_SEM_TURNO_LIVRE, TEXTO_SITUACAO,
+  nomesDoGrupo, resumoDasLinhas, semResposta,
+  LIMITE_PESSOAS, MSG_ESPERA_EXPLICA, MSG_GRUPO_NOMES_IGUAIS, MSG_JA_COMBINEI_UMA, MSG_NAO_ENVIA, MSG_REPETIDA_SEM_LINKS, MSG_SEM_TURNO_LIVRE,
   type Candidato, type ChamadaDaTela, type FilaDeEnvio, type LinhaDaFuncao, type SituacaoEtiqueta, type UltimaFesta } from '@/lib/equipe/chamada-tela';
 import styles from './festa.module.css';
 
@@ -43,6 +43,10 @@ import styles from './festa.module.css';
  * - Tela A, rodada 2 (achados da Fable): a recarga entre dois comandos é tentada duas vezes e, se falhar, a tela se declara
  *   antiga e oferece "Recarregar a equipe"; o cartão não pinta botão enquanto o formulário dele está aberto; falha ao copiar
  *   aparece no cartão; "Avisar pelo WhatsApp" sem telefone no cadastro não abre o WhatsApp vazio.
+ * - Proposta C, parte 1 (27/12/2026, só tela): o topo é uma frase ("Faltam 4 de 6 pessoas") que conta também os convites de "Chamar
+ *   pessoas"; cada pessoa é uma linha com a situação dela e o que há para fazer; função completa e sem pendência fica recolhida, com os
+ *   nomes à vista; pacote, previsto, profissionais e histórico ficam em "Mais". O sistema só sabe que a mensagem foi aberta ou copiada:
+ *   nunca diz "enviada".
  */
 
 type Titular = { designacaoId: string; prestadorId: string; nome: string; tipo: string; desde: string; valorCentavos?: number | null; aConfirmar?: boolean;
@@ -103,8 +107,9 @@ type Form =
   | { tipo: 'vaga'; vaga?: Vaga }
   | { tipo: 'designar'; vaga: Vaga }
   | { tipo: 'remover'; vaga: Vaga }
-  | { tipo: 'valor'; vaga: Vaga }
-  | { tipo: 'revisar'; vaga: Vaga }
+  /** naLinha: aberto pela linha da pessoa (proposta C); o formulário aparece nela, e não no cartão da vaga. */
+  | { tipo: 'valor'; vaga: Vaga; naLinha?: true }
+  | { tipo: 'revisar'; vaga: Vaga; naLinha?: true }
   | { tipo: 'encerrar'; vaga: Vaga }
   | { tipo: 'prestador'; prestador?: Prestador }
   | { tipo: 'reserva'; vaga: Vaga }
@@ -209,7 +214,7 @@ export function trazerParaVista(el: HTMLElement | null) {
   el?.scrollIntoView({ block: 'nearest', behavior: semAnimacao() ? 'auto' : 'smooth' });
 }
 const alvoDoForm = (f: Form | null) => (!f ? '' : f.tipo === 'prestador' ? `prestador:${f.prestador?.id ?? 'novo'}` : f.tipo === 'vaga' ? `vaga:${f.vaga?.id ?? 'nova'}`
-  : f.tipo === 'sugestao' ? 'sugestao' : f.tipo === 'lote' ? `lote:${f.chave}` : f.tipo === 'aprovar' || f.tipo === 'oferta' ? `${f.tipo}:${f.vaga.id}:${f.reserva.id}` : `${f.tipo}:${f.vaga.id}`);
+  : f.tipo === 'sugestao' ? 'sugestao' : f.tipo === 'lote' ? `lote:${f.chave}` : f.tipo === 'aprovar' || f.tipo === 'oferta' ? `${f.tipo}:${f.vaga.id}:${f.reserva.id}` : `${f.tipo}:${f.vaga.id}${'naLinha' in f && f.naLinha ? ':linha' : ''}`);
 
 /** O que mudou na festa desde que o turno foi definido (C7): data, início, fim, unidade e salão, cada um com antes e depois. */
 function linhasDaMudanca(r: NonNullable<Vaga['revisar']>) {
@@ -268,7 +273,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const loteCtx = useRef<{ funcao: string; inicio: string; fim: string; lugares: number } | null>(null);
   /** B2: fila de envio de cada chamada criada nesta tela. Os links só existem aqui (nunca vão para o servidor nem para o navegador). */
   const [filas, setFilas] = useState<FilaDeEnvio[]>([]);
-  const [enviados, setEnviados] = useState<string[]>([]);
+  /** Mensagens abertas no WhatsApp ou copiadas nesta tela. Se saíram mesmo, só a pessoa sabe. */
+  const [abertas, setAbertas] = useState<string[]>([]);
+  /** Função completa e sem pendência nasce recolhida; aqui ficam as que a pessoa abriu. Com algo a fazer, nunca recolhe. */
+  const [verFuncao, setVerFuncao] = useState<Record<string, boolean>>({});
   const [paraGrupo, setParaGrupo] = useState<string[]>([]);
   const editorRef = useRef<HTMLFormElement | null>(null);
   const tentarRef = useRef<HTMLButtonElement | null>(null);
@@ -653,6 +661,13 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
    */
   const sug = dados.sugestao ?? null;
   const podeCriarSugestao = !!sug && sug.ok && sug.aplicavel && sug.faltam > 0 && operar;
+  /** Festa sem nenhuma vaga e sem o que criar pela regra: o motivo aparece logo, e não dentro de "Mais". */
+  const motivoNoTopo = !!sug && !dados.vagas.length && !podeCriarSugestao;
+  /** O que a regra pede e ainda não existe pede ação: fica à vista. A comparação completa está em "Mais". */
+  const criarSugestao = podeCriarSugestao && sug && <section className={styles.card} aria-label="Vagas que a regra do pacote pede">
+    <p>A regra do pacote pede {sug.faltam === 1 ? 'mais 1 vaga' : `mais ${sug.faltam} vagas`} nesta festa.</p>
+    <div className={styles.actions}><button type="button" className={styles.primary} disabled={recarregando}
+      onClick={() => abrir({ tipo: 'sugestao' })}>Criar as vagas que faltam</button></div></section>;
   const blocoSugestao = sug && <section className={styles.card} aria-labelledby="equipe-sugerida-titulo" data-equipe-sugerida="">
     <h3 id="equipe-sugerida-titulo">Equipe sugerida</h3>
     {!sug.ok ? <p data-motivo={sug.motivo}>{sug.mensagem}</p> : <>
@@ -674,8 +689,6 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {sug.faltam > 0 && !sug.aplicavel && (operar
         ? <p className={styles.muted}>Criar as vagas sugeridas ainda não está disponível. Crie em Nova vaga, se precisar.</p>
         : <p className={styles.muted}>Só quem opera a festa cria as vagas que faltam.</p>)}
-      {podeCriarSugestao && <div className={styles.actions}><button type="button" className={styles.primary} disabled={recarregando}
-        onClick={() => abrir({ tipo: 'sugestao' })}>Criar as vagas que faltam</button></div>}
     </>}
     <p className={styles.muted}><Link href="/admin/equipes/regra">{/* r2 (P3-3 da Fable): quem só consulta vê a regra. M02-F1c.3: o servidor diz quem pode mudá-la, sem deduzir de ver valores. */}{sug.podeEditarRegra ? 'Ver ou mudar a regra de equipe por pacote' : 'Ver a regra de equipe por pacote'}</Link></p>
   </section>;
@@ -698,8 +711,6 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   </div>;
 
   // Tela A (21/12): resumo do topo, formulário dentro do cartão da vaga e uma ação de destaque por situação.
-  const resumo = resumoDaEquipe(dados.vagas, convites?.instalado ? convites.vagas : null);
-  const resumoTextos = textosDoResumo(resumo, !!convites?.instalado && convites.convitesNoPlano);
   const vagaDoForm = form && 'vaga' in form ? form.vaga?.id ?? null : null;
   /** O formulário de uma vaga abre dentro do cartão dela; os demais (nova vaga, profissional, equipe sugerida), no topo. */
   const vagaDoEditor = vagaDoForm && dados.vagas.some(v => v.id === vagaDoForm) ? vagaDoForm : null;
@@ -712,6 +723,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   /** B2: com a chamada em lote (175) e os convites no plano, a equipe aparece por função; sem ela, os cartões da tela A, como antes. */
   const modoB2 = !!convites?.instalado && convites.convitesNoPlano && !!convites.chamadaInstalada;
   const linhas = modoB2 ? linhasDaTela() : [];
+  const resumo = modoB2 ? resumoDasLinhas(linhas, convites?.vagas) : resumoDaEquipe(dados.vagas, convites?.instalado ? convites.vagas : null);
   /** B2: o painel "Chamar pessoas" aberto: a linha, o turno, os candidatos, os conflitos já avisados e quem é reserva sem convite. */
   const lote = form?.tipo === 'lote' ? (() => {
     const l = linhas.find(x => x.chave === form.chave);
@@ -736,6 +748,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const telefoneDe = (prestadorId: string, c: VagaConvites | null) => prestadores.find(p => p.id === prestadorId)?.telefone ?? c?.reservas.find(r => r.prestadorId === prestadorId)?.telefone ?? null;
   /** Tipo do cadastro (pessoa ou fornecedor), para a saudação das mensagens; desconhecido quando o cadastro não está na lista carregada. */
   const tipoDe = (prestadorId: string) => prestadores.find(p => p.id === prestadorId)?.tipo ?? null;
+  const naLinha = !!form && 'naLinha' in form && !!form.naLinha;
   const convitesValem = !!convites?.instalado && convites.convitesNoPlano;
 
   const editor = form && <section className={[styles.card, styles.editor].join(' ')} aria-labelledby="equipe-form-titulo"><form ref={editorRef} key={alvoDoForm(form)} onSubmit={submeter} onInput={() => { sujo.current = true; despachar({ tipo: 'EDITAR' }); }}><fieldset disabled={!formularioLiberado(estado) || (form.tipo === 'chamar' && recarregando)}>
@@ -778,7 +791,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           <option value="" disabled>Escolha</option>
           {chamar.ops.map(o => <option key={o.id} value={o.id}>{o.nome}{o.funcoes.length ? ` (${o.funcoes.join(', ')})` : ''}{o.reserva ? (o.reserva.aprovacaoVale ? ' · valor aprovado' : ' · na lista de reservas') : ''}{o.reserva?.jaConvidado ? ' · já convidada nesta vaga' : ''}</option>)}
         </select></label>
-        {!chamar.ops.length && <p className={styles.muted}>Nenhum profissional ativo no cadastro. Feche este formulário e toque em Cadastrar profissional.</p>}
+        {!chamar.ops.length && <p className={styles.muted}>Nenhum profissional ativo no cadastro. Feche este formulário e use Cadastrar profissional, em Mais.</p>}
         {dados.veValores && <>
           {/* A chave troca o campo quando muda a pessoa: o valor sugerido é o da reserva, senão o da vaga, senão o padrão do profissional. */}
           <label>Valor (R$; ex.: 180,00)<input key={`valor:${chamarQuem}`} name="valorChamar" required inputMode="decimal" defaultValue={centavosParaCampo(chamar.sel?.valorSugerido)} /></label>
@@ -946,7 +959,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {ativa && v.titular && !v.revisar && <p className={[styles.muted, styles.quebra].join(' ')}>{MSG_AVISO_SEM_REGISTRO} {textoAviso}</p>}
       {semCopiar === `aviso:${v.id}` && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
       {!modoB2 && aviso && avisoVaga === v.id && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
-      {vagaDoEditor === v.id && editor}
+      {vagaDoEditor === v.id && !naLinha && editor}
       {convite && link && <div className={styles.success} ref={modoB2 ? undefined : mensagemRef}>
         <p><strong>Mensagem pronta</strong> (o sistema não envia; repetir não muda o convite nem o prazo):</p>
         <p className={styles.quebra}>{texto}</p>
@@ -1005,9 +1018,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const tipoDoProfissional = (id: string) => prestadores.find(p => p.id === id)?.tipo ?? 'PESSOA';
 
   /**
-   * B2: uma linha por função ("Garçom · 1 de 3"). O denominador são as vagas abertas; a regra do pacote só avisa.
-   * Etiquetas por pessoa, lugares vazios, "Chamar pessoas", "+1 vaga", a fila de envio desta tela, quem não respondeu
-   * e a lista de espera. Os cartões das vagas continuam em "Mais opções", com tudo o que já existia.
+   * B2: um cartão por função ("Garçom · 1 de 3"). O denominador são as vagas abertas; a regra do pacote só avisa.
+   * Proposta C: uma linha por pessoa, com a situação e o que há para fazer com ela; as vagas continuam em "Vagas desta função",
+   * com tudo o que já existia.
    */
   const linhaDaFuncao = (l: LinhaDaFuncao<Vaga>) => {
     const { conta, falta } = contagemDaLinha(l);
@@ -1017,6 +1030,20 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const destaqueChamar = !aberto && l.faltam > 0 && l.turnos.length > 0 ? DESTAQUE : undefined;
     const minhasFilas = filas.filter(x => ids.has(x.vagaId));
     const pendentes = semResposta(l, convites?.vagas);
+    /** Convite recém-criado cuja mensagem ainda não foi aberta: a ação está na lista de mensagens, não na linha da pessoa. */
+    const porMandar = new Set(minhasFilas.flatMap(f => f.itens.map(i => i.ofertaId)).filter(o => !abertas.includes(o)));
+    const reabrir = l.chamadas.flatMap(c => c.espera.filter(e => e.podeReabrir).slice(0, 1).map(e => ({ ...e, vagaId: c.vagaId })));
+    const aRevisar = l.vagas.filter(v => v.revisar), valorAConfirmar = (v: Vaga) => dados.veValores && !!v.titular?.aConfirmar && !v.revisar;
+    const temAcao = aRevisar.length > 0 || reabrir.length > 0 || minhasFilas.length > 0 || l.vagas.some(v => valorAConfirmar(v) || !!v.titular?.conflitos.length)
+      || l.chamadas.some(c => c.aviso) || pendentes.some(p => linkNovo?.ofertaId === p.ofertaId) || (!!aviso && ids.has(avisoVaga)) || aberto || (!!vagaDoEditor && ids.has(vagaDoEditor));
+    const completa = l.faltam <= 0, recolhida = completa && !temAcao && !verFuncao[l.chave];
+    /** Ação de uma vaga aberta pela linha da pessoa: revisar o turno ou confirmar o valor. */
+    const acaoDaVaga = (v: Vaga, nome: string) => <div key={v.id}>
+      {ativa && <div className={styles.actions}>{v.revisar
+        ? <button type="button" onClick={() => abrir({ tipo: 'revisar', vaga: v, naLinha: true })} aria-label={`Revisar turno de ${nome}`}>Revisar turno</button>
+        : <button type="button" onClick={() => abrir({ tipo: 'valor', vaga: v, naLinha: true })} aria-label={`Confirmar valor: ${nome}`}>Confirmar valor</button>}</div>}
+      {naLinha && vagaDoEditor === v.id && editor}
+    </div>;
     const origens = origensParaCopiar(l);
     const copiarDe = origens.find(v => v.id === origemMais[l.chave]) ?? origens[0] ?? null;
     const turnos = [...new Set(l.vagas.map(v => turnoTexto(v.inicio, v.fim)))];
@@ -1025,24 +1052,59 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       if (!v) return;
       comandoRapido(v.id, { acao: 'mais_vagas', revisao: v.revisao, quantidade: 1 }, `Mais 1 vaga de ${l.funcao}. Agora é só chamar.`, urlEquipe);
     };
+    /** Convite sem resposta na linha da pessoa: prazo, "Lembrar" e, em "Mais", "Gerar link novo". Com o link novo à mão, a mensagem pronta. */
+    const semRespostaDa = (p: (typeof pendentes)[number]) => {
+      const tel = p.telefone ?? telefoneDoProfissional(p.prestadorId), link = linkNovo?.ofertaId === p.ofertaId ? linkNovo : null;
+      const msg = { nome: nomeNaSaudacao(p.nome, tipoDoProfissional(p.prestadorId)), buffet: convites?.buffet ?? '', funcao: l.funcao, inicio: p.inicio, fim: p.fim, prazo: p.prazo };
+      const novo = link ? mensagemPronta({ ...msg, link: linkDoConvite(window.location.origin, link.segredo) }) : '';
+      return <div key={p.ofertaId} className={styles.pessoaConvite}>
+        <p className={styles.muted}>{turnos.length > 1 ? `${turnoTexto(p.inicio, p.fim)} · ` : ''}responder até {quando(p.prazo)} · {p.linkAbertoEm ? 'abriu o link' : 'ainda não abriu o link'}</p>
+        {ativa && !porMandar.has(p.ofertaId) && <>
+          {!link && <div className={styles.actions}><a className={styles.button} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, mensagemDeLembrete(msg))} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Lembrar pelo WhatsApp: ${p.nome}`}>Lembrar</a></div>}
+          <details className={styles.maisDaPessoa}><summary aria-label={`Mais sobre o convite de ${p.nome}`}>Mais</summary>
+            <p className={styles.muted}>Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>
+            <div className={styles.actions}><button type="button" disabled={travadoB2} onClick={() => comandoRapido(p.ancoraId, { acao: 'gerar_link', ofertaId: p.ofertaId }, 'Link novo gerado: o anterior deixou de valer. Copie a mensagem ou abra no WhatsApp.')} aria-label={`Gerar link novo: ${p.nome}`}>Gerar link novo</button></div>
+          </details></>}
+        {link && <div className={styles.success} ref={mensagemRef}>
+          <p className={[styles.bolha, styles.quebra].join(' ')}>{novo}</p>
+          <div className={styles.actions}>
+            <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, novo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
+            <button type="button" onClick={() => copiar(novo, link.ofertaId)}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+          </div>
+          {semCopiar === link.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
+        </div>}
+      </div>;
+    };
     return <article key={l.chave} className={[styles.card, styles.linhaFuncao].join(' ')} aria-label={`Função ${l.funcao}`}>
       <h3>{l.funcao} <span className={styles.contaFuncao}>{conta}</span></h3>
       <p>{turnos.join(' · ')} · <strong>{falta}</strong>{l.aguardando ? ` · ${l.aguardando} aguardando resposta` : ''}</p>
-      <ul className={styles.etiquetas} aria-label={`Pessoas de ${l.funcao}`}>
-        {l.pessoas.map(p => <li key={p.prestadorId} className={CLASSE_ETIQUETA[p.situacao]}>{p.nome} · {p.texto}</li>)}
-        {Array.from({ length: l.vazios }, (_, i) => <li key={`vazio-${i}`} className={styles.etiquetaVazia}>lugar vazio</li>)}
+      {completa && !temAcao && <div className={styles.recolhidaLinha}>
+        {recolhida && <p>{l.pessoas.filter(p => p.situacao === 'ok').map(p => p.nome).join(', ')}</p>}
+        <button type="button" aria-expanded={!recolhida} aria-label={`${recolhida ? 'Ver detalhes' : 'Recolher'}: ${l.funcao}`} onClick={() => setVerFuncao(m => ({ ...m, [l.chave]: recolhida }))}>{recolhida ? 'Ver detalhes' : 'Recolher'}</button></div>}
+      <div hidden={recolhida}>
+      <ul className={styles.pessoas} aria-label={`Pessoas de ${l.funcao}`}>
+        {l.pessoas.map(p => {
+          const dela = l.vagas.filter(v => v.titular?.prestadorId === p.prestadorId);
+          return <li key={p.prestadorId} className={CLASSE_ETIQUETA[p.situacao]}>
+            <p><strong>{p.nome}</strong> · {p.texto}</p>
+            {dela.flatMap(v => v.titular?.conflitos ?? []).map((k, i) => <p key={i} className={styles.warning}>Conflito: também escalado como {k.funcao} em {turnoTexto(k.inicio, k.fim)}.</p>)}
+            {dela.filter(v => v.revisar || valorAConfirmar(v)).map(v => acaoDaVaga(v, p.nome))}
+            {pendentes.filter(x => x.prestadorId === p.prestadorId).map(semRespostaDa)}
+            {ativa && reabrir.filter(e => e.prestadorId === p.prestadorId).map(e => <div key={e.ofertaId} className={styles.actions}>
+              <button type="button" disabled={travadoB2} onClick={() => comandoRapido(e.vagaId, { acao: 'reabrir_espera', ofertaId: e.ofertaId, prazoMinutos: 1440 }, `Convite de ${e.nome} reaberto. Copie a mensagem ou abra no WhatsApp.`)}>Reabrir convite de {e.nome}</button></div>)}
+          </li>;
+        })}
+        {l.vazios > 0 && <li className={styles.etiquetaVazia}>{l.vazios === 1 ? '1 vaga sem ninguém' : `${l.vazios} vagas sem ninguém`}</li>}
+        {aRevisar.filter(v => !v.titular).map(v => <li key={v.id} className={styles.etiquetaNao}><p>Vaga com o turno a revisar: {turnoTexto(v.inicio, v.fim)}</p>{acaoDaVaga(v, l.funcao)}</li>)}
       </ul>
       {l.avisoDaRegra && <p className={styles.muted} role="note">{l.avisoDaRegra}</p>}
-      {l.chamadas.filter(c => c.aviso || c.espera.length > 0).map(c => <div key={c.chamadaId} className={styles.warning}>
+      {l.chamadas.filter(c => c.aviso || c.espera.length > 1).map(c => <div key={c.chamadaId} className={styles.warning}>
         {c.aviso && <p>{c.aviso}</p>}
-        {c.espera.length > 0 && <p><strong>Lista de espera, em ordem:</strong> {c.espera.map(e => e.nome).join(', ')}</p>}
-        {ativa && c.espera.filter(e => e.podeReabrir).slice(0, 1).map(e => <div key={e.ofertaId} className={styles.actions}>
-          <button type="button" disabled={travadoB2} onClick={() => comandoRapido(c.vagaId, { acao: 'reabrir_espera', ofertaId: e.ofertaId, prazoMinutos: 1440 }, `Convite de ${e.nome} reaberto. Copie a mensagem ou abra no WhatsApp.`)}>Reabrir convite de {e.nome}</button></div>)}
+        {c.espera.length > 1 && <p><strong>Lista de espera, em ordem:</strong> {c.espera.map(e => e.nome).join(', ')}</p>}
       </div>)}
       {ativa && <div className={styles.actions}>
-        {l.faltam > 0 || l.turnos.length > 0
-          ? <button type="button" className={destaqueChamar} disabled={aberto} onClick={() => abrir({ tipo: 'lote', funcao: l.funcao, chave: l.chave })} aria-label={`Chamar pessoas: ${l.funcao}`}>Chamar pessoas</button>
-          : <span className={styles.muted}>Completa</span>}
+        {(l.faltam > 0 || l.turnos.length > 0)
+          && <button type="button" className={destaqueChamar} disabled={aberto} onClick={() => abrir({ tipo: 'lote', funcao: l.funcao, chave: l.chave })} aria-label={`Chamar pessoas: ${l.funcao}`}>Chamar pessoas</button>}
         {origens.length > 1 && <label>Turno da vaga nova<select value={copiarDe?.id ?? ''} onChange={ev => { const v = ev.target.value; setOrigemMais(m => ({ ...m, [l.chave]: v })); }}>
           {origens.map(v => <option key={v.id} value={v.id}>{turnoTexto(v.inicio, v.fim)}{v.tarefas.trim() ? ` · ${v.tarefas.trim()}` : ''}{dados.veValores && v.valorCentavos != null ? ` · ${reais(v.valorCentavos)}` : ''}</option>)}</select></label>}
         <button type="button" disabled={travadoB2 || !copiarDe} onClick={maisUma} aria-label={`Mais uma vaga de ${l.funcao}`}>+1 vaga</button>
@@ -1051,7 +1113,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {aberto && editor}
       {minhasFilas.map(fila => {
         const comLink = fila.itens.map(it => ({ ...it, link: linkDoConvite(window.location.origin, it.segredo) }));
-        const feitos = comLink.filter(it => enviados.includes(it.ofertaId)).length;
+        const feitos = comLink.filter(it => abertas.includes(it.ofertaId)).length;
         // Primeiro nome repetido vai com o nome completo; se ainda repetir, só uma por pessoa (r12, P2 do Astra).
         const doGrupo = nomesDoGrupo(comLink, id => prestadores.find(x => x.id === id)?.nome);
         const grupo = paraGrupo.includes(fila.chamadaId) && !doGrupo.ambiguo;
@@ -1060,7 +1122,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         const textos = comLink.map(it => ({ it, texto: mensagemPronta({ nome: nomeNaSaudacao(it.nome, tipoDoProfissional(it.prestadorId)), buffet: convites?.buffet ?? '', funcao: fila.funcao,
           inicio: fila.inicio, fim: fila.fim, prazo: fila.prazo, link: it.link }) }));
         return <section key={fila.chamadaId} className={styles.success} aria-label={`Mensagens para mandar: ${fila.funcao}`}>
-          <p><strong>Mensagens para mandar</strong> · {feitos} de {comLink.length} enviadas</p>
+          <p><strong>Mensagens para mandar</strong> · {feitos} de {comLink.length} abertas ou copiadas</p>
           <p className={styles.muted}>{MSG_NAO_ENVIA} Os links só ficam nesta tela: se fechar, use Gerar link novo.</p>
           {comLink.length > 1 && <div className={styles.tabs} role="group" aria-label="Como mandar">
             <button type="button" aria-pressed={!grupo} onClick={() => setParaGrupo(xs => xs.filter(x => x !== fila.chamadaId))}>Uma por pessoa</button>
@@ -1071,58 +1133,34 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
             <p className={[styles.bolha, styles.quebra].join(' ')}>{textoGrupo}</p>
             <div className={styles.actions}>
               <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(null, textoGrupo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-                onClick={() => setEnviados(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])])}>Abrir no WhatsApp</a>
-              <button type="button" onClick={() => copiar(textoGrupo, `grupo:${fila.chamadaId}`, () => setEnviados(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{copiado === `grupo:${fila.chamadaId}` ? 'Copiada' : 'Copiar mensagem'}</button>
+                onClick={() => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])])}>Abrir no WhatsApp</a>
+              <button type="button" onClick={() => copiar(textoGrupo, `grupo:${fila.chamadaId}`, () => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{copiado === `grupo:${fila.chamadaId}` ? 'Copiada' : 'Copiar mensagem'}</button>
             </div>
             {semCopiar === `grupo:${fila.chamadaId}` && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
           </div> : textos.map(({ it, texto }) => {
-            const tel = telefoneDoProfissional(it.prestadorId), feito = enviados.includes(it.ofertaId);
+            const tel = telefoneDoProfissional(it.prestadorId), feito = abertas.includes(it.ofertaId);
             return <div key={it.ofertaId} className={styles.filaItem}>
-              <p><strong>{it.nome}</strong>{feito ? ' · enviada' : ''}{numeroWhatsApp(tel) ? '' : ` · ${MSG_SEM_TELEFONE}`}</p>
+              <p><strong>{it.nome}</strong>{feito ? ' · mensagem aberta ou copiada' : ''}{numeroWhatsApp(tel) ? '' : ` · ${MSG_SEM_TELEFONE}`}</p>
               <p className={[styles.bolha, styles.quebra].join(' ')}>{texto}</p>
               <div className={styles.actions}>
                 <a className={feito ? styles.button : `${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-                  onClick={() => setEnviados(xs => (xs.includes(it.ofertaId) ? xs : [...xs, it.ofertaId]))} aria-label={`Abrir no WhatsApp: ${it.nome}`}>Abrir no WhatsApp</a>
-                <button type="button" onClick={() => copiar(texto, it.ofertaId, () => setEnviados(xs => (xs.includes(it.ofertaId) ? xs : [...xs, it.ofertaId])))} aria-label={`Copiar mensagem de ${it.nome}`}>{copiado === it.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+                  onClick={() => setAbertas(xs => (xs.includes(it.ofertaId) ? xs : [...xs, it.ofertaId]))} aria-label={`Abrir no WhatsApp: ${it.nome}`}>Abrir no WhatsApp</a>
+                <button type="button" onClick={() => copiar(texto, it.ofertaId, () => setAbertas(xs => (xs.includes(it.ofertaId) ? xs : [...xs, it.ofertaId])))} aria-label={`Copiar mensagem de ${it.nome}`}>{copiado === it.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
               </div>
               {semCopiar === it.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
             </div>;
           })}
           <div className={styles.actions}>
-            {!grupo && textos.length > 1 && <button type="button" onClick={() => copiar(textos.map(x => x.texto).join('\n\n'), `todas:${fila.chamadaId}`, () => setEnviados(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{copiado === `todas:${fila.chamadaId}` ? 'Copiadas' : 'Copiar todas'}</button>}
+            {!grupo && textos.length > 1 && <button type="button" onClick={() => copiar(textos.map(x => x.texto).join('\n\n'), `todas:${fila.chamadaId}`, () => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{copiado === `todas:${fila.chamadaId}` ? 'Copiadas' : 'Copiar todas'}</button>}
             <button type="button" onClick={() => { if (feitos === comLink.length || window.confirm('Fechar? Os links desta lista somem da tela; depois só com Gerar link novo.')) setFilas(xs => xs.filter(x => x.chamadaId !== fila.chamadaId)); }}>Fechar</button>
           </div>
         </section>;
       })}
-      {pendentes.length > 0 && <details className={styles.maisOpcoes} open={pendentes.some(p => linkNovo?.ofertaId === p.ofertaId)}>
-        <summary>Sem resposta ({pendentes.length})</summary>
-        {pendentes.map(p => {
-          const tel = p.telefone ?? telefoneDoProfissional(p.prestadorId), link = linkNovo?.ofertaId === p.ofertaId ? linkNovo : null;
-          const lembrete = mensagemDeLembrete({ nome: nomeNaSaudacao(p.nome, tipoDoProfissional(p.prestadorId)), buffet: convites?.buffet ?? '', funcao: l.funcao, inicio: p.inicio, fim: p.fim, prazo: p.prazo });
-          const novo = link ? mensagemPronta({ nome: nomeNaSaudacao(p.nome, tipoDoProfissional(p.prestadorId)), buffet: convites?.buffet ?? '', funcao: l.funcao, inicio: p.inicio, fim: p.fim,
-            prazo: p.prazo, link: linkDoConvite(window.location.origin, link.segredo) }) : '';
-          return <div key={p.ofertaId} className={styles.filaItem}>
-            <p><strong>{p.nome}</strong> · até {quando(p.prazo)}{p.linkAbertoEm ? ' · abriu o link' : ' · ainda não abriu o link'}</p>
-            {ativa && <div className={styles.actions}>
-              <a className={styles.button} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, lembrete)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Lembrar pelo WhatsApp: ${p.nome}`}>Lembrar</a>
-              <button type="button" disabled={travadoB2} onClick={() => comandoRapido(p.ancoraId, { acao: 'gerar_link', ofertaId: p.ofertaId }, 'Link novo gerado: o anterior deixou de valer. Copie a mensagem ou abra no WhatsApp.')} aria-label={`Gerar link novo: ${p.nome}`}>Gerar link novo</button>
-            </div>}
-            {link && <div className={styles.success} ref={mensagemRef}>
-              <p className={[styles.bolha, styles.quebra].join(' ')}>{novo}</p>
-              <div className={styles.actions}>
-                <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, novo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
-                <button type="button" onClick={() => copiar(novo, link.ofertaId)}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
-              </div>
-              {semCopiar === link.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
-            </div>}
-          </div>;
-        })}
-        <p className={styles.muted}>Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>
-      </details>}
       <details className={styles.maisOpcoes}>
         <summary>Vagas desta função ({l.vagas.length})</summary>
         {l.vagas.map(cartaoDaVaga)}
       </details>
+      </div>
     </article>;
   };
 
@@ -1133,35 +1171,35 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {!dados.horarioInformado && <p className={styles.muted}>{MSG_HORARIO_NAO_INFORMADO}</p>}
       {dados.cancelada && <p className={styles.warning}>Contratação cancelada: a equipe fica só para consulta.</p>}
       {dados.removida && <p className={styles.warning}>Festa removida: a equipe fica só para consulta.</p>}
-      {/* Tela A: resumo de relance, com o que a tela já leu. As pendências só aparecem quando existem. */}
-      {resumo.total > 0 && <div role="status" aria-label="Resumo da equipe"><ul className={styles.resumoEquipe}>
-        <li className={resumo.confirmados === resumo.total ? styles.resumoOk : undefined}>{resumoTextos.confirmados}</li>
-        {resumoTextos.aguardando && <li>{resumoTextos.aguardando}</li>}
-        <li className={resumo.semNinguem > 0 ? styles.resumoAlerta : undefined}>{resumoTextos.semNinguem}</li>
-        {pendenciasDoResumo(dados.pendentes).map(t => <li key={t} className={styles.resumoAlerta}>{t}</li>)}
-      </ul></div>}
-      {dados.previsto.texto && <p><strong>Previsto da equipe:</strong> {dados.previsto.texto}</p>}
-      <p className={styles.muted}>A equipe não cria contas a pagar nem muda a margem.</p>
+      {/* Proposta C: uma frase com o que falta e, só quando existe, o que pede atenção. */}
+      {resumo.total > 0 && <div role="status" aria-label="Resumo da equipe"><p className={styles.fraseTopo}>{fraseDoTopo(resumo)}</p>
+        {(detalhesDoTopo(resumo).length > 0 || pendenciasDoResumo(dados.pendentes).length > 0) && <ul className={styles.resumoEquipe}>
+          {detalhesDoTopo(resumo).map(t => <li key={t}>{t}</li>)}
+          {pendenciasDoResumo(dados.pendentes).map(t => <li key={t} className={styles.resumoAlerta}>{t}</li>)}
+        </ul>}</div>}
       {convites?.instalado && !convites.convitesNoPlano && <p className={styles.muted} role="note">Reservas e convites com link valem nos planos Profissional e Premium com a assinatura confirmada. Por enquanto, escale direto na vaga; o histórico de convites continua visível.</p>}
-      {operar && <div className={styles.actions}>{!modoB2 && <button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Nova vaga</button>}
-        <button type="button" onClick={() => abrir({ tipo: 'prestador' })}>Cadastrar profissional</button></div>}
+      {operar && !modoB2 && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Nova vaga</button></div>}
     </section>
-    {blocoSugestao}
+    {criarSugestao}
     {aviso && !(modoB2 ? avisoNaLinha : avisoNoCartao) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
     {!form && alertas}
 
     {form && !vagaDoEditor && (form.tipo !== 'lote' || !linhas.some(x => x.chave === form.chave)) && editor}
 
     {!dados.vagas.length && <section className={styles.card}><p>Nenhuma vaga criada para esta festa.</p></section>}
+    {motivoNoTopo && blocoSugestao}
     {modoB2 ? <>
-      {linhas.length > 0 && <ul className={styles.legenda} aria-label="Legenda das etiquetas">{(['ok', 'esp', 'espera', 'nao'] as SituacaoEtiqueta[]).map(k =>
-        <li key={k} className={CLASSE_ETIQUETA[k]}>{TEXTO_SITUACAO[k]}</li>)}</ul>}
       {linhas.map(linhaDaFuncao)}
       {encerradas.length > 0 && <details className={styles.card}><summary>Vagas encerradas ({encerradas.length})</summary>{encerradas.map(cartaoDaVaga)}</details>}
       {operar && !dados.cancelada && !dados.removida && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Acrescentar outra função</button></div>}
     </> : dados.vagas.map(cartaoDaVaga)}
 
-    <details className={styles.card}><summary>Profissionais ({prestadores.length})</summary>
+    <details className={styles.card} data-mais=""><summary>Mais: {sug ? 'pacote, ' : ''}{dados.previsto.texto ? 'valores, ' : ''}profissionais e histórico</summary>
+    {!motivoNoTopo && blocoSugestao}
+    {dados.previsto.texto && <p><strong>Previsto da equipe:</strong> {dados.previsto.texto}</p>}
+    <p className={styles.muted}>A equipe não cria contas a pagar nem muda a margem.</p>
+    {operar && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'prestador' })}>Cadastrar profissional</button></div>}
+    <details className={styles.maisOpcoes}><summary>Profissionais ({prestadores.length})</summary>
       <form onSubmit={buscar} className={styles.actions}><label>Buscar por nome, função ou telefone<input value={busca} onChange={e => setBusca(e.target.value)} /></label><button type="submit">Buscar</button></form>
       {prestadores.map(p => <div className={styles.row} key={p.id}><p><strong>{p.nome}</strong> · {p.tipo === 'PESSOA' ? 'Pessoa' : 'Fornecedor'}{p.ativo ? '' : ' · inativo'}</p>
         <p>{p.funcoes.join(', ') || 'Sem função'}{p.telefone ? ` · ${p.telefone}` : ''}{dados.veValores && p.valorPadraoCentavos != null ? ` · padrão ${reais(p.valorPadraoCentavos)}` : ''}</p>
@@ -1170,8 +1208,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           <Link className={styles.button} href={`/admin/equipes/profissionais?pessoa=${p.id}${p.ativo ? '' : '&inativos=1'}`} target="_blank" rel="noopener" aria-label={`Abrir a ficha de ${p.nome} em outra aba`} data-link-ficha="">Abrir a ficha</Link></div></div>)}
     </details>
 
-    <details className={styles.card}><summary>Histórico da equipe ({dados.eventos.length})</summary>
+    <details className={styles.maisOpcoes}><summary>Histórico da equipe ({dados.eventos.length})</summary>
       {dados.eventos.slice().reverse().map((e, i) => <p key={i}>{linhaDoEvento(e)}</p>)}
+    </details>
     </details>
   </section>;
 }

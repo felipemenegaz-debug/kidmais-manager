@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { vagaDaEscala, LIMITE_PESSOAS, MSG_SEM_TURNO_LIVRE, MSG_TURNO_A_REVISAR, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao,
-  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, semResposta, vagaParaCopiar,
+  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, resumoDasLinhas, semResposta, vagaParaCopiar,
   type ChamadaDaTela, type ConviteDaChamada, type VagaDaLinha } from './chamada-tela.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
 
@@ -29,6 +29,16 @@ test('linha por função: denominador são as vagas abertas, a regra só avisa; 
   assert.equal(m.chave, 'monitor');
   assert.equal(m.avisoDaRegra, null, 'regra igual às vagas abertas: sem aviso');
   assert.equal(m.chamadas.length, 0);
+});
+
+test('proposta C: o resumo do topo conta os convites de "Chamar pessoas"; a mesma pessoa em duas funções conta uma vez; a etiqueta separa quem recusou de quem não respondeu', () => {
+  const vagas = [vaga(1, { titular: { prestadorId: id(101), nome: 'Pessoa 1' } }), vaga(2), vaga(3), vaga(4), vaga(5, { funcao: 'Monitor' }), vaga(6, { encerrada: true })];
+  const g = chamada([convite(2, 'ABERTA'), convite(3, 'ABERTA'), convite(4, 'RECUSADA'), convite(6, 'VENCIDA')], { vagas: [id(1), id(2), id(3), id(4)] });
+  const m = chamada([convite(2, 'ABERTA', { ofertaId: id(950) })], { chamadaId: id(901), vagaId: id(5), funcao: 'Monitor', vagas: [id(5)], livres: 1 });
+  const linhas = linhasPorFuncao(vagas, { chamadas: [g, m] });
+  assert.deepEqual(resumoDasLinhas(linhas), { total: 5, confirmados: 1, semNinguem: 1, aguardando: 2 });
+  assert.deepEqual(linhas[0].pessoas.filter(p => p.situacao === 'nao').map(p => [p.nome, p.texto]), [['Pessoa 4', 'recusou'], ['Pessoa 6', 'não respondeu no prazo']]);
+  assert.deepEqual(resumoDasLinhas([]), { total: 0, confirmados: 0, semNinguem: 0, aguardando: 0 });
 });
 
 test('turnos: vaga com titular ou turno a revisar não é âncora; termos diferentes viram turnos separados', () => {

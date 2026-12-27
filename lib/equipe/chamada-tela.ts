@@ -1,4 +1,5 @@
 import { normalizarChave } from './regra-calculo.ts';
+import type { ResumoDaEquipe } from './chamar.ts';
 import { diaEHora } from './convites-mensagem.ts';
 
 /**
@@ -58,6 +59,8 @@ export type LinhaDaFuncao<V extends VagaDaLinha = VagaDaLinha> = {
 /** Pessoas por chamada: o mesmo limite do schema do chamar_pessoas (convites-schema.ts, max 20). */
 export const LIMITE_PESSOAS = 20;
 export const TEXTO_SITUACAO: Record<SituacaoEtiqueta, string> = { ok: 'confirmou', esp: 'aguardando resposta', espera: 'lista de espera', nao: 'recusou ou o prazo venceu' };
+/** Proposta C: a linha da pessoa diz qual dos dois aconteceu. */
+const TEXTO_SEM_ACEITE = { RECUSADA: 'recusou', VENCIDA: 'não respondeu no prazo' } as const;
 export const MSG_ESPERA_EXPLICA = 'Pode chamar mais gente que lugares: os primeiros que aceitarem ficam, os outros vão para a lista de espera.';
 export const MSG_NAO_ENVIA = 'O iA.Fest não envia nada: você abre o WhatsApp ou copia a mensagem e manda do seu celular.';
 export const MSG_REPETIDA_SEM_LINKS = 'A chamada já estava criada: os links não voltam. Em cada pessoa aguardando, toque em Gerar link novo para montar a mensagem.';
@@ -101,9 +104,9 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
     const ids = new Set(abertas.map(v => v.id));
     const chamadas = (o.chamadas ?? []).filter(c => (c.funcao !== null && normalizarChave(c.funcao) === chave) || ids.has(c.vagaId));
     const etiquetas = new Map<string, Etiqueta>();
-    const marcar = (prestadorId: string, nome: string, situacao: SituacaoEtiqueta) => {
+    const marcar = (prestadorId: string, nome: string, situacao: SituacaoEtiqueta, texto = TEXTO_SITUACAO[situacao]) => {
       const atual = etiquetas.get(prestadorId);
-      if (!atual || PESO[situacao] > PESO[atual.situacao]) etiquetas.set(prestadorId, { prestadorId, nome, situacao, texto: TEXTO_SITUACAO[situacao] });
+      if (!atual || PESO[situacao] > PESO[atual.situacao]) etiquetas.set(prestadorId, { prestadorId, nome, situacao, texto });
     };
     for (const v of abertas) if (v.titular) marcar(v.titular.prestadorId, v.titular.nome, 'ok');
     for (const i of o.individuais ?? []) if (ids.has(i.vagaId) && i.convite) marcar(i.convite.prestadorId, i.convite.nome, 'esp');
@@ -114,7 +117,7 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
       if (!ids.has(i.vagaId)) continue;
       for (const h of i.historico ?? []) {
         if (daChamada.has(h.id) || (h.estado !== 'RECUSADA' && h.estado !== 'VENCIDA')) continue;
-        if (h.prestadorId) marcar(h.prestadorId, h.nome, 'nao');
+        if (h.prestadorId) marcar(h.prestadorId, h.nome, 'nao', TEXTO_SEM_ACEITE[h.estado]);
       }
     }
     for (const c of chamadas) for (const x of c.convites) {
@@ -122,7 +125,7 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
       if (x.escaladaDireto) continue;
       if (x.estado === 'ABERTA') marcar(x.prestadorId, x.nome, 'esp');
       else if (x.estado === 'ESPERA') marcar(x.prestadorId, x.nome, 'espera');
-      else if (x.estado === 'RECUSADA' || x.estado === 'VENCIDA') marcar(x.prestadorId, x.nome, 'nao');
+      else if (x.estado === 'RECUSADA' || x.estado === 'VENCIDA') marcar(x.prestadorId, x.nome, 'nao', TEXTO_SEM_ACEITE[x.estado]);
     }
     const pessoas = [...etiquetas.values()].sort((a, b) => PESO[b.situacao] - PESO[a.situacao] || a.nome.localeCompare(b.nome, 'pt-BR'));
     const confirmados = abertas.filter(v => v.titular).length;
@@ -372,6 +375,16 @@ export function semResposta(l: Pick<LinhaDaFuncao, 'chamadas' | 'vagas'>, indivi
       individual: true, ancoraId: i.vagaId, inicio: v.inicio, fim: v.fim }] : [];
   });
   return [...daChamada, ...individual];
+}
+
+/**
+ * Resumo do topo com a tela por função (proposta C): conta também os convites de "Chamar pessoas", que a leitura por vaga não traz.
+ * Quem foi chamada em mais de uma função ou turno conta uma vez.
+ */
+export function resumoDasLinhas(linhas: readonly LinhaDaFuncao[], individuais?: readonly ConviteIndividual[] | null): ResumoDaEquipe {
+  const soma = (f: (l: LinhaDaFuncao) => number) => linhas.reduce((t, l) => t + f(l), 0);
+  return { total: soma(l => l.abertas), confirmados: soma(l => l.confirmados), semNinguem: soma(l => l.vazios),
+    aguardando: new Set(linhas.flatMap(l => semResposta(l, individuais).map(p => p.prestadorId))).size };
 }
 
 /** Fila de envio guardada só na memória da tela: um convite por pessoa, com o link pessoal (nunca persistido). */
