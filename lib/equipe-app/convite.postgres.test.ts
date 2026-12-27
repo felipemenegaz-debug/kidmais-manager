@@ -862,9 +862,11 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       const chN = await chamar(fN, vn, [caio, nina]), oNina = doConvite(chN, nina).ofertaId;
       assert.equal((await aceitarPeloLink(doConvite(chN, caio).segredo!)).situacao, "ACEITA");
       assert.deepEqual((await listaDo(tokenNina)).convites.filter((c) => c.id === oNina).map((c) => c.cheia ?? false), [true], "cheia antes");
-      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
-        await c3.query("WITH t AS (SELECT clock_timestamp()+interval '1500 milliseconds' AS p) UPDATE festa_vaga_ofertas o SET prazo=t.p,criado_em=t.p-interval '2 hours' FROM t WHERE o.id=$1::uuid", [oNina]); });
-      const vencerECriar = async () => { await new Promise((ok) => setTimeout(ok, 2000));
+      // No gancho logo depois do BEGIN (r10 do Astra, P3): o prazo passa a ser o relógio do PostgreSQL nesse momento (depois do BEGIN,
+      // antes do instantâneo), com as duas horas entre criação e prazo, e a vaga nova é criada antes de a primeira instrução sair.
+      const vencerECriar = async () => {
+        await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
+          await c3.query("WITH t AS (SELECT clock_timestamp() AS p) UPDATE festa_vaga_ofertas o SET prazo=t.p,criado_em=t.p-interval '2 hours' FROM t WHERE o.id=$1::uuid", [oNina]); });
         await naTela(c3, () => eq.comandarEquipe(fN.festaId, { chave: randomUUID(), versaoId: fN.versao, acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: fN.data, horaInicio: "09:00", horaFim: "13:00", confirmarAvisos: true }, gA.ctx())); };
       const durante = await noMeio(/REPEATABLE READ/, vencerECriar, () => listaDo(tokenNina));
       assert.ok(!durante.convites.some((c) => c.id === oNina), "vencido antes do instantâneo: fora da lista, nunca livre");

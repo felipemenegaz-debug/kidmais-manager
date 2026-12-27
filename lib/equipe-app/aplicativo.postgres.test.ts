@@ -302,19 +302,23 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
         const outra = (await cmdEq(w2.p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: w2.p.data, horaInicio: "10:00", horaFim: "13:00" }, gA)).vagaId as string;
         await cmdEq(w2.p, { acao: "designar", vagaId: outra, revisao: 1, prestadorId: ana, valorCentavos: 19000 }, gA);
         assert.deepEqual(await um("SELECT estado,prazo>clock_timestamp() AS no_prazo FROM festa_vaga_ofertas WHERE id=$1", [w2.ofertaId]), { estado: "ESPERA", no_prazo: true });
+        // A agenda devolve o id da designação (r10 do Astra, P2), não o da vaga.
+        const escalaEm = async (vagaId: string) => (await um("SELECT id::text FROM festa_designacoes WHERE vaga_id=$1::uuid AND prestador_id=$2::uuid AND fim_vigencia IS NULL", [vagaId, ana])).id as string;
+        const dOutra = await escalaEm(outra);
         // Vencida: criação, aceite e prazo recuam juntos, com as mesmas duas horas de validade (CHECK do prazo da 168).
         await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
           await c3.query("UPDATE festa_vaga_ofertas SET criado_em=clock_timestamp()-interval '3 hours',encerrada_em=clock_timestamp()-interval '2 hours',prazo=clock_timestamp()-interval '1 hour' WHERE id=$1", [w1.ofertaId]); });
         dw = (await leitura.consultarApp(tokenAna)).dados;
         // B2b-3 (r8 do Astra, P2): a escala nova é em outro turno, fora do grupo da oferta; pela regra do link, a w2 segue na fila.
         assert.deepEqual(dw.espera.map((c) => c.id), [w2.ofertaId], "vencida sai; escalada em outro turno da mesma função segue na espera");
-        assert.deepEqual([dw.agenda.length, dw.agenda.some((e) => e.id === outra)], [5, true], "a escala em outro turno vai para a agenda");
+        assert.deepEqual([dw.agenda.length, dw.agenda.some((e) => e.id === dOutra)], [5, true], "a escala em outro turno vai para a agenda");
         // Escalada numa vaga do mesmo grupo (mesmo turno, mesmos termos): sai da espera.
         const mesma = (await cmdEq(w2.p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: w2.p.data, horaInicio: "15:00", horaFim: "19:00" }, gA)).vagaId as string;
         await cmdEq(w2.p, { acao: "designar", vagaId: mesma, revisao: 1, prestadorId: ana, valorCentavos: 19000, confirmarAvisos: true }, gA);
+        const dMesma = await escalaEm(mesma);
         dw = (await leitura.consultarApp(tokenAna)).dados;
         assert.deepEqual(dw.espera, [], "escalada no mesmo grupo sai da espera");
-        assert.deepEqual([dw.agenda.length, dw.agenda.some((e) => e.id === outra), dw.agenda.some((e) => e.id === mesma)], [6, true, true], "as duas escalas novas na agenda (r9 do Astra, P2)");
+        assert.deepEqual([dw.agenda.length, dw.agenda.some((e) => e.id === dOutra), dw.agenda.some((e) => e.id === dMesma)], [6, true, true], "as duas escalas novas na agenda (r9 do Astra, P2)");
       }
       // Convite que deixou de valer some: revogado pelo buffet e vaga alterada.
       await cv.comandarConvites(cb.p.festaId, { chave: randomUUID(), versaoId: cb.p.versao, acao: "revogar_oferta", vagaId: cb.vagaId, ofertaId: cb.ofertaId, motivo: "Mudou o plano" }, gB.ctx());
