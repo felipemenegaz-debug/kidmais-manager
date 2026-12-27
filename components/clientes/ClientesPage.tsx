@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { listarClientesApi, type ClienteListaApiItem } from "@/lib/clientes/api-client";
-import { formatTelefone, nomeExibicaoCliente } from "@/lib/clientes/utils";
+import { documentoExibicaoCliente, formatTelefone, nomeExibicaoCliente } from "@/lib/clientes/utils";
 import styles from "./Clientes.module.css";
 import { seloRecorrente } from "@/lib/clientes/festas-contratadas";
 
@@ -97,6 +97,7 @@ export default function ClientesPage({ selecionarParaFechamento = false }: { sel
             <section className={styles.tableCard}>
               <div className={styles.tableHeader}>
                 <span>Cliente</span>
+                <span>CPF/CNPJ</span>
                 <span>Contato</span>
                 <span>Situação</span>
                 <span />
@@ -107,6 +108,7 @@ export default function ClientesPage({ selecionarParaFechamento = false }: { sel
                     <strong>{nomeExibicaoCliente(cliente)}</strong>
                     {!cadastroCompleto && <small>Cadastro incompleto</small>}
                   </span>
+                  <span>{documentoExibicaoCliente(cliente).valor}</span>
                   <span>{formatTelefone(cliente.whatsapp ?? cliente.telefone)}</span>
                   <span className={styles.selos}>
                     <b className={`${styles.statusBadge} ${styles.statusNeutral}`}>Cliente {cliente.status === "ATIVO" ? "ativo" : "inativo"}</b>
@@ -128,6 +130,7 @@ export default function ClientesPage({ selecionarParaFechamento = false }: { sel
                     </div>
                     <span>›</span>
                   </div>
+                  <p>{documentoExibicaoCliente(cliente).rotulo}: {documentoExibicaoCliente(cliente).valor}</p>
                   <p>📱 {formatTelefone(cliente.whatsapp ?? cliente.telefone)}</p>
                 </Link>
               ))}

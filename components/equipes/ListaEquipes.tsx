@@ -142,8 +142,16 @@ export default function ListaEquipes({ comAplicativo = false }: { comAplicativo?
   return <main className={base.page} data-pagina-equipes="">
     <h1>Equipes</h1>
     <p>Próximas festas e como está a equipe de cada uma. Abra uma festa para ver ou montar a equipe.</p>
-    <p><Link href="/admin/equipes/profissionais" data-link-profissionais="">Profissionais</Link>{': '}{comAplicativo ? 'quem trabalha nas suas festas e o acesso de cada pessoa ao aplicativo.' : 'quem trabalha nas suas festas e os dados de cada pessoa.'}</p>
-    <p><Link href="/admin/equipes/regra" data-link-regra="">Regra de equipe por pacote</Link>: quantas pessoas de cada função cada pacote pede, por número de convidados.</p>
+    <div className={styles.atalhos}>
+      <div>
+        <Link className={base.button} href="/admin/equipes/profissionais" data-link-profissionais="">Profissionais</Link>
+        <p>{comAplicativo ? 'Quem trabalha nas suas festas e o acesso de cada pessoa ao aplicativo.' : 'Quem trabalha nas suas festas e os dados de cada pessoa.'}</p>
+      </div>
+      <div>
+        <Link className={base.button} href="/admin/equipes/regra" data-link-regra="">Regra de equipe por pacote</Link>
+        <p>Quantas pessoas de cada função cada pacote pede, por número de convidados.</p>
+      </div>
+    </div>
     <section ref={filtros} tabIndex={-1} className={base.card} aria-label="Filtros">
       <div className={styles.filtros}>
         <label>De
