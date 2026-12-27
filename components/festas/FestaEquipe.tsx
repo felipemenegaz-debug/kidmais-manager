@@ -10,7 +10,7 @@ import { textoFaixa } from '@/lib/equipe/faixa-texto';
 import { diaEHora, linkDoConvite, linkWhatsApp, mensagemDeAviso, mensagemPronta, nomeNaSaudacao, numeroWhatsApp, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import { MSG_CHAMADA_MUDOU, MSG_CHAMADA_SEM_RECARGA, MSG_GESTAO_APROVA, MSG_SEM_RECARGA, detalhesDoTopo, fraseDoTopo, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, type AcaoDaChamada, type PedidoChamada, type PassoDaChamada } from '@/lib/equipe/chamar';
 import { ancoraQueCabe, bloqueadosDaLinha, MSG_RESERVAS_CHEIAS, origensParaCopiar, vagaDaEscala, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno,
-  nomesDoGrupo, resumoDasLinhas, semResposta, tirarDasFilas, trocarLinkNasFilas,
+  nomesDoGrupo, resumoDasLinhas, apagarLinkNasFilas, semResposta, trocarLinkNasFilas,
   LIMITE_PESSOAS, MSG_ESPERA_EXPLICA, MSG_GRUPO_NOMES_IGUAIS, MSG_JA_COMBINEI_UMA, MSG_NAO_ENVIA, MSG_REPETIDA_SEM_LINKS, MSG_SEM_TURNO_LIVRE,
   type Candidato, type ChamadaDaTela, type FilaDeEnvio, type LinhaDaFuncao, type SituacaoEtiqueta, type UltimaFesta } from '@/lib/equipe/chamada-tela';
 import styles from './festa.module.css';
@@ -295,7 +295,11 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (!e.ok) { setErro(erroHumano(e.erro)); return; }
     setDados(e.data as Equipe); setTelaAntiga(false);
     if (p.ok) setPrestadores((p.data as { prestadores: Prestador[] }).prestadores);
-    if (c?.ok) setConvites(c.data as Convites);
+    if (!c?.ok) return;
+    setConvites(c.data as Convites);
+    // Convite respondido, vencido, revogado ou na espera: o link que esta tela guardava não vale mais, mesmo que alguém o reabra depois.
+    const acabou = new Set(((c.data as Convites).chamadas ?? []).flatMap(x => x.convites.filter(o => o.estado !== 'ABERTA').map(o => o.ofertaId)));
+    if (acabou.size) { setFilas(fs => apagarLinkNasFilas(fs, o => acabou.has(o))); setLinkNovo(l => (l && acabou.has(l.ofertaId) ? null : l)); }
   }, []);
   const carregar = useCallback(async () => aplicar(await buscarEquipe()), [buscarEquipe, aplicar]);
   useEffect(() => {
@@ -418,10 +422,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const d = falhou ? desfecho({ falhou: true }) : desfecho({ status, corpo });
     const ef = despachar({ tipo: 'RESPOSTA', seq: meuSeq, desfecho: d, resposta: d === 'DEFINITIVO' ? corpo as RespostaApi : null });
     // Gerar link novo ou reabrir sem um link novo à mão (resposta perdida, repetida, convite vencido ou encerrado): o anterior pode
-    // já não valer e sai das mensagens. Com link novo, a troca é feita abaixo. Recusa do servidor não muda o link.
+    // já não valer e é apagado das mensagens; a pessoa continua na lista à espera de um novo. Com link novo, a troca é feita abaixo. Recusa do servidor não muda o link.
     const ofertaDoLink = (e.corpo.acao === 'gerar_link' || e.corpo.acao === 'reabrir_espera') && typeof e.corpo.ofertaId === 'string' ? e.corpo.ofertaId : null;
     if (ofertaDoLink && (ef.tipo === 'SUCESSO' || d !== 'DEFINITIVO') && typeof (corpo as { data?: { segredo?: unknown } } | null)?.data?.segredo !== 'string') {
-      setFilas(fs => tirarDasFilas(fs, o => o === ofertaDoLink)); setLinkNovo(l => (l?.ofertaId === ofertaDoLink ? null : l)); setCopiado('');
+      setFilas(fs => apagarLinkNasFilas(fs, o => o === ofertaDoLink)); setLinkNovo(l => (l?.ofertaId === ofertaDoLink ? null : l));
     }
     if (ef.tipo === 'SUCESSO') {
       // Tela A: reserva adicionada ou valor aprovado dentro de "Chamar pelo WhatsApp" não fecha o formulário: segue para o próximo comando.
@@ -441,7 +445,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       else if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string') {
         setLinkNovo({ vagaId: d.vagaId, ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') });
         const novo = { ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') };
-        setFilas(fs => trocarLinkNasFilas(fs, novo)); setAbertas(xs => xs.filter(o => o !== novo.ofertaId)); setCopiado('');
+        setFilas(fs => trocarLinkNasFilas(fs, novo)); setAbertas(xs => xs.filter(o => o !== novo.ofertaId));
       }
       else if (d && (d as { vencida?: unknown }).vencida === true) setAviso(MSG_CONVITE_VENCEU);
       // Equipe sugerida: o texto vem do que o servidor criou (na repetição, o resultado original), também depois de confirmar os avisos.
@@ -751,8 +755,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const copiar = (texto: string, marca: string, aoCopiar?: () => void) => {
     const cb = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
     if (!cb?.writeText) { setSemCopiar(marca); return; }
-    void cb.writeText(texto).then(() => { setSemCopiar(''); setCopiado(marca); aoCopiar?.(); }, () => setSemCopiar(marca));
+    void cb.writeText(texto).then(() => { setSemCopiar(''); setCopiado(`${marca}\n${texto}`); aoCopiar?.(); }, () => setSemCopiar(marca));
   };
+  /** "Copiada" vale para o texto que foi copiado: se a mensagem muda, o botão volta a oferecer a cópia. */
+  const foiCopiada = (texto: string, marca: string) => copiado === `${marca}\n${texto}`;
   const marcarAberta = (o: string) => setAbertas(xs => (xs.includes(o) ? xs : [...xs, o]));
   /** Telefone do cadastro (a lista de profissionais ou, na falta, a lista de reservas da vaga). Sem ele, "Avisar pelo WhatsApp" não abre o WhatsApp vazio: a tela diz por quê e destaca Copiar. */
   const telefoneDe = (prestadorId: string, c: VagaConvites | null) => prestadores.find(p => p.id === prestadorId)?.telefone ?? c?.reservas.find(r => r.prestadorId === prestadorId)?.telefone ?? null;
@@ -932,7 +938,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {numeroWhatsApp(telefone) ? <a className={destaqueLink} href={linkWhatsApp(telefone, textoAviso)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
           aria-label={`Avisar pelo WhatsApp: ${v.titular.nome}`}>Avisar pelo WhatsApp</a>
           : <><button type="button" disabled aria-label={`Avisar pelo WhatsApp: ${v.titular.nome} ${MSG_SEM_TELEFONE}`}>Avisar pelo WhatsApp</button><span className={[styles.muted, styles.semTelefone].join(' ')}>{MSG_SEM_TELEFONE}</span></>}
-        <button type="button" className={numeroWhatsApp(telefone) ? undefined : destaque} aria-label={`Copiar mensagem de aviso para ${v.titular.nome}`} onClick={() => copiar(textoAviso, `aviso:${v.id}`)}>{copiado === `aviso:${v.id}` ? 'Copiada' : 'Copiar mensagem'}</button>
+        <button type="button" className={numeroWhatsApp(telefone) ? undefined : destaque} aria-label={`Copiar mensagem de aviso para ${v.titular.nome}`} onClick={() => copiar(textoAviso, `aviso:${v.id}`)}>{foiCopiada(textoAviso, `aviso:${v.id}`) ? 'Copiada' : 'Copiar mensagem'}</button>
         {dados.veValores && v.titular.aConfirmar && <button type="button" onClick={valor} aria-label={`Confirmar valor de ${v.titular.nome}`}>Confirmar valor</button>}
       </>
       : aguardando ? (pode && !link ? <button type="button" className={destaque} disabled={travado} onClick={gerarLink}>Gerar link novo</button>
@@ -975,7 +981,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         <p><strong>Mensagem pronta</strong> (o sistema não envia; repetir não muda o convite nem o prazo):</p>
         <p className={styles.quebra}>{texto}</p>
         <div className={styles.actions}>
-          <button type="button" onClick={() => copiar(texto, link.ofertaId, () => marcarAberta(link.ofertaId))}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+          <button type="button" onClick={() => copiar(texto, link.ofertaId, () => marcarAberta(link.ofertaId))}>{foiCopiada(texto, link.ofertaId) ? 'Copiada' : 'Copiar mensagem'}</button>
           <a className={destaqueLink} href={linkWhatsApp(convite.telefone, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={() => marcarAberta(link.ofertaId)}>Abrir no WhatsApp</a>
         </div>
         {semCopiar === link.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}</div>}
@@ -1039,12 +1045,12 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const ativa = operar && !dados.cancelada && !dados.removida;
     const aberto = form?.tipo === 'lote' && form.chave === l.chave;
     const destaqueChamar = !aberto && l.faltam > 0 && l.turnos.length > 0 ? DESTAQUE : undefined;
-    /** Convite respondido, vencido ou revogado depois de criado: a mensagem dele sai da lista. */
+    /** Lista de mensagens: quem já respondeu ou venceu sai; quem ainda aguarda sem um link que valha fica, com o que fazer. */
     const acabou = new Set(l.chamadas.flatMap(c => c.convites.filter(x => x.estado !== 'ABERTA').map(x => x.ofertaId)));
-    const minhasFilas = tirarDasFilas(filas.filter(x => ids.has(x.vagaId)), o => acabou.has(o));
+    const minhasFilas = filas.filter(x => ids.has(x.vagaId)).map(f => ({ ...f, itens: f.itens.filter(i => !acabou.has(i.ofertaId)) })).filter(f => f.itens.length > 0);
     const pendentes = semResposta(l, convites?.vagas);
     /** Convite recém-criado cuja mensagem ainda não foi aberta: a ação está na lista de mensagens, não na linha da pessoa. */
-    const porMandar = new Set(minhasFilas.flatMap(f => f.itens.map(i => i.ofertaId)).filter(o => !abertas.includes(o)));
+    const porMandar = new Set(minhasFilas.flatMap(f => f.itens.filter(i => i.segredo).map(i => i.ofertaId)).filter(o => !abertas.includes(o)));
     const reabrir = l.chamadas.flatMap(c => c.espera.filter(e => e.podeReabrir).slice(0, 1).map(e => ({ ...e, vagaId: c.vagaId, chamadaId: c.chamadaId })));
     const aRevisar = l.vagas.filter(v => v.revisar), valorAConfirmar = (v: Vaga) => dados.veValores && !!v.titular?.aConfirmar && !v.revisar;
     const temAcao = aRevisar.length > 0 || reabrir.length > 0 || minhasFilas.length > 0 || l.vagas.some(v => valorAConfirmar(v) || !!v.titular?.conflitos.length)
@@ -1084,7 +1090,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           <p className={[styles.bolha, styles.quebra].join(' ')}>{novo}</p>
           <div className={styles.actions}>
             <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, novo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={() => marcarAberta(link.ofertaId)}>Abrir no WhatsApp</a>
-            <button type="button" onClick={() => copiar(novo, link.ofertaId, () => marcarAberta(link.ofertaId))}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+            <button type="button" onClick={() => copiar(novo, link.ofertaId, () => marcarAberta(link.ofertaId))}>{foiCopiada(novo, link.ofertaId) ? 'Copiada' : 'Copiar mensagem'}</button>
           </div>
           {semCopiar === link.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
         </div>}
@@ -1134,17 +1140,20 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       </div>}
       {aberto && editor}
       {minhasFilas.map(fila => {
-        const comLink = fila.itens.map(it => ({ ...it, link: linkDoConvite(window.location.origin, it.segredo) }));
+        const comLink = fila.itens.flatMap(it => (it.segredo ? [{ ...it, link: linkDoConvite(window.location.origin, it.segredo) }] : []));
+        const semLink = fila.itens.filter(it => !it.segredo);
         const feitos = comLink.filter(it => abertas.includes(it.ofertaId)).length;
         // Primeiro nome repetido vai com o nome completo; se ainda repetir, só uma por pessoa (r12, P2 do Astra).
         const doGrupo = nomesDoGrupo(comLink, id => prestadores.find(x => x.id === id)?.nome);
-        const grupo = paraGrupo.includes(fila.chamadaId) && !doGrupo.ambiguo;
+        const grupo = comLink.length > 1 && paraGrupo.includes(fila.chamadaId) && !doGrupo.ambiguo;
         const textoGrupo = mensagemDoGrupo({ buffet: convites?.buffet ?? '', funcao: fila.funcao, inicio: fila.inicio, fim: fila.fim, prazo: fila.prazo, lugares: fila.lugares,
           pessoas: comLink.map((it, i) => ({ nome: doGrupo.nomes[i], link: it.link })) });
         const textos = comLink.map(it => ({ it, texto: mensagemPronta({ nome: nomeNaSaudacao(it.nome, tipoDoProfissional(it.prestadorId)), buffet: convites?.buffet ?? '', funcao: fila.funcao,
           inicio: fila.inicio, fim: fila.fim, prazo: fila.prazo, link: it.link }) }));
+        const todas = textos.map(x => x.texto).join('\n\n');
         return <section key={fila.chamadaId} className={styles.success} aria-label={`Mensagens para mandar: ${fila.funcao}`}>
-          <p><strong>Mensagens para mandar</strong> · {feitos} de {comLink.length} abertas ou copiadas</p>
+          <p><strong>Mensagens para mandar</strong>{comLink.length > 0 && ` · ${feitos} de ${comLink.length} abertas ou copiadas`}</p>
+          {semLink.length > 0 && <p className={styles.warning}>Sem link que valha: {semLink.map(it => it.nome).join(', ')}. No nome da pessoa, abra Mais e use Gerar link novo.</p>}
           <p className={styles.muted}>{MSG_NAO_ENVIA} Os links só ficam nesta tela: se fechar, use Gerar link novo.</p>
           {comLink.length > 1 && <div className={styles.tabs} role="group" aria-label="Como mandar">
             <button type="button" aria-pressed={!grupo} onClick={() => setParaGrupo(xs => xs.filter(x => x !== fila.chamadaId))}>Uma por pessoa</button>
@@ -1156,7 +1165,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
             <div className={styles.actions}>
               <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(null, textoGrupo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
                 onClick={() => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])])}>Abrir no WhatsApp</a>
-              <button type="button" onClick={() => copiar(textoGrupo, `grupo:${fila.chamadaId}`, () => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{copiado === `grupo:${fila.chamadaId}` ? 'Copiada' : 'Copiar mensagem'}</button>
+              <button type="button" onClick={() => copiar(textoGrupo, `grupo:${fila.chamadaId}`, () => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{foiCopiada(textoGrupo, `grupo:${fila.chamadaId}`) ? 'Copiada' : 'Copiar mensagem'}</button>
             </div>
             {semCopiar === `grupo:${fila.chamadaId}` && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
           </div> : textos.map(({ it, texto }) => {
@@ -1167,13 +1176,13 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
               <div className={styles.actions}>
                 <a className={feito ? styles.button : `${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
                   onClick={() => marcarAberta(it.ofertaId)} aria-label={`Abrir no WhatsApp: ${it.nome}`}>Abrir no WhatsApp</a>
-                <button type="button" onClick={() => copiar(texto, it.ofertaId, () => marcarAberta(it.ofertaId))} aria-label={`Copiar mensagem de ${it.nome}`}>{copiado === it.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+                <button type="button" onClick={() => copiar(texto, it.ofertaId, () => marcarAberta(it.ofertaId))} aria-label={`Copiar mensagem de ${it.nome}`}>{foiCopiada(texto, it.ofertaId) ? 'Copiada' : 'Copiar mensagem'}</button>
               </div>
               {semCopiar === it.ofertaId && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
             </div>;
           })}
           <div className={styles.actions}>
-            {!grupo && textos.length > 1 && <button type="button" onClick={() => copiar(textos.map(x => x.texto).join('\n\n'), `todas:${fila.chamadaId}`, () => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{copiado === `todas:${fila.chamadaId}` ? 'Copiadas' : 'Copiar todas'}</button>}
+            {!grupo && textos.length > 1 && <button type="button" onClick={() => copiar(todas, `todas:${fila.chamadaId}`, () => setAbertas(xs => [...new Set([...xs, ...comLink.map(it => it.ofertaId)])]))}>{foiCopiada(todas, `todas:${fila.chamadaId}`) ? 'Copiadas' : 'Copiar todas'}</button>}
             <button type="button" onClick={() => { if (feitos === comLink.length || window.confirm('Fechar? Os links desta lista somem da tela; depois só com Gerar link novo.')) setFilas(xs => xs.filter(x => x.chamadaId !== fila.chamadaId)); }}>Fechar</button>
           </div>
         </section>;

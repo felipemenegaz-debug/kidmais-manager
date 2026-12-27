@@ -61,10 +61,11 @@ export type LinhaDaFuncao<V extends VagaDaLinha = VagaDaLinha> = {
 export const LIMITE_PESSOAS = 20;
 export const TEXTO_SITUACAO: Record<SituacaoEtiqueta, string> = { ok: 'confirmou', esp: 'aguardando resposta', espera: 'lista de espera', nao: 'recusou ou o prazo venceu' };
 /** Proposta C: a linha da pessoa diz qual dos dois aconteceu. */
-/** Quando o convite acabou sem aceite, no horário local. O vencido acaba no prazo: o registro do vencimento pode faltar ou vir depois. */
+/** Quando o convite acabou sem aceite, no horário local. O vencido acaba no prazo (com os segundos): o
+ * registro do vencimento só é feito na leitura seguinte e pode faltar ou vir depois de outro desfecho. */
 function quandoAcabou(estado: 'RECUSADA' | 'VENCIDA', x: { prazo?: string; encerradaEm?: string | null }) {
   const prazo = estado === 'VENCIDA' && x.prazo ? new Date(x.prazo) : null;
-  return prazo && !Number.isNaN(prazo.getTime()) ? localSaoPaulo(prazo) : x.encerradaEm ?? '';
+  return prazo && !Number.isNaN(prazo.getTime()) ? localSaoPaulo(prazo) + prazo.toISOString().slice(16, 19) : x.encerradaEm ?? '';
 }
 const TEXTO_SEM_ACEITE = { RECUSADA: 'recusou', VENCIDA: 'não respondeu no prazo' } as const;
 export const MSG_ESPERA_EXPLICA = 'Pode chamar mais gente que lugares: os primeiros que aceitarem ficam, os outros vão para a lista de espera.';
@@ -397,7 +398,8 @@ export function resumoDasLinhas(linhas: readonly LinhaDaFuncao[], individuais?: 
 }
 
 /** Fila de envio guardada só na memória da tela: um convite por pessoa, com o link pessoal (nunca persistido). */
-export type ItemDaFila = { ofertaId: string; prestadorId: string; nome: string; segredo: string };
+/** `segredo` nulo: o link deixou de valer, ou pode ter deixado, e a pessoa continua na lista até ter um novo. */
+export type ItemDaFila = { ofertaId: string; prestadorId: string; nome: string; segredo: string | null };
 export type FilaDeEnvio = { chamadaId: string; vagaId: string; funcao: string; inicio: string; fim: string; prazo: string; lugares: number; itens: ItemDaFila[] };
 
 /**
@@ -413,12 +415,9 @@ export function trocarLinkNasFilas(filas: readonly FilaDeEnvio[], novo: { oferta
   });
 }
 
-/** Convite cujo link deixou de valer, ou pode ter deixado, sem outro no lugar: sai da lista de mensagens. */
-export function tirarDasFilas(filas: readonly FilaDeEnvio[], sai: (ofertaId: string) => boolean): FilaDeEnvio[] {
-  return filas.flatMap(f => {
-    const itens = f.itens.filter(i => !sai(i.ofertaId));
-    return itens.length === f.itens.length ? [f] : itens.length ? [{ ...f, itens }] : [];
-  });
+/** Apaga da memória o link que deixou de valer, ou pode ter deixado. Ele não volta sozinho: só um link novo completa o item. */
+export function apagarLinkNasFilas(filas: readonly FilaDeEnvio[], perdeu: (ofertaId: string) => boolean): FilaDeEnvio[] {
+  return filas.map(f => (f.itens.some(i => i.segredo && perdeu(i.ofertaId)) ? { ...f, itens: f.itens.map(i => (perdeu(i.ofertaId) ? { ...i, segredo: null } : i)) } : f));
 }
 
 /** Lê a resposta do chamar_pessoas. Sem segredo (repetição), devolve `repetida` e nenhum item: os links não voltam. */

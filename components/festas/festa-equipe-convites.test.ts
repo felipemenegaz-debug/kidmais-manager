@@ -1499,10 +1499,11 @@ test('proposta C (Astra): função completa com convite sem resposta fica aberta
   }, { valor: '150,00' });
 });
 
-const filaAberta = async (respostas: Resposta[]) => {
-  const vivos = () => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', 'ABERTA')])] });
+const filaAberta = async (respostas: Resposta[], estadoDaBia = () => 'ABERTA') => {
+  const vivos = () => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', estadoDaBia()), conviteC(3, 'Caio Reis', 'ABERTA')])] });
   const m = montar(vivos, [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z',
-    convites: [{ ofertaId: 'of1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) }] }), ...respostas],
+    convites: [{ ofertaId: 'of1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) },
+      { ofertaId: 'of3', prestadorId: 'p3', nome: 'Caio', segredo: 'C'.repeat(43) }] }), ...respostas],
     equipeB2, [...prestadoresB2, { ...prestadoresB2[0], id: 'p9', nome: 'Zeca Dias' }]);
   await pronto(m);
   const a = await clicar(m, 'Chamar pessoas: Garçom');
@@ -1557,4 +1558,76 @@ test('proposta C (Astra r2): mesma pessoa em primeiro na espera de dois turnos: 
       assert.deepEqual([m.posts[0].corpo.acao, m.posts[0].corpo.vagaId, m.posts[0].corpo.ofertaId], ['reabrir_espera', vaga, oferta]);
     }
   });
+});
+
+/** Área de transferência falsa: guarda o que foi copiado de verdade; `falha` recusa a cópia. */
+async function comArea(fn: (copiados: string[], area: { falha: boolean }) => Promise<void>) {
+  const antes = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), copiados: string[] = [], area = { falha: false };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (t: string) => { if (area.falha) throw new Error('negada'); copiados.push(t); } } } });
+  try { await fn(copiados, area); } finally { if (antes) Object.defineProperty(globalThis, 'navigator', antes); else delete (globalThis as { navigator?: unknown }).navigator; }
+}
+const links = (t: string) => [...t.matchAll(/#t=([A-Z])/g)].map(x => x[1]);
+const naFila = (a: unknown, rotulo: RegExp) => elementos(elementos(a).find(e => e.type === 'section' && /^Mensagens para mandar/.test(String(e.props['aria-label'])))).find(e => e.type === 'button' && rotulo.test(texto(e)))!;
+const acionar = async (e: Elemento) => { (e.props.onClick as (x?: unknown) => void)({ currentTarget: null }); for (let i = 0; i < 6; i++) await tique(); };
+
+test('proposta C (Astra r3): resposta perdida ao gerar o link apaga só o de Bia; "Tentar de novo" devolve Bia às cópias; "Copiada" some quando o texto muda', async () => {
+  await comJanela(() => comArea(async copiados => {
+    const m = await filaAberta([async () => { throw new Error('rede'); }, ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })]);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    assert.ok(naFila(m.render(), /^Copiadas$/));
+    await clicar(m, 'Gerar link novo: Bia Lima');
+    assert.match(texto(m.render()), /Sem link que valha: Bia\./);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    await clicar(m, 'Tentar de novo');
+    assert.doesNotMatch(texto(m.render()), /Sem link que valha/);
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    await acionar(naFila(m.render(), /^Uma por pessoa$/));
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    assert.deepEqual(copiados.map(links), [['A', 'B', 'C'], ['A', 'C'], ['A', 'C'], ['A', 'N', 'C'], ['A', 'N', 'C']]);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r3): convite que saiu de "aguardando" e foi reaberto em outra sessão não traz o link antigo de volta', async () => {
+  await comJanela(async () => {
+    let estado = 'ABERTA';
+    const mais = ok({ vagaIds: ['x'] });
+    const m = await filaAberta([mais, mais], () => estado);
+    estado = 'ESPERA'; await clicar(m, 'Mais uma vaga de Garçom'); for (let i = 0; i < 6; i++) await tique();
+    assert.deepEqual(links(texto(m.render())), ['A', 'C']);
+    estado = 'ABERTA'; await clicar(m, 'Mais uma vaga de Garçom'); for (let i = 0; i < 6; i++) await tique();
+    assert.deepEqual(links(texto(m.render())), ['A', 'C']);
+    assert.match(texto(m.render()), /Sem link que valha: Bia\./);
+  }, { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r3): com o grupo escolhido e uma só mensagem restante, volta a mensagem individual com o telefone da pessoa', async () => {
+  await comJanela(async () => {
+    const perdida = async () => { throw new Error('rede'); };
+    const m = await filaAberta([ok({ vagaId: G(2), ofertaId: 'of2', vencida: true }), perdida]);
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await clicar(m, 'Gerar link novo: Bia Lima'); for (let i = 0; i < 6; i++) await tique();
+    await clicar(m, 'Gerar link novo: Caio Reis'); for (let i = 0; i < 6; i++) await tique();
+    const a = m.render();
+    assert.doesNotMatch(texto(a), /Olá, pessoal!/);
+    const abrir = elementos(a).find(e => e.type === 'a' && e.props['aria-label'] === 'Abrir no WhatsApp: Ana')!;
+    assert.match(String(abrir.props.href), /wa\.me\/5561999990000/);
+  }, { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r3): copiar pelo cartão em "Vagas desta função" devolve Lembrar à linha; cópia negada não', async () => {
+  await comJanela(() => comArea(async (_, area) => {
+    const c = () => ({ ...convitesB2(), vagas: [{ ...convites(true).vagas[0], vagaId: G(1) }] });
+    const m = montar(c, [ok({ vagaId: G(1), ofertaId: OFERTA, segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })], equipeB2, prestadoresB2);
+    await pronto(m);
+    await acionar(elementos(linhaDe(m.render(), 'Ana Souza')!).find(e => e.type === 'button' && texto(e) === 'Gerar link novo')!);
+    const lembrar = () => elementos(linhaDe(m.render(), 'Ana Souza')!).some(e => e.type === 'a' && texto(e) === 'Lembrar');
+    const doCartao = () => elementos(elementos(m.render()).find(e => e.type === 'article' && e.props['aria-label'] === 'Vaga Garçom')).find(e => e.type === 'button' && texto(e) === 'Copiar mensagem')!;
+    assert.equal(lembrar(), false);
+    area.falha = true; await acionar(doCartao());
+    assert.equal(lembrar(), false, 'cópia negada');
+    area.falha = false; await acionar(doCartao());
+    assert.equal(lembrar(), true);
+  }));
 });
