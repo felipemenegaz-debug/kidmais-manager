@@ -221,14 +221,20 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       await assert.rejects(cadastrar(s, { cpf: cpfAna }), erro(409, /Já existe uma conta/));
       assert.deepEqual([await contar("equipe_pessoas"), await contar("equipe_app_eventos"), await ativacoes(id)], [...antes, 0]);
       // Exatamente 16 anos hoje, com responsável.
-      const r = await cadastrar(s, { nascimento: anos(16), responsavelNome: "Carla Lima", responsavelTelefone: "61977776666", responsavelAutoriza: true });
+      const cpfMenor = cpf(), nascMenor = anos(16);
+      const r = await cadastrar(s, { cpf: cpfMenor, nascimento: nascMenor, responsavelNome: "Carla Lima", responsavelTelefone: "61977776666", responsavelAutoriza: true });
       const d = (await leitura.consultarApp(r.sessao!.token)).dados;
       assert.equal(d.pessoa.menorDeIdade, true);
       assert.equal(d.pessoa.responsavel, "Carla Lima");
       // A 178 e as seguintes acrescentam campos (endereço, exclusão, contato); CPF e nascimento nunca voltam em nenhuma delas.
+      // r1 do Astra (P2): a busca desce em todos os níveis, e só os campos conhecidos da 178 em diante podem somar-se aos de base.
       const base = ["email", "menorDeIdade", "nome", "parcial", "responsavel", "telefone"], chaves = Object.keys(d.pessoa).sort();
-      assert.ok(!chaves.some((k) => /cpf|nascimento/i.test(k)), "CPF e nascimento nunca voltam");
-      assert.deepEqual(com178 ? chaves.filter((k) => base.includes(k)) : chaves, base);
+      const todas = (o: unknown): string[] => o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => [k, ...todas(v)]) : [];
+      assert.ok(!todas(d.pessoa).some((k) => /cpf|nascimento/i.test(k)), "CPF e nascimento nunca voltam");
+      const texto = JSON.stringify(d.pessoa);
+      assert.ok(!texto.includes(cpfMenor) && !texto.includes(nascMenor), "nem o valor do CPF ou do nascimento, em campo nenhum");
+      const extras = com178 ? ["comEndereco", "contatoAutorizado", "endereco", "podeExcluir"] : [];
+      assert.deepEqual(chaves.filter((k) => !extras.includes(k)), base);
       const pa = await painel.consultarAcessoAoApp(id, gA.ctx());
       assert.deepEqual([pa.menorDeIdade, pa.responsavel], [true, { nome: "Carla Lima", telefone: "61977776666" }]);
       assert.equal((await painel.consultarAcessoAoApp(id, opA.ctx())).responsavel, null, "contato do responsável só para a Gestão");
@@ -371,7 +377,8 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.equal("aceiteNovo" in (await leitura.consultarApp(um1)).dados.pessoa, false);
       await c3.query("UPDATE equipe_pessoas SET termos_versao='2026-12-22-minuta4' WHERE id=(SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id=$1::uuid AND encerrado_em IS NULL)", [id]);
       const antiga = (await leitura.consultarApp(um1)).dados.pessoa;
-      assert.deepEqual([antiga.aceiteNovo, "comEndereco" in antiga], [true, com178]);
+      // r1 do Astra (P2): com a 178 o valor tem de ser true; sem ela, a chave não existe.
+      assert.deepEqual([antiga.aceiteNovo, com178 ? antiga.comEndereco : "comEndereco" in antiga], [true, com178 ? true : false]);
       assert.deepEqual(await conta.atualizarDadosDoApp({ aceite: true, termosVersao: TERMOS_APP_VERSAO, privacidadeVersao: versaoVigente("PRIVACIDADE").versao }, um1), { alterados: 1 });
       assert.equal("aceiteNovo" in (await leitura.consultarApp(um1)).dados.pessoa, false);
       // Aparelho vencido não é outro aparelho: nada a encerrar, nada no histórico.
