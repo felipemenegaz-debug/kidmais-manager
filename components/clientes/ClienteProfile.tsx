@@ -136,8 +136,7 @@ export default function ClienteProfile({ clienteId }: { clienteId: string }) {
   }
 
   const { cliente, aniversariantes, responsaveis, cadastro } = detalhe;
-  const documentoCabecalho = documentoExibicaoCliente(cliente, true);
-  const documentoContratante = documentoExibicaoCliente(cliente);
+  const documento = documentoExibicaoCliente(cliente);
   const completo = cadastro.completoParaContrato;
   const camposFaltantes = cadastro.camposFaltantes;
 
@@ -156,7 +155,7 @@ export default function ClienteProfile({ clienteId }: { clienteId: string }) {
             <p className={styles.eyebrow}>Perfil do cliente</p>
             <h1>{nomeExibicaoCliente(cliente)}</h1>
             <div className={styles.profileMeta}>
-              <span>{documentoCabecalho.rotulo}: {documentoCabecalho.valor}</span>
+              <span>{documento.rotulo}: {documento.valor}</span>
               <span>WhatsApp: {formatTelefone(cliente.whatsapp)}</span>
               {seloRecorrente(detalhe?.festasContratadas) && <b className={styles.progressBadge}>{seloRecorrente(detalhe?.festasContratadas)}</b>}
               {completo ? (
@@ -334,7 +333,7 @@ export default function ClienteProfile({ clienteId }: { clienteId: string }) {
             <article className={styles.responsiblePrimary}>
               <div className={styles.cardLabel}>Contratante principal</div>
               <h3>{nomeExibicaoCliente(cliente)}</h3>
-              <p>{documentoContratante.rotulo}: {documentoContratante.valor}</p>
+              <p>{documento.rotulo}: {documento.valor}</p>
               {cliente.tipoPessoa === "PJ" && <p>Representante: {cliente.representanteNome ?? "Não informado"}</p>}
               <p>WhatsApp: {formatTelefone(cliente.whatsapp)}</p>
               <p>E-mail: {cliente.email ?? "Não informado"}</p>
