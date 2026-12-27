@@ -18,6 +18,7 @@ export const ARTIGO_DA_ROTA: Readonly<Record<string, string>> = {
     '/admin/convites': 'convites',
     '/admin/atendimento': 'atendimento-whatsapp',
     '/admin/fechamentos': 'fechamento-de-festa',
+    '/admin/fechamentos/negociados': 'fechamento-negociado',
     '/admin/clientes': 'clientes',
     '/clientes': 'clientes',
     '/admin/marketing': 'marketing',
