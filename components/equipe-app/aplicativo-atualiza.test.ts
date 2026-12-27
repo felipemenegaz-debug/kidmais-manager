@@ -227,3 +227,16 @@ test('aceitou com as vagas cheias: o convite passa para a espera e o detalhe con
   const d = elementos(a).find(n => n.type === m.Detalhe)!; assert.equal((d.props.f as { id: string }).id, 'c1'); assert.equal(d.props.naEspera, true);
   assert.equal(((d.props.resposta as Elemento) as unknown as { key: string }).key, 'c1', 'a mesma resposta continua montada');
 });
+
+// B2b-3 (r2 do Astra, P2): o menu continua contando os convites para responder e diz quantos deles levam à lista de espera,
+// também com outra aba aberta.
+test('menu com um convite cheio e outro livre: conta os dois e avisa que um leva à lista de espera, em qualquer aba', async (t) => {
+  const m = await montar(t as never, dados([{ ...convite('c1'), cheia: true }, convite('c2')])); let a = await m.pintar();
+  const menu = (x: unknown) => texto(elementos(x).find(n => n.type === 'nav'));
+  assert.match(menu(a), /Convites2, 2 para responder, 1 leva à lista de espera1 com espera/);
+  (elementos(a).find(n => n.type === 'button' && texto(n).startsWith('Agenda'))!.props.onClick as () => void)(); a = await m.pintar();
+  assert.ok(elementos(a).find(n => n.type === m.Convites) === undefined, 'a aba Agenda está aberta');
+  assert.match(menu(a), /Convites2, 2 para responder, 1 leva à lista de espera1 com espera/);
+  m.e.proxima = dados([convite('c2')]); a = await m.passar(60_000);
+  assert.match(menu(a), /Convites1, 1 para responder(?!,)/); assert.doesNotMatch(menu(a), /com espera/, 'sem convite cheio, sem aviso');
+});
