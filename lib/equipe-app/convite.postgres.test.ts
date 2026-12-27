@@ -794,13 +794,18 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
           criado_em=$3::timestamptz+CASE WHEN o.id=$1::uuid THEN interval '1 second' ELSE interval '1500 milliseconds' END-interval '2 hours' WHERE o.id=ANY($2::uuid[])`, [oQuim, ids, T]);
         const RELOGIO = /^SELECT clock_timestamp\(\)::text AS agora$/;
         let relogios = 0;
+        const ordem: string[] = [];
         const q = c1.query;
         (c1 as { query: unknown }).query = (...a: unknown[]) => {
+          if (typeof a[0] === "string") ordem.push(a[0]);
           if (typeof a[0] === "string" && RELOGIO.test(a[0])) { relogios += 1; a = ["SELECT $1::timestamptz::text AS agora", [T]]; }
           return (q as (...x: unknown[]) => unknown).apply(c1, a);
         };
         const durante = await (async () => { try { return await listaDo(tokenQuim); } finally { (c1 as { query: unknown }).query = q; } })();
-        assert.equal(relogios, 1, "a leitura lê o relógio uma vez, na primeira consulta");
+        assert.equal(relogios, 1, "a leitura lê o relógio uma vez");
+        // r1 da correção (Astra, P3): o relógio é a primeira consulta da transação de leitura, logo depois do BEGIN, que fixa o instantâneo.
+        const iRelogio = ordem.findIndex((x) => RELOGIO.test(x));
+        assert.equal(ordem[iRelogio - 1]?.trim(), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "relógio logo depois do BEGIN da leitura");
         assert.deepEqual(durante.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "no relógio da leitura os dois prazos valem: o convite segue cheio");
         assert.ok(!(await listaDo(tokenQuim)).convites.some((c) => c.id === oQuim), "a leitura seguinte omite o convite vencido");
         for (const a of antes) await mudarPrazo("UPDATE festa_vaga_ofertas SET criado_em=$2::timestamptz,prazo=$3::timestamptz WHERE id=$1::uuid", [a.id, a.c, a.p]);
