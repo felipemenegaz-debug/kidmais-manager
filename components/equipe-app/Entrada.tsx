@@ -7,6 +7,7 @@ import { ENDERECO_VAZIO } from '@/lib/equipe-app/endereco-texto';
 import e from './AppEquipe.module.css';
 import { CamposEndereco } from './CamposEndereco';
 import { instalar, trocarSegredo, useInstalacao } from './navegador';
+import { CampoData } from './CampoData';
 import { Campo, Topo } from './pecas';
 import { QueroMeCadastrar } from './Pedido';
 
@@ -79,7 +80,7 @@ export function Cadastro({ s, segredo, hoje, versoes, aoEntrar }: { s: Situacao;
       <h2>Seus dados</h2>
       <Campo nome="Nome completo" autoComplete="name" {...campo('nome')} />
       <Campo nome="CPF" inputMode="numeric" autoComplete="off" {...campo('cpf')} />
-      <Campo nome="Data de nascimento" type="date" min="1900-01-01" max={hoje} autoComplete="bday" {...campo('nascimento')} />
+      <CampoData nome="Data de nascimento" id="nascimento" autoComplete="bday" hoje={hoje} valor={f.nascimento} aoMudar={v => { setF(x => ({ ...x, nascimento: v })); setErro(''); }} />
       <Campo nome="Celular com DDD" type="tel" autoComplete="tel" {...campo('telefone')} />
       <Campo nome="E-mail" type="email" autoComplete="email" {...campo('email')} />
       {comEndereco && <><h2>Seu endereço</h2><CamposEndereco valor={endereco} mudar={v => { setEndereco(v); setErro(''); }} /></>}

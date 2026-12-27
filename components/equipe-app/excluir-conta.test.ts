@@ -9,12 +9,12 @@ function montar(respostas: Resposta[], comResponsavel = false) {
   const pecas = moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso });
   const c = carregarComponente('components/equipe-app/ExcluirConta.tsx', {
     '@/components/acesso/token': { postarPublico: async (u: string, corpo: Record<string, unknown>) => { assert.equal(u, '/equipe-app/api/conta'); pedidos.push(corpo); return respostas.shift()!; } },
-    '@/lib/equipe-app/textos': { quando: (i: string, f: string) => `${i} a ${f}` }, './AppEquipe.module.css': cssFalso, './pecas': pecas });
+    '@/lib/equipe-app/textos': { quando: (i: string, f: string) => `${i} a ${f}` }, './AppEquipe.module.css': cssFalso, './pecas': pecas, './CampoData': { CampoData: () => null } });
   const tela = () => c.render('ExcluirConta', { hoje: '2026-12-24', comResponsavel, aoExcluir: () => fim.push('excluiu'), aoPerderAcesso: () => fim.push('sem acesso') });
   const esperar = async () => { for (let k = 0; k < 8; k += 1) await tique(); };
   const achar = (f: (e: { type: unknown; props: Record<string, unknown> }) => boolean) => elementos(tela()).find(f as never)!;
   const clicar = async (rotulo: string) => { const b = achar(e => e.type === 'button' && texto(e) === rotulo); assert.ok(b, rotulo); (b.props.onClick as () => void)(); await esperar(); };
-  const nascer = (value: string) => (achar(e => e.props.id === 'excluir-nascimento').props.onChange as (x: object) => void)({ target: { value } });
+  const nascer = (value: string) => (achar(e => e.props.id === 'excluir-nascimento').props.aoMudar as (v: string) => void)(value);
   const marcar = () => (achar(e => e.type === 'input' && e.props.type === 'checkbox').props.onChange as (x: object) => void)({ target: { checked: true } });
   const enviar = async () => { (achar(e => e.type === 'form').props.onSubmit as (x: object) => void)({ preventDefault() {} }); await esperar(); };
   return { pedidos, fim, tela, clicar, nascer, marcar, enviar, ler: () => texto(tela()), alerta: () => elementos(tela()).filter(e => e.props.role === 'alert').map(texto) };
@@ -56,7 +56,7 @@ test('cartão dos termos novos: fala da exclusão; o contato só é pedido a que
   const pecas = moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso }), nada = () => null;
   const c = carregarComponente('components/equipe-app/Telas.tsx', {
     '@/components/acesso/token': { postarPublico: nada }, '@/lib/equipe/convites-mensagem': {}, '@/lib/equipe-app/codigo': { telefoneBr: (t: string) => t }, '@/lib/equipe-app/textos': {},
-    '@/lib/equipe-app/endereco-texto': { ENDERECO_VAZIO: {}, textoEndereco: nada }, './AppEquipe.module.css': cssFalso, './Entrada': { ColarLink: nada }, './CamposEndereco': { CamposEndereco: nada }, './ExcluirConta': { ExcluirConta: nada }, './pecas': pecas });
+    '@/lib/equipe-app/endereco-texto': { ENDERECO_VAZIO: {}, textoEndereco: nada }, './AppEquipe.module.css': cssFalso, './Entrada': { ColarLink: nada }, './CamposEndereco': { CamposEndereco: nada }, './ExcluirConta': { ExcluirConta: nada }, './pecas': pecas, './CampoData': { CampoData: () => null } });
   const ler = (pessoa: object) => texto(c.render('Perfil', { d: { hoje: '2026-12-24', pessoa: { nome: 'Ana Teste', email: 'ana@app.test', telefone: '61900000000', menorDeIdade: false, responsavel: null, parcial: false, ...pessoa }, buffets: [], aparelhos: [] }, versoes: {}, atualizar: nada, aoSair: nada, aoExcluir: nada }));
   const jaAutorizou = ler({ aceiteNovo: true, comEndereco: true, contatoAutorizado: true });
   assert.match(jaAutorizou, /como excluir a conta, o que sai e o que fica com cada buffet/); assert.doesNotMatch(jaAutorizou, /Ao aceitar, você permite/);
