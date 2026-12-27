@@ -51,13 +51,13 @@ test('resposta atrasada de um CEP trocado não entra', async () => {
   } finally { m.fim(); }
 });
 
-test('o que a pessoa escreve durante a busca fica; cidade de CEP único tira a rua do CEP anterior', async () => {
+test('o que a pessoa escreve durante a busca fica; cidade de CEP único tira a rua e o bairro do CEP anterior, até os escritos à mão', async () => {
   const m = montarEndereco();
   try {
     m.digitar('end-cep', '70040010'); m.digitar('end-bairro', 'Meu bairro'); m.pedidos[0].responder(200, SBN); await m.esperar();
     assert.equal(m.valor().bairro, 'Meu bairro'); assert.equal(m.valor().logradouro, 'SBN Quadra 1');
-    m.digitar('end-cep', '73750000'); m.pedidos[1].responder(200, { ok: true, cep: '73750000', logradouro: '', bairro: '', cidade: 'Planaltina', uf: 'GO' }); await m.esperar();
-    assert.equal(m.valor().logradouro, ''); assert.equal(m.valor().bairro, 'Meu bairro'); assert.equal(m.valor().cidade, 'Planaltina');
+    m.digitar('end-logradouro', 'Minha rua'); m.digitar('end-cep', '73750000'); m.pedidos[1].responder(200, { ok: true, cep: '73750000', logradouro: '', bairro: '', cidade: 'Planaltina', uf: 'GO' }); await m.esperar();
+    assert.equal(m.valor().logradouro, ''); assert.equal(m.valor().bairro, ''); assert.equal(m.valor().cidade, 'Planaltina');
     assert.match(m.aviso(), /Complete a rua/);
   } finally { m.fim(); }
 });
@@ -150,7 +150,9 @@ test('CEP colado com números a mais não busca; com hífen, ponto ou espaço bu
     m.digitar('end-cep', '700400109'); assert.equal(m.pedidos.length, 0); assert.equal(m.valor().cep, '700400109'); assert.match(m.aviso(), /8 números/);
     assert.ok(!new RegExp('^(?:' + String(m.campo('end-cep').props.pattern) + ')$').test(m.valor().cep));
     m.digitar('end-cep', ' 70.040-010 '); assert.deepEqual(m.pedidos[0].corpo, { cep: '70040010' }); assert.equal(m.valor().cep, '70040-010');
-    m.digitar('end-cep', '70040-0105'); assert.equal(m.valor().cep, '70040-010'); assert.equal(m.pedidos.length, 1);
+    m.digitar('end-cep', '70040-0109'); assert.equal(m.valor().cep, '70040-0109'); assert.match(m.aviso(), /8 números/);
+    m.pedidos[0].responder(200, SBN); await m.esperar(); assert.equal(m.valor().logradouro, '', 'a resposta que chega depois do nono número não entra'); assert.match(m.aviso(), /8 números/);
+    m.digitar('end-cep', '70040-010'); m.pedidos[1].responder(200, SBN); await m.esperar(); assert.equal(m.valor().logradouro, 'SBN Quadra 1');
   } finally { m.fim(); }
 });
 
@@ -166,7 +168,7 @@ test('CEP inexistente, serviço fora e sem internet: avisa e deixa preencher à 
 
 const teclar = (teclas: string, t = '') => { for (const n of teclas) t = data.aoDigitar(t + n, t); return t; };
 test('as barras entram sozinhas ao digitar, e a data só vale completa, real e até hoje', () => {
-  for (const [teclas, tela] of [['0', '0'], ['05', '05'], ['050', '05/0'], ['05091998', '05/09/1998'], ['5/9/1998', '05/09/1998'], ['05/09/1998', '05/09/1998'], ['050919987', '05/09/1998'], ['/', '']]) assert.equal(teclar(teclas), tela, teclas);
+  for (const [teclas, tela] of [['0', '0'], ['05', '05'], ['050', '05/0'], ['05091998', '05/09/1998'], ['5/9/1998', '05/09/1998'], ['05/09/1998', '05/09/1998'], ['050919987', '05/09/19987'], ['05/09/1998/', '05/09/1998'], ['/', ''], ['a', '']]) assert.equal(teclar(teclas), tela, teclas);
   let t = '05/09/1998'; while (t) { const menor = data.aoDigitar(t.slice(0, -1), t); assert.ok(menor.length < t.length, t); t = menor; }
   assert.equal(data.dataDigitada('05/09/1998', HOJE), '1998-09-05'); assert.equal(data.dataDigitada('29/02/2000', HOJE), '2000-02-29');
   for (const ruim of ['05/09', '31/02/1998', '29/02/1999', '05/13/1998', '31/12/1899', '28/12/2026', '']) assert.equal(data.dataDigitada(ruim, HOJE), '', ruim);
@@ -177,7 +179,7 @@ test('data colada: só a clara entra; com número a mais ou grupo torto, nada é
     for (const antes of ['', '01/01/1990']) assert.equal(data.aoDigitar(colada, antes, true), tela, colada);
   assert.equal(data.aoDigitar('1998-09-05', '01/01/1990'), '05/09/1998', 'preenchida pelo navegador por cima de outra'); assert.equal(data.aoDigitar('5/9/1998', '01/01/1990'), '05/09/1998');
   assert.equal(data.aoDigitar('1/1998', '15/09/1998'), '1/1998', 'apagar um pedaço não completa nada');
-  for (const torta of ['011/2/2000', '05/091998', '05/09/19987', '050919987', '105/09/1998', '1/2/3/1998', '5/9/98', 'abc']) assert.equal(data.dataDigitada(data.aoDigitar(torta, '', true), HOJE), '', torta);
+  for (const torta of ['011/2/2000', '05/091998', '05/09/19987', '050919987', '105/09/1998', '1/2/3/1998', '5/9/98', 'abc', '05/09/19xx98', '05x09x1998']) assert.equal(data.dataDigitada(data.aoDigitar(torta, '', true), HOJE), '', torta);
 });
 
 test('corrigir um número no meio não troca a data, nem mexendo no ano depois', () => {
@@ -187,6 +189,13 @@ test('corrigir um número no meio não troca a data, nem mexendo no ano depois',
   }
   const semOito = data.aoDigitar('1/09/199', '1/09/1998'); assert.equal(semOito, '1/09/199');
   assert.equal(data.aoDigitar('1/09/1998', semOito), '1/09/1998'); assert.equal(data.dataDigitada('1/09/1998', HOJE), '');
+});
+
+test('colar um pedaço por cima não completa o dia que a pessoa apagou, e letra no meio não some sozinha', () => {
+  assert.equal(data.aoDigitar('1/09/1996', '1/09/1998', true), '1/09/1996'); assert.equal(data.dataDigitada('1/09/1996', HOJE), '');
+  assert.equal(data.aoDigitar('16/09/1996', '1/09/1998', true), '16/09/1996'); assert.equal(data.aoDigitar('1998-09-05', '1/09/1998', true), '05/09/1998');
+  assert.equal(data.aoDigitar('05/09/19xx98', '', true), '05/09/19xx98'); assert.equal(data.aoDigitar('05/09/19x98', '05/09/19xx98'), '05/09/19x98');
+  assert.equal(data.dataDigitada(data.aoDigitar('05/09/1998', '05/09/19x98'), HOJE), '1998-09-05'); assert.equal(data.aoDigitar('05/09/1998', '05/09/19987'), '05/09/1998');
 });
 
 test('o nascimento entra digitando ou pelo calendário', () => {

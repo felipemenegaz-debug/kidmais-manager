@@ -14,7 +14,7 @@ export function cepNaTela(cep: string) {
 /** Cada mudança: no fim, o hífen entra sozinho; no meio, o texto fica como a pessoa deixou, para o cursor não pular. */
 export function cepAoDigitar(texto: string, anterior: string) {
   const n = cepSoNumeros(texto).length;
-  if (n > 8) return cepSoNumeros(anterior).length === 8 && texto.slice(0, -1) === anterior ? anterior : texto.replace(/[^\d-]/g, '').slice(0, 20);
+  if (n > 8) return texto.replace(/[^\d-]/g, '').slice(0, 20);
   return n === 8 || texto.startsWith(anterior) || anterior.startsWith(texto) ? cepNaTela(texto) : texto.replace(/[^\d-]/g, '');
 }
 
@@ -25,12 +25,8 @@ export function reporVazios(atual: Endereco, achado: AchadoPeloCep): Endereco {
   return r;
 }
 
-/** Tira da tela o que veio do CEP anterior. O que a pessoa escreveu fica. */
-export function tirarDoCepAnterior(atual: Endereco, anterior: AchadoPeloCep | null): Endereco {
-  const r = { ...atual };
-  if (anterior) for (const k of CAMPOS) if (r[k] === anterior[k]) r[k] = '';
-  return r;
-}
+/** Tira da tela a rua, o bairro, a cidade e o estado do CEP anterior, também o que a pessoa escreveu com ele. */
+export const semEndereco = (atual: Endereco): Endereco => ({ ...atual, logradouro: '', bairro: '', cidade: '', uf: '' });
 
 /** Junta o que a consulta trouxe. Fica como está o campo em que a pessoa mexeu com este CEP na tela (`mexidos`) e o que a consulta não trouxe. */
 export function completarPeloCep(atual: Endereco, mexidos: ReadonlySet<keyof Endereco>, achado: AchadoPeloCep): Endereco {

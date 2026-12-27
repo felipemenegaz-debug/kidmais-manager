@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { cepAoDigitar, cepNaTela, cepSoNumeros, completarPeloCep, consultarCep, reporVazios, tirarDoCepAnterior, type AchadoPeloCep } from '@/lib/equipe-app/cep';
+import { cepAoDigitar, cepNaTela, cepSoNumeros, completarPeloCep, consultarCep, reporVazios, semEndereco, type AchadoPeloCep } from '@/lib/equipe-app/cep';
 import { UFS, type Endereco } from '@/lib/equipe-app/endereco-texto';
 import e from './AppEquipe.module.css';
 import { Campo } from './pecas';
@@ -25,7 +25,8 @@ export function CamposEndereco({ valor, mudar, opcional = false }: { valor: Ende
     };
     if (cep.length !== 8) { mudar({ ...valor, cep: cepNovo }); return setAviso(cep.length > 8 ? 'O CEP tem 8 números. Confira.' : ''); }
     if (cep === dono.current?.cep) { mudar({ ...reporVazios(valor, dono.current), cep: cepNovo }); return setAviso('Confira o endereço e o número.'); }
-    mudar({ ...tirarDoCepAnterior(valor, dono.current), cep: cepNovo });
+    const outro = !!pedido.current && cep !== pedido.current;
+    mudar({ ...(outro ? semEndereco(valor) : valor), cep: cepNovo });
     if (dono.current) achados.current.set(dono.current.cep, dono.current);
     if (cep !== pedido.current) mexidos.current.clear();
     pedido.current = cep; dono.current = null;
