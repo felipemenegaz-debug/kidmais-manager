@@ -375,6 +375,12 @@ test("123: limite no banco por origem conta entre chamadas, separa regras e não
     assert.ok(typeof espera === "number" && espera > 0 && espera <= 3600);
     assert.equal(await contar("203.0.113.10"), null, "outra origem tem a própria conta");
     assert.equal(await contar("203.0.113.9", { ...regra, nome: `${regra.nome}:b` }), null, "outra regra tem a própria conta");
+    // IPv6: trocar de endereço dentro da mesma rede /64 não zera a conta; outra rede tem a própria.
+    const v6 = { ...regra, nome: `${regra.nome}:v6` };
+    assert.equal(await contar("2001:db8:1:2::1", v6), null);
+    assert.equal(await contar("2001:db8:1:2:aaaa::9", v6), null);
+    assert.ok(await contar("2001:db8:1:2:ffff:1:2:3", v6));
+    assert.equal(await contar("2001:db8:1:3::1", v6), null, "outra rede /64");
     // Sem origem: teto 10 vezes maior por escopo.
     for (let i = 0; i < 20; i++) assert.equal(await contar(null), null);
     assert.ok(await contar(null));

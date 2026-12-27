@@ -258,6 +258,18 @@ export function poolNaTransacao(db: Client) {
   return () => { g.__kidmaisPgPool = anterior; };
 }
 
+/** O executor das rotas: cada transação e cada consulta solta usam a própria conexão do banco descartável. */
+export function poolDescartavel(conectar: () => Promise<Client>) {
+  const g = globalThis as { __kidmaisPgPool?: unknown };
+  const anterior = g.__kidmaisPgPool;
+  const connect = async () => {
+    const k = await conectar();
+    return { query: (sql: string, v?: unknown[]) => k.query(sql, v), release: () => { void k.end().catch(() => undefined); } };
+  };
+  g.__kidmaisPgPool = { connect, query: async (sql: string, v?: unknown[]) => { const k = await connect(); try { return await k.query(sql, v); } finally { k.release(); } } };
+  return () => { g.__kidmaisPgPool = anterior; };
+}
+
 /** Ambiente dos fluxos nativos de assinatura (o mesmo dos scripts de integração). Devolve a restauração. */
 export function ambienteAssinatura() {
   const nomes = ["CONTRATO_ACEITE_DEV_ENABLED", "IDENTIDADE_OTP_PEPPER", "IDENTIDADE_OTP_PROVIDER"] as const;
