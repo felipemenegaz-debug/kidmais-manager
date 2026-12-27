@@ -53,14 +53,18 @@ export async function festasAbertasDoCliente(conexao: DbExecutor, empresaId: str
 }
 
 /**
- * Por que o cadastro não tem área aberta, nesta ordem (vale o primeiro que servir):
- * 1. CONTRATO_NAO_ASSINADO: há contrato não cancelado sem versão vigente assinada, mesmo com festa antiga já encerrada (o que
- *    falta para a área abrir é a assinatura, não uma nova contratação).
- * 2. AREA_ENCERRADA: há festa válida de contrato assinado, todas fora da janela (mesmo que outra festa tenha sido removida).
- * 3. SEM_FESTA_VALIDA: os contratos estão assinados, mas nenhum tem festa válida (festa removida).
- * 4. CONTRATO_CANCELADO: só há contrato cancelado. SEM_CONTRATO: não há contrato nenhum.
+ * Por que o cadastro não tem área aberta, nesta ordem (vale o primeiro que servir). "No prazo" = a janela da área daquele
+ * fechamento ainda não terminou (vale também para contrato sem festa: a janela sai da data do evento).
+ * 1. CONTRATO_NAO_ASSINADO: há contrato não cancelado, no prazo, sem versão vigente assinada, mesmo com festa antiga já
+ *    encerrada (o que falta para a área abrir é a assinatura). Fora do prazo, assinar não abre nada: não conta aqui.
+ * 2. SEM_FESTA_VALIDA: há contrato assinado, no prazo, sem festa válida (festa removida), mesmo com festa antiga já encerrada.
+ * 3. AREA_ENCERRADA: há festa válida de contrato assinado, todas fora do prazo.
+ * 4. PRAZO_ENCERRADO: há contrato não cancelado, todos fora do prazo, e nenhum tem assinatura e festa válida juntas
+ *    (contrato antigo nunca assinado, ou assinado com a festa removida).
+ * 5. CONTRATO_CANCELADO: só há contrato cancelado. SEM_CONTRATO: não há contrato nenhum.
  */
-export type MotivoSemArea = "CONTRATO_NAO_ASSINADO" | "AREA_ENCERRADA" | "SEM_FESTA_VALIDA" | "CONTRATO_CANCELADO" | "SEM_CONTRATO";
+export type MotivoSemArea =
+  | "CONTRATO_NAO_ASSINADO" | "SEM_FESTA_VALIDA" | "AREA_ENCERRADA" | "PRAZO_ENCERRADO" | "CONTRATO_CANCELADO" | "SEM_CONTRATO";
 type SituacaoDaArea = { festasAbertas: FestaAberta[]; semArea: MotivoSemArea | null; areaEncerradaEm: string | null };
 
 /**
@@ -88,20 +92,22 @@ const SQL_SITUACAO_DA_AREA = `
                     ORDER BY a_frente DESC, CASE WHEN a_frente THEN data END ASC, data DESC, id)
                     FILTER (WHERE NOT cancelado AND assinado AND com_festa AND na_janela), '[]'::json) AS abertas,
          max(fecha_em) FILTER (WHERE NOT cancelado AND assinado AND com_festa AND NOT na_janela) AS encerrada_em,
-         count(*) FILTER (WHERE NOT cancelado AND NOT assinado)::int AS sem_assinatura,
+         count(*) FILTER (WHERE NOT cancelado AND na_janela AND NOT assinado)::int AS sem_assinatura,
+         count(*) FILTER (WHERE NOT cancelado AND na_janela AND assinado AND NOT com_festa)::int AS sem_festa,
          count(*) FILTER (WHERE NOT cancelado)::int AS vigentes,
          count(*)::int AS contratos
     FROM linhas`;
 
 async function situacaoDaArea(conexao: DbExecutor, empresaId: string, clienteId: string): Promise<SituacaoDaArea> {
   const r = (await conexao.query<{
-    abertas: LinhaFestaAberta[]; encerrada_em: Date | null; sem_assinatura: number; vigentes: number; contratos: number;
+    abertas: LinhaFestaAberta[]; encerrada_em: Date | null; sem_assinatura: number; sem_festa: number; vigentes: number; contratos: number;
   }>(SQL_SITUACAO_DA_AREA, [clienteId, empresaId])).rows[0];
   const sem = (semArea: MotivoSemArea, areaEncerradaEm: string | null = null): SituacaoDaArea => ({ festasAbertas: [], semArea, areaEncerradaEm });
   if (r.abertas.length > 0) return { festasAbertas: r.abertas.map(festaAberta), semArea: null, areaEncerradaEm: null };
   if (r.sem_assinatura > 0) return sem("CONTRATO_NAO_ASSINADO");
+  if (r.sem_festa > 0) return sem("SEM_FESTA_VALIDA");
   if (r.encerrada_em) return sem("AREA_ENCERRADA", new Date(r.encerrada_em).toISOString());
-  if (r.vigentes > 0) return sem("SEM_FESTA_VALIDA");
+  if (r.vigentes > 0) return sem("PRAZO_ENCERRADO");
   return sem(r.contratos > 0 ? "CONTRATO_CANCELADO" : "SEM_CONTRATO");
 }
 

@@ -424,6 +424,7 @@ test('ficha, sem área ativa: o motivo exato; o cartão do link só com link já
     ['AREA_ENCERRADA', { areaEncerradaEm: '2026-11-05T03:00:00.000Z' }, 'A área da família deste cliente foi encerrada depois da última festa, em 05/11/2026. Ela volta a abrir quando houver uma nova festa contratada.'],
     ['AREA_ENCERRADA', {}, 'A área da família deste cliente foi encerrada depois da última festa. Ela volta a abrir quando houver uma nova festa contratada.'],
     ['SEM_FESTA_VALIDA', {}, 'O contrato deste cliente está assinado, mas não há uma festa ativa ligada a ele. A área da família abre quando houver uma festa ativa.'],
+    ['PRAZO_ENCERRADO', {}, 'O prazo da área da família terminou para o contrato deste cliente. Ela fica disponível quando houver uma nova festa com contrato assinado.'],
   ];
   for (const [motivo, extra, frase] of casos) {
     const a = await ficha(semFesta(motivo, { ...SEM_LINK, ...extra }));
