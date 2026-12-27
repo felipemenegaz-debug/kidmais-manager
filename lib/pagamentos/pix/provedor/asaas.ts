@@ -290,6 +290,7 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     // Só o booleano do contrato; "true", 1 ou ausente na nossa = INCERTO. Alheia: neutro "não excluída" (segue pagável).
     excluida: campo(() => { if (typeof p.deleted !== 'boolean') throw new ProvedorPixError('INCERTO'); return p.deleted; }, false),
     ...(devolucoes ? { devolucoesVistas: devolucoes } : {}),
+    ...(devolucoes === 'SIM' ? { devolvidoNaCobranca: resumoDosItens(p.refunds as unknown[]) } : {}),
     ...(cliente !== null ? { cliente } : {}),
     ...(fatura !== null ? { fatura } : {}),
   };
@@ -381,6 +382,44 @@ export function devolucoesComDataNula(bruto: unknown, limitPedido: number): 0 {
   if (inteiro(r.offset) !== 0) throw new ProvedorPixError('INCERTO');
   if (inteiro(r.limit) !== limitPedido) throw new ProvedorPixError('INCERTO');
   return 0;
+}
+
+/**
+ * Mais de uma devolução só soma quando dá para provar que são diferentes (repetida, contaria o mesmo dinheiro duas vezes): todas com id,
+ * ou todas com endToEndIdentifier, e nenhum dos dois repetido. A documentação do Asaas não traz id na devolução.
+ */
+function devolucoesDistintas(itens: readonly unknown[]) {
+  if (itens.length === 1) return true;
+  const campos = (['id', 'endToEndIdentifier'] as const).map((campo) => itens.map((i) => (i as Record<string, unknown> | null)?.[campo]).filter((v) => typeof v === 'string' && ID_PROVEDOR.test(v)));
+  return campos.every((v) => new Set(v).size === v.length) && campos.some((v) => v.length === itens.length);
+}
+
+/**
+ * Quanto foi devolvido, para o aviso "Precisa conferir" (só texto: nenhuma decisão usa): toda devolução concluída (DONE), com valor positivo
+ * legível e distinta das outras. Qualquer dúvida = null: o aviso segue sem número.
+ */
+function somaDosItens(itens: readonly unknown[]): number | null {
+  if (itens.length === 0 || !devolucoesDistintas(itens)) return null;
+  let soma = 0;
+  for (const item of itens) {
+    const d = item as { status?: unknown; value?: unknown } | null;
+    let valor = 0;
+    try { valor = d?.status === 'DONE' ? centavos(d.value) : 0; } catch { /* ilegível: sem número */ }
+    if (valor <= 0) return null;
+    soma += valor;
+  }
+  return Number.isSafeInteger(soma) ? soma : null;
+}
+
+/** '<quantas>:<centavos>' que a própria cobrança mostra (campo refunds dela), ou null na dúvida. */
+const resumoDosItens = (itens: readonly unknown[]) => { const soma = somaDosItens(itens); return soma === null ? null : `${itens.length}:${soma}`; };
+
+/** A soma da lista /refunds, só com a página provada pela régua única e inteira (hasMore=false). */
+export function somaDevolvida(bruto: unknown): number | null {
+  try {
+    const { itens, fim } = criarReguaDePaginas().pagina(bruto, 0, PAGINA_PIX);
+    return fim ? somaDosItens(itens) : null;
+  } catch { return null; }
 }
 
 /**
@@ -658,7 +697,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (duvidosa || new Set(lidos.map((c) => c.id)).size !== lidos.length) throw new ProvedorPixError('INCERTO', lidos);
       return lidos;
     },
-    async devolucoes(cobranca) {
+    async devolucoes(cobranca, aoValor) {
       // Número: o maior entre totalCount válido e o tamanho da 1ª página. Ausência (0) só com a página vazia E hasMore=false
       // (r8 nº 4: página vazia dizendo que há mais, ou total positivo sem itens, nunca vira zero). Limite: sem totalCount,
       // devolução além da 1ª página só aparece por aviso. totalCount inválido com itens na página: há devolução, não é falha
@@ -677,7 +716,11 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         throw new ProvedorPixError('INCERTO');
       }
       const maior = Math.max(total ?? 0, n);
-      if (maior > 0) return maior;
+      if (maior > 0) {
+        const soma = aoValor ? somaDevolvida(r) : null;
+        if (soma !== null) aoValor?.(soma);
+        return maior;
+      }
       const { fim } = criarReguaDePaginas().pagina(r, 0, PAGINA_PIX);
       if (fim) return 0;
       throw new ProvedorPixError('INCERTO');
