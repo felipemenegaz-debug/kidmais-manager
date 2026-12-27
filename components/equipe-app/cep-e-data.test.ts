@@ -66,6 +66,19 @@ test('apagar e escrever de novo o mesmo bairro durante a busca também vale como
   } finally { m.fim(); }
 });
 
+test('o que a pessoa escreveu fica quando ela corrige o CEP antes da resposta; o mesmo CEP não busca de novo nem desfaz o ajuste', async () => {
+  const m = montarEndereco();
+  try {
+    m.digitar('end-cep', '70040010'); m.digitar('end-logradouro', 'Minha rua'); m.digitar('end-cep', '7004001'); m.digitar('end-cep', '70040011');
+    m.pedidos[1].responder(200, { ...SBN, cep: '70040011' }); await m.esperar();
+    assert.equal(m.valor().logradouro, 'Minha rua'); assert.equal(m.valor().bairro, 'Asa Norte');
+    m.digitar('end-cep', '7004001'); m.digitar('end-cep', '70040011'); await m.esperar();
+    assert.equal(m.pedidos.length, 2); assert.equal(m.valor().logradouro, 'Minha rua');
+    m.digitar('end-cep', '01001000'); m.pedidos[2].responder(200, { ...SBN, cep: '01001000', logradouro: 'Praça da Sé' }); await m.esperar();
+    assert.equal(m.valor().logradouro, 'Praça da Sé', 'endereço novo troca a rua do anterior');
+  } finally { m.fim(); }
+});
+
 test('CEP inexistente, serviço fora e sem internet: avisa e deixa preencher à mão', async () => {
   const m = montarEndereco({ logradouro: 'Rua A' });
   try {
@@ -83,6 +96,16 @@ test('as barras entram sozinhas, e a data só vale completa, real e até hoje', 
   for (const ruim of ['05/09', '31/02/1998', '29/02/1999', '05/13/1998', '31/12/1899', '28/12/2026', '']) assert.equal(data.dataDigitada(ruim, HOJE), '', ruim);
 });
 
+test('corrigir um número no meio não troca a data nem trava o campo', () => {
+  for (const [antes, semUm, certo] of [['15/09/1998', '1/09/1998', '16/09/1998'], ['05/09/1998', '05/0/1998', '05/08/1998'], ['05/09/1998', '05/09/198', '05/09/1988']]) {
+    const meio = data.aoDigitar(semUm, antes); assert.equal(meio, semUm); assert.equal(data.dataDigitada(meio, HOJE), '');
+    assert.equal(data.aoDigitar(certo, meio), certo); assert.notEqual(data.dataDigitada(certo, HOJE), '');
+  }
+  let t = ''; for (const n of '05091998') t = data.aoDigitar(t + n, t); assert.equal(t, '05/09/1998');
+  while (t) { const menor = data.aoDigitar(t.slice(0, -1), t); assert.ok(menor.length < t.length, t); t = menor; }
+  assert.equal(data.aoDigitar('10051990', '05/09/1998'), '10/05/1990'); assert.equal(data.dataDigitada(data.comBarras('105/09/1998'), HOJE), '');
+});
+
 test('o nascimento entra digitando ou pelo calendário', () => {
   let valor = '';
   const c = carregarComponente('components/equipe-app/CampoData.tsx', { '@/lib/equipe-app/data-digitada': data, './AppEquipe.module.css': cssFalso, './pecas': pecas() });
@@ -93,5 +116,7 @@ test('o nascimento entra digitando ou pelo calendário', () => {
   mudar('text', '05091998'); assert.equal(valor, '1998-09-05'); assert.equal(campo('text').props.value, '05/09/1998'); assert.equal(campo('date').props.value, '1998-09-05');
   mudar('text', '05/09/199'); assert.equal(valor, ''); assert.ok(!elementos(tela()).some(e => e.props.role === 'alert'));
   mudar('text', '31/02/1998'); assert.equal(valor, ''); assert.match(texto(elementos(tela()).find(e => e.props.role === 'alert')), /Confira a data/);
+  mudar('text', '05/09/1998'); mudar('text', '5/09/1998'); assert.equal(valor, ''); (campo('text').props.onBlur as () => void)(); assert.equal(valor, '1998-09-05');
+  mudar('date', '2027-01-01'); assert.equal(valor, ''); assert.match(texto(elementos(tela()).find(e => e.props.role === 'alert')), /Confira a data/);
   mudar('date', '1990-05-10'); assert.equal(valor, '1990-05-10'); assert.equal(campo('text').props.value, '10/05/1990'); assert.ok(!elementos(tela()).some(e => e.props.role === 'alert'));
 });
