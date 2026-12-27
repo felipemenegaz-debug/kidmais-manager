@@ -112,7 +112,11 @@ async function convites(tx: DbExecutor, s: SessaoApp, agora: string, nascimento:
     return { l, vagas: [l.id, ...outra] };
   });
   const porEmpresa = new Map<string, Set<string>>();
-  for (const { l, vagas } of candidatas) porEmpresa.set(l.empresa_id, new Set([...(porEmpresa.get(l.empresa_id) ?? []), ...vagas]));
+  for (const { l, vagas } of candidatas) {
+    let ids = porEmpresa.get(l.empresa_id);
+    if (!ids) porEmpresa.set(l.empresa_id, ids = new Set());
+    for (const id of vagas) ids.add(id);
+  }
   const daNoite = new Set<string>();
   for (const [empresaId, ids] of porEmpresa) for (const id of await vagasNoturnas(tx, empresaId, [...ids])) daNoite.add(empresaId + '|' + id);
   for (const { l, vagas } of candidatas) if (vagas.some(id => daNoite.has(l.empresa_id + '|' + id))) menores.add(l.linha_id);

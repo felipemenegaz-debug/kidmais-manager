@@ -279,14 +279,28 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       for (let i = 0; i < 3; i++) await vagaCom(gA, A, ana, 16000, false);
       assert.equal((await leitura.consultarApp(tokenAna)).dados.agenda.length, 4);
       assert.equal(await consultas(), umaFesta);
-      // Nem com a quantidade de convites individuais abertos da mesma empresa (r10 e r11 do Astra, P3): a trava da noite não
-      // consulta por convite. Os convites extras são revogados logo depois.
-      const extras = [];
-      for (let i = 0; i < 3; i++) extras.push(await vagaCom(gA, A, ana, 17000, true));
-      assert.equal((await leitura.consultarApp(tokenAna)).dados.convites.length, 5);
-      assert.equal(await consultas(), umaFesta);
-      for (const x of extras) await cv.comandarConvites(x.p.festaId, { chave: randomUUID(), versaoId: x.p.versao, acao: "revogar_oferta", vagaId: x.vagaId, ofertaId: x.ofertaId, motivo: "Fim do teste" }, gA.ctx());
+      // Nem com a quantidade de convites individuais abertos da mesma empresa (r10 e r11 do Astra, P3; r1 da correção, P3): com a
+      // pessoa de 16 anos nos turnos, a trava da noite consulta o banco uma vez por empresa (A e B), não por convite. Os turnos são
+      // de dia: nenhum convite ganha a trava. Nascimento e convites extras devolvidos depois.
+      const menor = (sim: boolean) => emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query(`UPDATE equipe_pessoas SET nascimento=$2::date,responsavel_nome=$3,responsavel_telefone=$4,responsavel_autorizou_em=CASE WHEN $3::text IS NULL THEN NULL ELSE clock_timestamp() END
+          WHERE id=(SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id=$1::uuid ORDER BY encerrado_em DESC NULLS FIRST LIMIT 1)`,
+          sim ? [ana, anos(16, -1), "Carla Lima", "61977776666"] : [ana, "1995-03-10", null, null]);
+      });
+      await menor(true);
+      try {
+        const comMenor = await consultas();
+        assert.equal(comMenor, umaFesta + 2, "menor nos turnos: uma consulta da noite por empresa");
+        const extras = [];
+        for (let i = 0; i < 3; i++) extras.push(await vagaCom(gA, A, ana, 17000, true));
+        const cinco = (await leitura.consultarApp(tokenAna)).dados.convites;
+        assert.deepEqual([cinco.length, cinco.filter((c) => c.menorNoturno).length], [5, 0], "de dia, sem trava");
+        assert.equal(await consultas(), comMenor);
+        for (const x of extras) await cv.comandarConvites(x.p.festaId, { chave: randomUUID(), versaoId: x.p.versao, acao: "revogar_oferta", vagaId: x.vagaId, ofertaId: x.ofertaId, motivo: "Fim do teste" }, gA.ctx());
+      } finally { await menor(false); }
       assert.equal((await leitura.consultarApp(tokenAna)).dados.convites.length, 2);
+      assert.equal(await consultas(), umaFesta, "adulta: a trava da noite não consulta");
       // Sessão aberta só pelo link do B não vê nada do A.
       const s2 = await emitir(anaB, gB), so = (await entrar({ acao: "entrar", segredo: s2, como: "ENTRAR" })).sessao!.token;
       const db = (await leitura.consultarApp(so)).dados;
