@@ -205,6 +205,10 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "pre-reserva-e-sinal": { versao: 1, sha256: "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827", em: "2026-12-26" },
   "pix-automatico": { versao: 1, sha256: "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89", em: "2026-12-26" },
   "descontos-e-promocoes": { versao: 1, sha256: "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa", em: "2026-12-26" },
+  // 26/12/2026 (Felipe: "Aprovo os 3"): lote 3, vendas e porta.
+  "fechamento-negociado": { versao: 1, sha256: "3a171497434f6d6e5c7abd04bb2efab68ccb8793aa745607433469aee8267365", em: "2026-12-26" },
+  "cancelar-fechamento": { versao: 1, sha256: "970b53c063b62e5a6c4f3d78df65526cbdc10d74aadee370c46db787a402bf07", em: "2026-12-26" },
+  "lista-da-porta": { versao: 1, sha256: "d5adf97513eb3502718998848fdd690e147269413eb229c732404ca69e7d4028", em: "2026-12-26" },
   // 07/12/2026 (Felipe: "Aprovo as duas"): mesmo texto do plano automático na assinatura.
   "financeiro-recebimentos": { versao: 5, sha256: "2700c118131f7b4cabc4e8babb669fee1413953e4c8212f676b0c54749342232", em: "2026-12-25" },
   // 08/12/2026 (Felipe: "Sim, aprovar artigos"): a tela virou Documentos, com o contrato do buffet no topo.
