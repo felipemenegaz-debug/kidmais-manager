@@ -1,0 +1,11 @@
+/* Área da família na ficha do cliente. Selo, cartão e botão vêm de Clientes.module.css. Tokens do Admin V1. */
+.aviso{margin:14px 0 0;padding:12px 14px;border:1px solid rgba(251,191,36,.28);border-radius:12px;background:rgba(251,191,36,.08);color:var(--main-text);font-size:13px;line-height:1.55}
+.festas{display:grid;gap:10px;margin:14px 0 0;padding:0;list-style:none}
+.festas li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--input-border);border-radius:12px;background:var(--input-bg)}
+.festas li>div{display:grid;gap:4px;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.festas strong{color:var(--main-text)}
+.festas span{color:var(--secondary-text)}
+.festas a:focus-visible{outline:2px solid var(--lilac-accent);outline-offset:2px}
+.nota{margin:14px 0 0;color:var(--secondary-text);font-size:13px;line-height:1.55}
+.link{margin-top:16px;font-size:13px}
+@media(max-width:600px){.festas li>a{flex:1 1 100%}}
