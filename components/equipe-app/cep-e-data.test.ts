@@ -12,9 +12,9 @@ const pecas = () => moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe
 
 function montarEndereco(inicial: Partial<Endereco> = {}) {
   let valor: Endereco = { ...endereco.ENDERECO_VAZIO, ...inicial };
-  const pedidos: { url: string; corpo: unknown; responder: (status: number, json: object) => void; cair: () => void }[] = [];
+  const pedidos: { url: string; metodo: string; corpo: unknown; responder: (status: number, json: object) => void; cair: () => void }[] = [];
   const antes = globalThis.fetch;
-  globalThis.fetch = ((url: string, o: { body: string }) => new Promise((ok, falha) => pedidos.push({ url, corpo: JSON.parse(o.body),
+  globalThis.fetch = ((url: string, o: { method: string; body: string }) => new Promise((ok, falha) => pedidos.push({ url, metodo: o.method, corpo: JSON.parse(o.body),
     responder: (status, json) => ok({ ok: status < 400, status, json: async () => json }), cair: () => falha(new Error('rede')) }))) as never;
   const c = carregarComponente('components/equipe-app/CamposEndereco.tsx', { '@/lib/equipe-app/cep': cep, '@/lib/equipe-app/endereco-texto': endereco, './AppEquipe.module.css': cssFalso, './pecas': pecas() });
   const tela = () => c.render('CamposEndereco', { valor, mudar: (v: Endereco | ((a: Endereco) => Endereco)) => { valor = typeof v === 'function' ? v(valor) : v; } });
@@ -29,7 +29,7 @@ test('CEP completo busca uma vez, só com o CEP, e preenche rua, bairro, cidade 
   try {
     m.digitar('end-cep', '7004001'); assert.equal(m.pedidos.length, 0);
     m.digitar('end-cep', '70040010'); m.digitar('end-cep', '70040-010');
-    assert.equal(m.pedidos.length, 1); assert.equal(m.pedidos[0].url, '/api/endereco/consultar-cep'); assert.deepEqual(m.pedidos[0].corpo, { cep: '70040010' });
+    assert.equal(m.pedidos.length, 1); assert.equal(m.pedidos[0].url, '/api/endereco/consultar-cep'); assert.equal(m.pedidos[0].metodo, 'POST'); assert.deepEqual(m.pedidos[0].corpo, { cep: '70040010' });
     assert.match(m.aviso(), /Buscando/);
     m.pedidos[0].responder(200, SBN); await m.esperar();
     assert.deepEqual(m.valor(), { cep: '70040-010', logradouro: 'SBN Quadra 1', numero: '12', complemento: '', bairro: 'Asa Norte', cidade: 'Brasília', uf: 'DF' });
@@ -58,13 +58,21 @@ test('o que a pessoa escreve durante a busca fica; cidade de CEP único tira a r
   } finally { m.fim(); }
 });
 
+test('apagar e escrever de novo o mesmo bairro durante a busca também vale como escolha da pessoa', async () => {
+  const m = montarEndereco({ bairro: 'Centro' });
+  try {
+    m.digitar('end-cep', '70040010'); m.digitar('end-bairro', ''); m.digitar('end-bairro', 'Centro'); m.pedidos[0].responder(200, SBN); await m.esperar();
+    assert.equal(m.valor().bairro, 'Centro'); assert.equal(m.valor().cidade, 'Brasília');
+  } finally { m.fim(); }
+});
+
 test('CEP inexistente, serviço fora e sem internet: avisa e deixa preencher à mão', async () => {
   const m = montarEndereco({ logradouro: 'Rua A' });
   try {
     m.digitar('end-cep', '99999999'); m.pedidos[0].responder(404, { ok: false }); await m.esperar(); assert.match(m.aviso(), /CEP não encontrado/);
     m.digitar('end-cep', '99999998'); m.pedidos[1].responder(503, { ok: false }); await m.esperar(); assert.match(m.aviso(), /Não deu para buscar/);
     m.digitar('end-cep', '99999997'); m.pedidos[2].cair(); await m.esperar(); assert.match(m.aviso(), /Não deu para buscar/);
-    assert.equal(m.valor().logradouro, 'Rua A');
+    m.digitar('end-logradouro', 'Rua B'); assert.equal(m.valor().logradouro, 'Rua B');
   } finally { m.fim(); }
 });
 

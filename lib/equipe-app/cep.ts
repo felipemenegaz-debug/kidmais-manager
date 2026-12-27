@@ -11,14 +11,14 @@ export function cepNaTela(cep: string) {
 }
 
 /**
- * Junta o que a consulta trouxe. O que a pessoa escreveu enquanto a consulta corria fica. Cidade de CEP único vem sem rua:
+ * Junta o que a consulta trouxe. Os campos em que a pessoa mexeu durante a consulta (`mexidos`) ficam como ela deixou. Cidade de CEP único vem sem rua:
  * o que ela escreveu continua, mas a rua que veio de um CEP anterior sai.
  */
-export function completarPeloCep(atual: Endereco, noPedido: Endereco, achado: AchadoPeloCep, anterior: AchadoPeloCep | null): Endereco {
+export function completarPeloCep(atual: Endereco, mexidos: ReadonlySet<keyof Endereco>, achado: AchadoPeloCep, anterior: AchadoPeloCep | null): Endereco {
   if (cepSoNumeros(atual.cep) !== achado.cep) return atual;
   const r = { ...atual };
   for (const k of CAMPOS) {
-    if (atual[k] !== noPedido[k]) continue;
+    if (mexidos.has(k)) continue;
     if (achado[k]) r[k] = achado[k];
     else if (anterior && anterior[k] === atual[k]) r[k] = '';
   }
