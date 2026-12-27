@@ -38,42 +38,71 @@ const SQL_FESTAS_ABERTAS_DO_CLIENTE = `
    WHERE fe.cliente_id = $1::uuid AND clock_timestamp() < ${SQL_FECHAMENTO_AREA}`;
 
 export type FestaAberta = { id: string; data: string; aniversariante: string; fechaEm: string };
+type LinhaFestaAberta = { id: string; data: string; nome: string; fecha_em: Date | string };
+const festaAberta = (r: LinhaFestaAberta): FestaAberta =>
+  ({ id: r.id, data: r.data.slice(0, 10), aniversariante: primeiroNome(r.nome), fechaEm: new Date(r.fecha_em).toISOString() });
 
 /** D-LC-5: primeiro a festa mais próxima de hoje para a frente; sem nenhuma à frente, a aberta mais recente. */
 export async function festasAbertasDoCliente(conexao: DbExecutor, empresaId: string, clienteId: string): Promise<FestaAberta[]> {
-  const { rows } = await conexao.query<{ id: string; data: string; nome: string; fecha_em: Date }>(
+  const { rows } = await conexao.query<LinhaFestaAberta>(
     `SELECT id, data, nome, fecha_em FROM (${SQL_FESTAS_ABERTAS_DO_CLIENTE}) x
       ORDER BY a_frente DESC, CASE WHEN a_frente THEN data END ASC, data DESC, id`,
     [clienteId, empresaId],
   );
-  return rows.map((r) => ({ id: r.id, data: r.data.slice(0, 10), aniversariante: primeiroNome(r.nome), fechaEm: new Date(r.fecha_em).toISOString() }));
+  return rows.map(festaAberta);
 }
 
 /**
- * Por que o cadastro não tem área aberta. SEM_CONTRATO: nenhum contrato não cancelado. CONTRATO_NAO_ASSINADO: há contrato
- * sem versão vigente assinada. AREA_ENCERRADA: há festa válida de contrato assinado, todas fora da janela.
- * SEM_FESTA_VALIDA: os contratos estão assinados, mas nenhum tem festa válida (festa removida).
+ * Por que o cadastro não tem área aberta, nesta ordem (vale o primeiro que servir):
+ * 1. CONTRATO_NAO_ASSINADO: há contrato não cancelado sem versão vigente assinada, mesmo com festa antiga já encerrada (o que
+ *    falta para a área abrir é a assinatura, não uma nova contratação).
+ * 2. AREA_ENCERRADA: há festa válida de contrato assinado, todas fora da janela (mesmo que outra festa tenha sido removida).
+ * 3. SEM_FESTA_VALIDA: os contratos estão assinados, mas nenhum tem festa válida (festa removida).
+ * 4. CONTRATO_CANCELADO: só há contrato cancelado. SEM_CONTRATO: não há contrato nenhum.
  */
-export type MotivoSemArea = "SEM_CONTRATO" | "CONTRATO_NAO_ASSINADO" | "AREA_ENCERRADA" | "SEM_FESTA_VALIDA";
-type SituacaoSemArea = { semArea: MotivoSemArea | null; areaEncerradaEm: string | null };
+export type MotivoSemArea = "CONTRATO_NAO_ASSINADO" | "AREA_ENCERRADA" | "SEM_FESTA_VALIDA" | "CONTRATO_CANCELADO" | "SEM_CONTRATO";
+type SituacaoDaArea = { festasAbertas: FestaAberta[]; semArea: MotivoSemArea | null; areaEncerradaEm: string | null };
 
-/** Só para o cadastro sem festa aberta: as mesmas junções de SQL_FESTAS_ABERTAS_DO_CLIENTE, sem a janela. Leitura sem travas. */
-async function motivoSemArea(conexao: DbExecutor, empresaId: string, clienteId: string): Promise<SituacaoSemArea> {
-  const r = (await conexao.query<{ contratos: number; assinados: number; encerrada_em: Date | null }>(
-    `SELECT count(*)::int AS contratos, count(v.id)::int AS assinados,
-            max(${SQL_FECHAMENTO_AREA}) FILTER (WHERE v.id IS NOT NULL AND f.id IS NOT NULL) AS encerrada_em
-       FROM fechamentos fe
-       JOIN pacotes pac ON pac.id = fe.pacote_id AND pac.empresa_id = $2::uuid
-       JOIN contratos c ON c.fechamento_id = fe.id AND c.status <> 'CANCELADO'
-       LEFT JOIN festas f ON f.contrato_id = c.id AND f.invalidada_em IS NULL
-       LEFT JOIN contrato_fluxos fl ON fl.contrato_id = c.id
-       LEFT JOIN contrato_versoes v ON v.id = fl.versao_vigente_id AND v.contrato_id = c.id AND v.status = 'ASSINADA'
-      WHERE fe.cliente_id = $1::uuid`,
-    [clienteId, empresaId],
-  )).rows[0];
-  if (r.encerrada_em) return { semArea: "AREA_ENCERRADA", areaEncerradaEm: new Date(r.encerrada_em).toISOString() };
-  const semArea = r.contratos === 0 ? "SEM_CONTRATO" : r.assinados < r.contratos ? "CONTRATO_NAO_ASSINADO" : "SEM_FESTA_VALIDA";
-  return { semArea, areaEncerradaEm: null };
+/**
+ * Festas abertas e motivo numa consulta só: em READ COMMITTED, duas leituras veriam bancos diferentes se uma assinatura fosse
+ * confirmada entre elas. `agora` é lido uma vez, então cada festa é aberta ou encerrada pelo mesmo instante. As regras de
+ * festa aberta e a ordem (D-LC-5) são as de festasAbertasDoCliente. Sem travas. $1 = cliente, $2 = empresa.
+ */
+const SQL_SITUACAO_DA_AREA = `
+  WITH agora AS MATERIALIZED (SELECT clock_timestamp() AS em),
+  linhas AS (
+    SELECT c.status = 'CANCELADO' AS cancelado, v.id IS NOT NULL AS assinado, f.id IS NOT NULL AS com_festa,
+           f.id::text AS id, fe.data_evento::text AS data, coalesce(v.snapshot #>> '{aniversariante,nome}', '') AS nome,
+           ${SQL_FECHAMENTO_AREA} AS fecha_em, agora.em < ${SQL_FECHAMENTO_AREA} AS na_janela,
+           fe.data_evento >= (agora.em AT TIME ZONE 'America/Sao_Paulo')::date AS a_frente
+      FROM agora
+      CROSS JOIN fechamentos fe
+      JOIN pacotes pac ON pac.id = fe.pacote_id AND pac.empresa_id = $2::uuid
+      JOIN contratos c ON c.fechamento_id = fe.id
+      LEFT JOIN festas f ON f.contrato_id = c.id AND f.invalidada_em IS NULL
+      LEFT JOIN contrato_fluxos fl ON fl.contrato_id = c.id
+      LEFT JOIN contrato_versoes v ON v.id = fl.versao_vigente_id AND v.contrato_id = c.id AND v.status = 'ASSINADA'
+     WHERE fe.cliente_id = $1::uuid
+  )
+  SELECT coalesce(json_agg(json_build_object('id', id, 'data', data, 'nome', nome, 'fecha_em', fecha_em)
+                    ORDER BY a_frente DESC, CASE WHEN a_frente THEN data END ASC, data DESC, id)
+                    FILTER (WHERE NOT cancelado AND assinado AND com_festa AND na_janela), '[]'::json) AS abertas,
+         max(fecha_em) FILTER (WHERE NOT cancelado AND assinado AND com_festa AND NOT na_janela) AS encerrada_em,
+         count(*) FILTER (WHERE NOT cancelado AND NOT assinado)::int AS sem_assinatura,
+         count(*) FILTER (WHERE NOT cancelado)::int AS vigentes,
+         count(*)::int AS contratos
+    FROM linhas`;
+
+async function situacaoDaArea(conexao: DbExecutor, empresaId: string, clienteId: string): Promise<SituacaoDaArea> {
+  const r = (await conexao.query<{
+    abertas: LinhaFestaAberta[]; encerrada_em: Date | null; sem_assinatura: number; vigentes: number; contratos: number;
+  }>(SQL_SITUACAO_DA_AREA, [clienteId, empresaId])).rows[0];
+  const sem = (semArea: MotivoSemArea, areaEncerradaEm: string | null = null): SituacaoDaArea => ({ festasAbertas: [], semArea, areaEncerradaEm });
+  if (r.abertas.length > 0) return { festasAbertas: r.abertas.map(festaAberta), semArea: null, areaEncerradaEm: null };
+  if (r.sem_assinatura > 0) return sem("CONTRATO_NAO_ASSINADO");
+  if (r.encerrada_em) return sem("AREA_ENCERRADA", new Date(r.encerrada_em).toISOString());
+  if (r.vigentes > 0) return sem("SEM_FESTA_VALIDA");
+  return sem(r.contratos > 0 ? "CONTRATO_CANCELADO" : "SEM_CONTRATO");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -223,16 +252,14 @@ export async function estadoLinkCliente(
   tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string, config: { ligado: boolean; segredo: Buffer | null },
 ): Promise<EstadoLinkCliente> {
   const cliente = await clienteDaEmpresa(tx, ctx, clienteId);
-  const festasAbertas = await festasAbertasDoCliente(tx, ctx.empresaId, cliente.id);
+  const situacao = await situacaoDaArea(tx, ctx.empresaId, cliente.id);
   const linksDeFestaAtivos = (await tx.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM festa_links_area l JOIN festa_pessoas p ON p.id = l.pessoa_id
       WHERE p.cliente_id = $1::uuid AND p.empresa_id = $2::uuid AND p.papel = 'CONTRATANTE' AND p.removido_em IS NULL
         AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()`,
     [cliente.id, ctx.empresaId],
   )).rows[0].n;
-  const situacao: SituacaoSemArea = festasAbertas.length > 0 ? { semArea: null, areaEncerradaEm: null }
-    : await motivoSemArea(tx, ctx.empresaId, cliente.id);
-  const base = { clienteId: cliente.id, festasAbertas, ...situacao, linksDeFestaAtivos };
+  const base = { clienteId: cliente.id, ...situacao, linksDeFestaAtivos };
   if (!config.ligado || !(await linkClienteInstalado(tx))) return { ...base, recuperacao: "INDISPONIVEL", link: null, funcionaAgora: false };
   const ativo = await linkAtivo(tx, ctx, cliente.id);
   const link = ativo && { id: ativo.id, geradoEm: ativo.geradoEm, geradoPor: ativo.geradoPor };
@@ -241,7 +268,7 @@ export async function estadoLinkCliente(
   if (!config.segredo) return { ...base, recuperacao: "SEM_SEGREDO", link, funcionaAgora: false };
   const recuperacao: RecuperacaoLink = !ativo ? "SEM_LINK"
     : recuperarTokenLink(config.segredo, "cliente", ativo.id, ativo.tokenHash) ? "DISPONIVEL" : "LINK_ANTIGO";
-  return { ...base, recuperacao, link, funcionaAgora: ativo !== null && festasAbertas.length > 0 };
+  return { ...base, recuperacao, link, funcionaAgora: ativo !== null && situacao.festasAbertas.length > 0 };
 }
 
 export type AcaoLinkCliente = "GERAR" | "MOSTRAR" | "COPIAR_LINK" | "COPIAR_MENSAGEM" | "GERAR_NOVO";

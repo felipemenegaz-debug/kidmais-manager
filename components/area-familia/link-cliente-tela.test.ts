@@ -419,7 +419,8 @@ test('ficha, área ativa: selo, cada festa com o prazo e o botão, e o cartão d
 test('ficha, sem área ativa: o motivo exato; o cartão do link só com link já gerado', async () => {
   const casos: Array<[string, Record<string, unknown>, string]> = [
     ['SEM_CONTRATO', {}, 'Este cliente ainda não tem contrato. A área da família fica disponível depois que o contrato for assinado.'],
-    ['CONTRATO_NAO_ASSINADO', {}, 'O contrato deste cliente ainda não foi assinado. A área da família abre depois da assinatura.'],
+    ['CONTRATO_CANCELADO', {}, 'O contrato deste cliente foi cancelado. A área da família fica disponível quando houver um novo contrato assinado.'],
+    ['CONTRATO_NAO_ASSINADO', {}, 'Há um contrato deste cliente ainda sem assinatura. A área da família abre depois da assinatura.'],
     ['AREA_ENCERRADA', { areaEncerradaEm: '2026-11-05T03:00:00.000Z' }, 'A área da família deste cliente foi encerrada depois da última festa, em 05/11/2026. Ela volta a abrir quando houver uma nova festa contratada.'],
     ['AREA_ENCERRADA', {}, 'A área da família deste cliente foi encerrada depois da última festa. Ela volta a abrir quando houver uma nova festa contratada.'],
     ['SEM_FESTA_VALIDA', {}, 'O contrato deste cliente está assinado, mas não há uma festa ativa ligada a ele. A área da família abre quando houver uma festa ativa.'],
@@ -447,7 +448,7 @@ test('ficha, link indisponível ou cadastro juntado: a situação da área conti
     assert.equal(comCartao(ativa), false, recuperacao);
     const sem = await ficha(semFesta('CONTRATO_NAO_ASSINADO', { recuperacao }));
     achar(sem, 'span', 'Sem área da família ativa');
-    achar(sem, 'p', /ainda não foi assinado/);
+    achar(sem, 'p', /ainda sem assinatura/);
     achar(sem, 'p', frase);
     assert.equal(comCartao(sem), false, recuperacao);
   }
