@@ -248,6 +248,54 @@ test("161: entrada pelo link do cliente — uma festa, duas, nenhuma e de novo u
   });
 });
 
+test("ficha: o motivo de não haver área aberta, em todos os estados do link", { skip: !opt(), timeout: 600_000 }, async () => {
+  await emTx(async () => {
+    const f = await festa(40);
+    const motivo = async (x: Festa, config?: { ligado: boolean; segredo: Buffer | null }) => {
+      const e = await estado(x, config);
+      return [e.semArea, e.areaEncerradaEm, e.festasAbertas.length];
+    };
+    const semGatilhos = async (tabela: "contratos" | "contrato_fluxos" | "festas", sql: string, params: unknown[]) => {
+      await validarAgora(a);
+      await a.query(`ALTER TABLE public.${tabela} DISABLE TRIGGER USER`);
+      assert.equal((await a.query(sql, params)).rowCount, 1);
+      await a.query(`ALTER TABLE public.${tabela} ENABLE TRIGGER USER`);
+    };
+    const semAssinatura = (x: Festa) => semGatilhos("contrato_fluxos", "UPDATE contrato_fluxos SET versao_vigente_id = NULL WHERE contrato_id = $1::uuid", [x.contratoId]);
+    const cancelar = (x: Festa) => semGatilhos("contratos", "UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE id = $1::uuid", [x.contratoId]);
+    const remover = (x: Festa) => semGatilhos("festas",
+      "UPDATE festas SET invalidada_em = clock_timestamp(), invalidada_por = $2::uuid, motivo_invalidacao = 'teste ficha' WHERE id = $1::uuid", [x.festaId, x.ctx.usuarioId]);
+    const fechamento = async (dias: number) => (await a.query<{ em: Date }>(
+      "SELECT (($1::date + 31)::timestamp AT TIME ZONE 'America/Sao_Paulo') AS em", [dia(dias)])).rows[0].em.toISOString();
+    const outroCliente = async (): Promise<Festa> => ({ ...f, clienteId: await novoCliente(f.ctx.empresaId) });
+
+    assert.deepEqual(await motivo(f), [null, null, 1], "festa aberta: sem motivo");
+    assert.deepEqual(await motivo(await outroCliente()), ["SEM_CONTRATO", null, 0], "cadastro sem contrato, com outro cliente contratado no mesmo buffet");
+    await isolado(async () => { await cancelar(f); assert.deepEqual(await motivo(f), ["SEM_CONTRATO", null, 0], "só contrato cancelado"); });
+    await isolado(async () => { await remover(f); assert.deepEqual(await motivo(f), ["SEM_FESTA_VALIDA", null, 0], "contrato assinado, festa removida"); });
+    await isolado(async () => {
+      await semAssinatura(f);
+      assert.deepEqual(await motivo(f), ["CONTRATO_NAO_ASSINADO", null, 0]);
+      // O motivo sai igual com o link indisponível, sem o segredo e no cadastro juntado a outro.
+      for (const config of [{ ligado: false, segredo: SEGREDO }, { ligado: true, segredo: null }]) assert.deepEqual(await motivo(f, config), ["CONTRATO_NAO_ASSINADO", null, 0]);
+      await mesclar(a, f.clienteId, (await outroCliente()).clienteId);
+      const e = await estado(f);
+      assert.deepEqual([e.recuperacao, e.semArea], [com161 ? "CADASTRO_MESCLADO" : "INDISPONIVEL", "CONTRATO_NAO_ASSINADO"]);
+    });
+    // Duas festas encerradas: vale o fechamento da última; a festa removida não conta.
+    await isolado(async () => {
+      const antiga = await festa(50, { irma: f });
+      await mudarData(antiga, -90);
+      await mudarData(f, -40);
+      assert.deepEqual(await motivo(f), ["AREA_ENCERRADA", await fechamento(-40), 0]);
+      await isolado(async () => { await remover(f); assert.deepEqual(await motivo(f), ["AREA_ENCERRADA", await fechamento(-90), 0]); });
+    });
+    // Outro buffet não lê o cadastro nem o motivo.
+    const alheia = await festa(45);
+    await recusaServico(() => doCliente().estadoLinkCliente(executor(a), alheia.ctx, f.clienteId, LIGADO), "CLIENTE_NAO_ENCONTRADO", 404);
+  });
+});
+
 test("161: gerar, mostrar, copiar e gerar novo — o mesmo link, a trilha, os links antigos e o código pendente", { skip: !opt(), timeout: 600_000 }, async (t) => {
   if (!com161) return t.skip("modelo sem a 161");
   await emTx(async () => {

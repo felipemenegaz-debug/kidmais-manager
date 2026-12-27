@@ -49,7 +49,7 @@ const recusa = (status: number, codigo: string, erro: string): Resposta => ({ st
 const FESTA = { id: 'f1', data: '2027-03-20', aniversariante: 'Nina', fechaEm: '2027-04-20T02:59:59.000Z' };
 const estado = (extra: Record<string, unknown> = {}) => ({
   clienteId: 'c1', recuperacao: 'DISPONIVEL', link: { id: 'l1', geradoEm: '2026-12-10T15:00:00.000Z', geradoPor: 'Ana' },
-  funcionaAgora: true, festasAbertas: [FESTA], linksDeFestaAtivos: 0, ...extra,
+  funcionaAgora: true, festasAbertas: [FESTA], semArea: null, areaEncerradaEm: null, linksDeFestaAtivos: 0, ...extra,
 });
 
 const CARTAO = 'components/area-familia/LinkClienteCartao.tsx';
@@ -382,13 +382,83 @@ test('festa: segundo responsável mostra e copia o link em vigor; gerado de novo
   assert.equal(naTela(segundo()).valor, `${ORIGEM}/b/minha-festa#ts2`);
 });
 
-test('ficha: a seção só aparece com cartão a mostrar, e leva às festas abertas', () => {
-  const montar = (vinculo: Record<string, unknown>, disponivel: boolean) => carregarComponente('components/clientes/AreaFamiliaDoCliente.tsx', {
-    'next/link': { default: 'a' }, './Clientes.module.css': cssFalso,
-    '@/components/area-familia/LinkClienteCartao': { default: () => null, cartaoDisponivel: () => disponivel, useLinkCliente: () => vinculo },
-  }).render('default', { clienteId: 'c1' });
-  assert.equal(montar({ estado: null, erro: '' }, false), null);
-  const a = montar({ estado: estado(), erro: '' }, true);
-  assert.equal(achar(a, 'a', '20/03/2027 · Nina').props.href, '/admin/festas/f1');
-  assert.ok(montar({ estado: null, erro: 'Falhou.' }, false), 'falha aparece para tentar de novo');
+/** Ficha com o cartão e a leitura reais; devolve a tela depois da resposta do servidor. */
+async function ficha(resposta: Resposta | null) {
+  const s = servidor();
+  const t = carregarComponente('components/clientes/AreaFamiliaDoCliente.tsx', {
+    'next/link': { default: 'a' }, './Clientes.module.css': cssFalso, './AreaFamiliaDoCliente.module.css': cssFalso,
+    '@/components/area-familia/LinkClienteCartao': moduloReal(CARTAO, {
+      ...css, './link-entregue': {}, '@/lib/http/admin-fetch': { adminFetch: s.adminFetch }, '@/components/JanelaConfirmacao': { dialogo: {} },
+    }),
+  });
+  assert.equal(t.render('default', { clienteId: 'c1' }), null, 'nada enquanto carrega');
+  t.efeitos();
+  if (resposta) await s.pedidos[0].responder(resposta); else await s.pedidos[0].falhar();
+  return t.render('default', { clienteId: 'c1' });
+}
+const comCartao = (a: unknown) => elementos(a).some((e) => typeof e.type === 'function' && 'vinculo' in e.props);
+const semFesta = (semArea: string, extra: Record<string, unknown> = {}) =>
+  ok(estado({ funcionaAgora: false, festasAbertas: [], semArea, ...extra }));
+const SEM_LINK = { recuperacao: 'SEM_LINK', link: null };
+
+test('ficha, área ativa: selo, cada festa com o prazo e o botão, e o cartão do link', async () => {
+  const outra = { id: 'f2', data: '2027-05-02', aniversariante: '', fechaEm: '2027-06-02T03:00:00.000Z' };
+  const a = await ficha(ok(estado({ festasAbertas: [FESTA, outra] })));
+  achar(a, 'span', 'Área da família ativa');
+  assert.match(texto(a), /20\/03\/2027 · Ninaaberta até 19\/04/);
+  assert.match(texto(a), /02\/05\/2027aberta até 02\/06/);
+  const links = elementos(a).filter((e) => e.type === 'a');
+  assert.deepEqual(links.map((l) => [texto(l), l.props.href, l.props['aria-label']]), [
+    ['Abrir a área nesta festa', '/admin/festas/f1', 'Abrir a área nesta festa: 20/03/2027 · Nina'],
+    ['Abrir a área nesta festa', '/admin/festas/f2', 'Abrir a área nesta festa: 02/05/2027'],
+  ]);
+  assert.equal(comCartao(a), true);
+  assert.doesNotMatch(texto(a), /ainda não|encerrada|juntado|indisponível/);
+});
+
+test('ficha, sem área ativa: o motivo exato; o cartão do link só com link já gerado', async () => {
+  const casos: Array<[string, Record<string, unknown>, string]> = [
+    ['SEM_CONTRATO', {}, 'Este cliente ainda não tem contrato. A área da família fica disponível depois que o contrato for assinado.'],
+    ['CONTRATO_NAO_ASSINADO', {}, 'O contrato deste cliente ainda não foi assinado. A área da família abre depois da assinatura.'],
+    ['AREA_ENCERRADA', { areaEncerradaEm: '2026-11-05T03:00:00.000Z' }, 'A área da família deste cliente foi encerrada depois da última festa, em 05/11/2026. Ela volta a abrir quando houver uma nova festa contratada.'],
+    ['AREA_ENCERRADA', {}, 'A área da família deste cliente foi encerrada depois da última festa. Ela volta a abrir quando houver uma nova festa contratada.'],
+    ['SEM_FESTA_VALIDA', {}, 'O contrato deste cliente está assinado, mas não há uma festa ativa ligada a ele. A área da família abre quando houver uma festa ativa.'],
+  ];
+  for (const [motivo, extra, frase] of casos) {
+    const a = await ficha(semFesta(motivo, { ...SEM_LINK, ...extra }));
+    achar(a, 'span', 'Sem área da família ativa');
+    achar(a, 'p', frase);
+    assert.equal(talvez(a, 'a', 'Abrir a área nesta festa'), undefined, motivo);
+    assert.equal(comCartao(a), false, motivo);
+    assert.equal(comCartao(await ficha(semFesta(motivo, extra))), true, `${motivo} com link gerado`);
+  }
+});
+
+test('ficha, link indisponível ou cadastro juntado: a situação da área continua à vista, sem cartão de link', async () => {
+  for (const [recuperacao, frase] of [
+    ['INDISPONIVEL', 'O link único do cliente não está disponível neste ambiente: o link é gerado no painel de cada festa.'],
+    ['SEM_SEGREDO', 'O link único do cliente não está disponível neste ambiente: o link é gerado no painel de cada festa.'],
+    ['CADASTRO_MESCLADO', 'Este cadastro foi juntado a outro: o link da família é gerado no painel de cada festa.'],
+  ]) {
+    const ativa = await ficha(ok(estado({ recuperacao, funcionaAgora: false })));
+    achar(ativa, 'span', 'Área da família ativa');
+    achar(ativa, 'a', 'Abrir a área nesta festa');
+    achar(ativa, 'p', frase);
+    assert.equal(comCartao(ativa), false, recuperacao);
+    const sem = await ficha(semFesta('CONTRATO_NAO_ASSINADO', { recuperacao }));
+    achar(sem, 'span', 'Sem área da família ativa');
+    achar(sem, 'p', /ainda não foi assinado/);
+    achar(sem, 'p', frase);
+    assert.equal(comCartao(sem), false, recuperacao);
+  }
+});
+
+test('ficha: quem não é da gestão e a área desligada não veem nada; falha aparece para tentar de novo', async () => {
+  assert.equal(await ficha(recusa(403, 'ACESSO_NEGADO', 'Só a gestão.')), null);
+  assert.equal(await ficha(recusa(404, 'AREA_FAMILIA_DESLIGADA', 'Recurso indisponível.')), null);
+  for (const r of [recusa(500, 'ERRO', 'Falhou.'), null]) {
+    const a = await ficha(r);
+    assert.equal(comCartao(a), true);
+    assert.doesNotMatch(texto(a), /ativa/, 'sem estado, nada é afirmado sobre a área');
+  }
 });

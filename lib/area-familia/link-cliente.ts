@@ -49,6 +49,33 @@ export async function festasAbertasDoCliente(conexao: DbExecutor, empresaId: str
   return rows.map((r) => ({ id: r.id, data: r.data.slice(0, 10), aniversariante: primeiroNome(r.nome), fechaEm: new Date(r.fecha_em).toISOString() }));
 }
 
+/**
+ * Por que o cadastro não tem área aberta. SEM_CONTRATO: nenhum contrato não cancelado. CONTRATO_NAO_ASSINADO: há contrato
+ * sem versão vigente assinada. AREA_ENCERRADA: há festa válida de contrato assinado, todas fora da janela.
+ * SEM_FESTA_VALIDA: os contratos estão assinados, mas nenhum tem festa válida (festa removida).
+ */
+export type MotivoSemArea = "SEM_CONTRATO" | "CONTRATO_NAO_ASSINADO" | "AREA_ENCERRADA" | "SEM_FESTA_VALIDA";
+type SituacaoSemArea = { semArea: MotivoSemArea | null; areaEncerradaEm: string | null };
+
+/** Só para o cadastro sem festa aberta: as mesmas junções de SQL_FESTAS_ABERTAS_DO_CLIENTE, sem a janela. Leitura sem travas. */
+async function motivoSemArea(conexao: DbExecutor, empresaId: string, clienteId: string): Promise<SituacaoSemArea> {
+  const r = (await conexao.query<{ contratos: number; assinados: number; encerrada_em: Date | null }>(
+    `SELECT count(*)::int AS contratos, count(v.id)::int AS assinados,
+            max(${SQL_FECHAMENTO_AREA}) FILTER (WHERE v.id IS NOT NULL AND f.id IS NOT NULL) AS encerrada_em
+       FROM fechamentos fe
+       JOIN pacotes pac ON pac.id = fe.pacote_id AND pac.empresa_id = $2::uuid
+       JOIN contratos c ON c.fechamento_id = fe.id AND c.status <> 'CANCELADO'
+       LEFT JOIN festas f ON f.contrato_id = c.id AND f.invalidada_em IS NULL
+       LEFT JOIN contrato_fluxos fl ON fl.contrato_id = c.id
+       LEFT JOIN contrato_versoes v ON v.id = fl.versao_vigente_id AND v.contrato_id = c.id AND v.status = 'ASSINADA'
+      WHERE fe.cliente_id = $1::uuid`,
+    [clienteId, empresaId],
+  )).rows[0];
+  if (r.encerrada_em) return { semArea: "AREA_ENCERRADA", areaEncerradaEm: new Date(r.encerrada_em).toISOString() };
+  const semArea = r.contratos === 0 ? "SEM_CONTRATO" : r.assinados < r.contratos ? "CONTRATO_NAO_ASSINADO" : "SEM_FESTA_VALIDA";
+  return { semArea, areaEncerradaEm: null };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Entrada da família (chamada por iniciarEntrada e confirmarEntrada, em acesso.ts)
 // ---------------------------------------------------------------------------------------------------------------------
@@ -125,6 +152,10 @@ export type EstadoLinkCliente = {
   /** O link abre agora? (há festa aberta do cadastro; a primeira da lista é a da entrada) */
   funcionaAgora: boolean;
   festasAbertas: FestaAberta[];
+  /** Motivo de não haver festa aberta; null quando há. Preenchido em toda `recuperacao`. */
+  semArea: MotivoSemArea | null;
+  /** AREA_ENCERRADA: quando fechou a área da última festa. */
+  areaEncerradaEm: string | null;
   /** Links por festa do contratante, de antes, que ainda valem (D-LC-4). */
   linksDeFestaAtivos: number;
 };
@@ -199,7 +230,9 @@ export async function estadoLinkCliente(
         AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()`,
     [cliente.id, ctx.empresaId],
   )).rows[0].n;
-  const base = { clienteId: cliente.id, festasAbertas, linksDeFestaAtivos };
+  const situacao: SituacaoSemArea = festasAbertas.length > 0 ? { semArea: null, areaEncerradaEm: null }
+    : await motivoSemArea(tx, ctx.empresaId, cliente.id);
+  const base = { clienteId: cliente.id, festasAbertas, ...situacao, linksDeFestaAtivos };
   if (!config.ligado || !(await linkClienteInstalado(tx))) return { ...base, recuperacao: "INDISPONIVEL", link: null, funcionaAgora: false };
   const ativo = await linkAtivo(tx, ctx, cliente.id);
   const link = ativo && { id: ativo.id, geradoEm: ativo.geradoEm, geradoPor: ativo.geradoPor };
