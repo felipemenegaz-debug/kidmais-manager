@@ -642,7 +642,10 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     // O link da Bia, depois da recusa pelo app, mostra a recusa.
     assert.equal((await publico({ acao: "ver", segredo: oBia.segredo })).situacao, "RECUSADA");
 
-    // A Bia pelo app na chamada da noite: também não entra na espera.
+    // A Bia pelo app na chamada da noite: também não entra na espera. Na lista, o convite fica para responder sem a promessa de
+    // espera (r2 a r6 do Astra, P3), mesmo com as vagas da noite cheias para os adultos.
+    const listaDo = async (token: string) => (await naTela(c1, () => leitura.consultarApp(token))).dados;
+    assert.deepEqual((await listaDo(tokenBia)).convites.filter((c) => c.id === doConvite(chNoite, bia).ofertaId).map((c) => c.cheia ?? false), [false], "menor no turno da noite: sem promessa de espera");
     const antesAppNoite = await foto(vNG);
     assert.deepEqual(await peloApp({ acao: "aceitar", ofertaId: doConvite(chNoite, bia).ofertaId, termos: vistoBiaNoite.termos }, tokenBia),
       { situacao: "INDISPONIVEL", mensagem: noite.MSG_MENOR_NOTURNO_PESSOA, menorNoturno: true });
@@ -657,7 +660,6 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     const vistoEva = await peloApp({ acao: "ver", ofertaId: oEva }, tokenEva);
     assert.equal(vistoEva.situacao, "ABERTA", JSON.stringify(vistoEva)); assert.equal(vistoEva.chamada, true, JSON.stringify(vistoEva)); assert.equal(vistoEva.cheia, false);
     // B2b-3: a lista do app acompanha o link. Com a vaga livre, o convite do Fábio está entre os para responder, sem aviso de espera.
-    const listaDo = async (token: string) => (await naTela(c1, () => leitura.consultarApp(token))).dados;
     assert.deepEqual((await listaDo(tokenFabio)).convites.filter((c) => c.id === oFabio).map((c) => c.cheia ?? false), [false]);
     assert.equal((await peloApp({ acao: "aceitar", ofertaId: oEva, termos: vistoEva.termos }, tokenEva)).situacao, "ACEITA");
     assert.deepEqual(await um("SELECT origem, vaga_id::text AS vaga FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [oEva]), { origem: "SESSAO_APP", vaga: vDG });
@@ -797,6 +799,27 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.deepEqual(durante.convites.filter((c) => c.id === oRita && c.cheia), [], "vaga encerrada durante a leitura: sem aviso de espera");
       assert.ok((await um("SELECT encerrada_em FROM festa_vagas WHERE id = $1::uuid", [vw])).encerrada_em, "a vaga foi encerrada");
       assert.ok(!(await listaDo(tokenRita)).convites.some((c) => c.id === oRita), "depois: fora da lista");
+    }
+    // B2b-3, r6 do Astra (P2): no meio da leitura da lista da Ugo, o buffet cria outra vaga igual e a Vera aceita a âncora. Sempre
+    // houve uma vaga livre: o convite da Ugo fica sem aviso de espera. O ponto é logo depois da leitura das vagas do grupo (a
+    // instrução conjunta, AS vagas, ou uma leitura avulsa das vagas da função); se não for atingido, o teste falha.
+    {
+      const ugo = await prestador("Ugo Adulto Sintético"), vera = await prestador("Vera Adulta Sintética");
+      const tokenUgo = await contaDoApp(ugo, "Ugo Adulto Sintético", "1987-09-09");
+      const fU = await festaFormal(A);
+      const vu = await novaVaga(fU, "09:00", "13:00");
+      const chU = await chamar(fU, vu, [ugo, vera]), oUgo = doConvite(chU, ugo).ofertaId, segVera = doConvite(chU, vera).segredo!;
+      const termosVera = (await publico({ acao: "ver", segredo: segVera })).termos;
+      let nova = "";
+      const mexer = async () => {
+        nova = (await naTela(c3, () => eq.comandarEquipe(fU.festaId, { chave: randomUUID(), versaoId: fU.versao, acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: fU.data, horaInicio: "09:00", horaFim: "13:00", confirmarAvisos: true }, gA.ctx()))).vagaId as string;
+        assert.equal((await naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: segVera, termos: termosVera }))).situacao, "ACEITA");
+      };
+      const durante = await noMeio(/AS vagas|FROM festa_vagas v WHERE v\.empresa_id=\$1::uuid AND v\.festa_id=\$2::uuid AND v\.funcao=\$3/, mexer, () => listaDo(tokenUgo));
+      assert.deepEqual((await um("SELECT vaga_id::text AS v FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [doConvite(chU, vera).ofertaId])).v, vu, "a Vera ficou com a âncora");
+      assert.ok(nova, "a vaga nova existe");
+      assert.deepEqual(durante.convites.filter((c) => c.id === oUgo).map((c) => c.cheia ?? false), [false], "vaga criada e âncora aceita durante a leitura: sem aviso de espera");
+      assert.deepEqual((await listaDo(tokenUgo)).convites.filter((c) => c.id === oUgo).map((c) => c.cheia ?? false), [false], "depois: a vaga nova está livre");
     }
     // Duas contas do mesmo buffet: o convite da outra pessoa responde o mesmo 404 de um convite inexistente.
     const msg404 = async (ofertaId: string, token: string, acao = "ver") => {

@@ -193,8 +193,8 @@ async function reabertasVivas(tx: DbExecutor, empresaId: string, vagas: VagaLinh
 type ComDesignadas = { id: string; vaga_id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null; designadas: string[] };
 
 /** Vagas (das dadas) em que a pessoa da oferta é titular agora ou foi designada depois do convite: a regra de afastadaSql, em texto. */
-const DESIGNADAS_SQL = (alias: string) => 'ARRAY(SELECT d.vaga_id::text FROM festa_designacoes d WHERE d.empresa_id=' + alias + '.empresa_id AND d.prestador_id=' + alias
-  + '.prestador_id AND d.vaga_id=ANY($2::uuid[]) AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=' + alias + '.criado_em)) AS designadas';
+const DESIGNADAS_SQL = (alias: string, ids = '$2::uuid[]') => 'ARRAY(SELECT d.vaga_id::text FROM festa_designacoes d WHERE d.empresa_id=' + alias + '.empresa_id AND d.prestador_id=' + alias
+  + '.prestador_id AND d.vaga_id=ANY(' + ids + ') AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=' + alias + '.criado_em)) AS designadas';
 
 /** Afastada no próprio grupo (r7, P1 do Astra): designação em outro turno ou com outras tarefas da mesma função não conta. */
 const afastadaNoGrupo = (vagas: VagaLinha[], ref: RefFesta, o: ComDesignadas) => {
@@ -220,25 +220,29 @@ export async function reabertasNoPrazo(tx: DbExecutor, empresaId: string, vagas:
 }
 
 /** Convites reabertos ainda abertos no prazo (`noPrazo`) nas vagas $2, com as vagas em que a pessoa foi designada; $3 = MOTIVO_REABERTO. */
-const REABERTAS_SQL = (noPrazo: string) =>
-  `SELECT n.id,n.vaga_id,n.termos_hash,n.valor_centavos::int AS valor_centavos,n.compensacao_centavos::int AS compensacao_centavos,${DESIGNADAS_SQL('n')}
-    FROM festa_vaga_ofertas n WHERE n.empresa_id=$1::uuid AND n.vaga_id=ANY($2::uuid[]) AND n.estado='ABERTA'
+const REABERTAS_SQL = (noPrazo: string, ids = '$2::uuid[]') =>
+  `SELECT n.id,n.vaga_id,n.termos_hash,n.valor_centavos::int AS valor_centavos,n.compensacao_centavos::int AS compensacao_centavos,${DESIGNADAS_SQL('n', ids)}
+    FROM festa_vaga_ofertas n WHERE n.empresa_id=$1::uuid AND n.vaga_id=ANY(${ids}) AND n.estado='ABERTA'
       AND n.chamada_id IS NOT NULL AND ${noPrazo} AND EXISTS (SELECT 1 FROM festa_vaga_ofertas a WHERE a.empresa_id=n.empresa_id
       AND a.reserva_id=n.reserva_id AND a.chamada_id=n.chamada_id AND a.id<>n.id AND a.estado='REVOGADA' AND a.motivo_fim=$3)
     ORDER BY n.id`;
 
 /**
- * Titulares vigentes e reaberturas no prazo (as de reabertasNoPrazo) das vagas dadas, lidos numa instrução só (B2b-3, r2 do
- * Astra, P2): um instantâneo para os dois, sem trava. Para a lista do app, que só mostra; quem decide trava as vagas da função.
+ * Vagas da função na festa, titulares vigentes e reaberturas no prazo (as de reabertasNoPrazo), lidos numa instrução só (B2b-3,
+ * r2 e r6 do Astra, P2): um instantâneo para os três, sem trava. Para a lista do app, que só mostra; quem decide trava as vagas.
  */
-export async function titularesEReabertas(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta) {
-  if (!vagas.length) return { titulares: new Map<string, string>(), reabertas: [] as ComDesignadas[] };
-  const [l] = (await tx.query<{ titulares: Array<{ vaga_id: string; prestador_id: string }>; reabertas: ComDesignadas[] }>(
-    `SELECT coalesce((SELECT json_agg(json_build_object('vaga_id',d.vaga_id,'prestador_id',d.prestador_id)) FROM festa_designacoes d
-        WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NULL),'[]'::json) AS titulares,
-      coalesce((SELECT json_agg(r ORDER BY r.id) FROM (${REABERTAS_SQL('clock_timestamp()<n.prazo')}) r),'[]'::json) AS reabertas`,
-    [empresaId, vagas.map(v => v.id), MOTIVO_REABERTO])).rows;
+export async function grupoNoInstante(tx: DbExecutor, empresaId: string, festaId: string, funcao: string, ref: RefFesta) {
+  const ids = 'ARRAY(SELECT g.id FROM festa_vagas g WHERE g.empresa_id=$1::uuid AND g.festa_id=$2::uuid AND g.funcao=$4)';
+  const [l] = (await tx.query<{ vagas: Array<VagaLinha & { inicio: string; fim: string }>; titulares: Array<{ vaga_id: string; prestador_id: string }>; reabertas: ComDesignadas[] }>(
+    `SELECT coalesce((SELECT json_agg(x ORDER BY x.id) FROM (SELECT ${COLUNAS_VAGA} FROM festa_vagas v
+        WHERE v.empresa_id=$1::uuid AND v.festa_id=$2::uuid AND v.funcao=$4) x),'[]'::json) AS vagas,
+      coalesce((SELECT json_agg(json_build_object('vaga_id',d.vaga_id,'prestador_id',d.prestador_id)) FROM festa_designacoes d
+        WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY(${ids}) AND d.fim_vigencia IS NULL),'[]'::json) AS titulares,
+      coalesce((SELECT json_agg(r ORDER BY r.id) FROM (${REABERTAS_SQL('clock_timestamp()<n.prazo', ids)}) r),'[]'::json) AS reabertas`,
+    [empresaId, festaId, MOTIVO_REABERTO, funcao])).rows;
+  const vagas: VagaLinha[] = l.vagas.map(v => ({ ...v, inicio: new Date(v.inicio), fim: new Date(v.fim) }));
   return {
+    vagas,
     titulares: new Map(l.titulares.map(t => [t.vaga_id, t.prestador_id] as const)),
     reabertas: l.reabertas.filter(r => !afastadaNoGrupo(vagas, ref, r)),
   };
