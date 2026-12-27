@@ -279,6 +279,14 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       for (let i = 0; i < 3; i++) await vagaCom(gA, A, ana, 16000, false);
       assert.equal((await leitura.consultarApp(tokenAna)).dados.agenda.length, 4);
       assert.equal(await consultas(), umaFesta);
+      // Nem com a quantidade de convites individuais abertos da mesma empresa (r10 e r11 do Astra, P3): a trava da noite não
+      // consulta por convite. Os convites extras são revogados logo depois.
+      const extras = [];
+      for (let i = 0; i < 3; i++) extras.push(await vagaCom(gA, A, ana, 17000, true));
+      assert.equal((await leitura.consultarApp(tokenAna)).dados.convites.length, 5);
+      assert.equal(await consultas(), umaFesta);
+      for (const x of extras) await cv.comandarConvites(x.p.festaId, { chave: randomUUID(), versaoId: x.p.versao, acao: "revogar_oferta", vagaId: x.vagaId, ofertaId: x.ofertaId, motivo: "Fim do teste" }, gA.ctx());
+      assert.equal((await leitura.consultarApp(tokenAna)).dados.convites.length, 2);
       // Sessão aberta só pelo link do B não vê nada do A.
       const s2 = await emitir(anaB, gB), so = (await entrar({ acao: "entrar", segredo: s2, como: "ENTRAR" })).sessao!.token;
       const db = (await leitura.consultarApp(so)).dados;
