@@ -195,9 +195,11 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // 11/11/2026 (Felipe: "Aprovo os dois"): back-merge de production — texto de staging com o vídeo novo do lote 2 no topo;
   // o vídeo do piloto continua no meio do artigo.
   // 07/12/2026 (Felipe: "Aprovo as duas"): parcelas criadas sozinhas na assinatura; botão só quando o sistema não conseguiu.
-  "fechamento-de-festa": { versao: 5, sha256: "d1fd27dca0923564c49bfbd80685efc08ed6f31f57f107227e93008f25b8b5ec", em: "2026-12-07" },
+  // 26/12/2026 (Felipe: "Aprovo os 2"): o botão Em contratação abre Oportunidades; a aba antiga saiu do texto.
+  "fechamento-de-festa": { versao: 6, sha256: "1c98665c9f95d6e9971a8cd1a72d36e3c5d0fee40ddfa2cf7ba5bddcc2abb570", em: "2026-12-26" },
   // 26/12/2026 (Felipe: "Aprovo os 4"): lote 1, com três artigos novos, e as seções Equipe e Fornecedores em Festas.
-  festas: { versao: 5, sha256: "af4fc66978ff6cd5f2767783c5a8c78daac656dc4fed1b7532e55b6a69f398a8", em: "2026-12-26" },
+  // 26/12/2026 (Felipe: "Aprovo os 2"): o botão Em contratação abre Oportunidades; a aba antiga saiu do texto.
+  festas: { versao: 6, sha256: "b69117ddd852a09089a5b0610ec4e99aec200d765806564fc634d1d265aac888", em: "2026-12-26" },
   "equipe-da-festa": { versao: 1, sha256: "d9749d3076be0a52388b04ba38e5f909813e3fc196786928b17fd091ab50d326", em: "2026-12-26" },
   "profissionais-e-regras-de-equipe": { versao: 1, sha256: "96ea4fdd7a7f811c80e8aae4b5427af2add9518cda8c3290a7e178d96fc7b5c1", em: "2026-12-26" },
   fornecedores: { versao: 1, sha256: "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272", em: "2026-12-26" },

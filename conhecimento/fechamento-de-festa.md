@@ -43,8 +43,10 @@ Aprovar a condição não cria nenhum pagamento. As parcelas são criadas sozinh
 
 ## Onde acompanhar as contratações
 
-Em [Festas](/admin/festas), a aba **Em contratação** mostra cada fechamento com a situação (por exemplo, Aguardando aprovação comercial, Aguardando contrato ou Aguardando assinatura do cliente) e o **Próximo passo**. Use o botão de cada cartão para continuar de onde parou.
+- **No perfil do cliente:** abra a aba **Festas e fechamentos**. Em **Em contratação**, cada cartão mostra a situação (por exemplo, Aguardando aprovação comercial ou Aguardando contrato) e o **Próximo passo**. Use o botão do cartão para continuar de onde parou.
+- **Em [Contratos](/admin/contratos):** o filtro **Para gerar** mostra os fechamentos que esperam o contrato, e **Aguardando assinatura**, os contratos que faltam assinar.
+- **Em [Oportunidades](/admin/oportunidades):** a aba **Funil** mostra as negociações nas colunas **Proposta**, **Contrato** e **Sinal**. Clique no nome e em **Abrir negociação** para ir à revisão. O botão **Em contratação**, em Festas, também abre essa tela.
 
-Se você não vê essas opções, peça a quem tem acesso de Gestão.
+Oportunidades depende do plano da empresa e do seu acesso. Se ela não aparece no menu, use os outros dois caminhos.
 
-![Aba Em contratação em Festas, com o cartão da contratação e o próximo passo](/ajuda/imagens/festas-em-contratacao.jpg)
+Se você não vê algum desses botões, peça a quem tem acesso de Gestão.
