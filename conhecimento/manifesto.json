@@ -442,6 +442,32 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "d5adf97513eb3502718998848fdd690e147269413eb229c732404ca69e7d4028"
+    },
+    {
+      "arquivo": "oportunidades.md",
+      "id": "oportunidades",
+      "titulo": "Oportunidades",
+      "versao": 1,
+      "vigenteDesde": "2026-12-27",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "4a050a8a450bc7c5399a4133058e6dca19476f8358b537a045ed846b963f57cd"
+    },
+    {
+      "arquivo": "canais-de-aquisicao.md",
+      "id": "canais-de-aquisicao",
+      "titulo": "Canais de aquisição",
+      "versao": 1,
+      "vigenteDesde": "2026-12-27",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "3bd2a40f84687306f80f4ecc372317171ae59360146608ea7dc6b73df0f55bc2"
     }
   ]
 }
