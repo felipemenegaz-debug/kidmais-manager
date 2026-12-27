@@ -123,7 +123,7 @@ Para a **declaração completa**, juntar: os dados encontrados; a origem (quem c
 
 ### 6.5 Informação sobre compartilhamento
 
-Enviar a relação de prestadores do Aviso vigente, com a versão, e dizer quais se aplicam ao caso. Hoje: Render (hospedagem); Asaas (cobrança da assinatura); Resend (e-mails transacionais); Meta/WhatsApp (mensageria e códigos de verificação); OpenAI (**só** geração de convites com IA); ViaCEP (CEP). Google Gemini e DeepSeek **não** estão habilitados. A IA no atendimento pelo WhatsApp **não** está habilitada para nenhuma empresa. Informar também a situação das transferências internacionais (tabela do Aviso).
+Enviar a relação de prestadores do Aviso vigente, com a versão, e dizer quais se aplicam ao caso. Hoje: Render (hospedagem); Asaas (cobrança da assinatura e, nos buffets que conectam a própria conta, Pix das parcelas das festas); Resend (e-mails transacionais); Meta/WhatsApp (mensageria e códigos de verificação); OpenAI (**só** geração de convites com IA); ViaCEP (CEP). Google Gemini e DeepSeek **não** estão habilitados. A IA no atendimento pelo WhatsApp **não** está habilitada para nenhuma empresa. Informar também a situação das transferências internacionais (tabela do Aviso).
 
 ### 6.6 Revogação de consentimento e oposição
 
