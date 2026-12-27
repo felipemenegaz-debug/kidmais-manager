@@ -5,6 +5,7 @@ import { codigoDoTexto } from '@/lib/equipe-app/codigo';
 import { idadeEm } from '@/lib/equipe-app/idade';
 import { MSG_MENOR_DE_16 } from '@/lib/equipe-app/textos';
 import e from './AppEquipe.module.css';
+import { CampoData } from './CampoData';
 import { Campo, Topo } from './pecas';
 
 /** Cadastro pelo aplicativo (M02-F5b): a pessoa usa o código do buffet e manda o pedido. A entrada continua pelo link pessoal, depois da aprovação. */
@@ -53,7 +54,7 @@ export function PedirCadastro({ codigo, hoje, privacidadeVersao, aoVoltar }: { c
     <main className={e.corpo}><form className={e.card} onSubmit={enviar}>
       <Campo nome="Nome completo" autoComplete="name" {...campo('nome')} />
       <Campo nome="Celular com WhatsApp, com DDD" type="tel" autoComplete="tel" {...campo('telefone')} />
-      <Campo nome="Data de nascimento" type="date" min="1900-01-01" max={hoje} autoComplete="bday" {...campo('nascimento')} />
+      <CampoData nome="Data de nascimento" id="nascimento" autoComplete="bday" hoje={hoje} valor={f.nascimento} aoMudar={v => { setF(x => ({ ...x, nascimento: v })); setErro(''); }} />
       <Campo nome="O que você faz (separe por vírgula)" placeholder="Monitor, garçom" autoComplete="off" {...campo('funcoes')} />
       {pequena && <p className={e.erro} role="alert">{MSG_MENOR_DE_16}</p>}
       <p className={e.nota}>O buffet vê seu nome, seu celular, o que você faz e se você tem menos de 18 anos. Se ele recusar, seus dados são apagados do pedido. Enquanto ele não responde, o pedido fica guardado. Desistiu? Peça ao buffet para recusar.</p>
