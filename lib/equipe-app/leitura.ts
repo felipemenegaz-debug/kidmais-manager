@@ -1,11 +1,11 @@
-import { withTransaction } from '../db/postgres';
+import { withTransacaoLeitura, withTransaction } from '../db/postgres';
 import type { DbExecutor } from '../db/contracts';
 import { exigir } from '../festas/domain';
 import { localSaoPaulo, mudancas, refDoSnapshot } from '../equipe/domain';
 import { COLUNAS_VAGA, nomeDe, nomesDasUnidades, refDaVaga, schemaInstalado, type VagaLinha } from '../equipe/service';
 import { convitesInstalados } from '../equipe/convites';
 import { hashTermos, termosDaVaga } from '../equipe/convites-dominio';
-import { grupoDaOferta, grupoNoInstante } from '../equipe/convites-chamada';
+import { grupoDaOferta, grupoNoInstante, vagaLivre } from '../equipe/convites-chamada';
 import { menorNoTurnoNoturno } from '../equipe/menor-noturno';
 import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { exclusaoInstalada } from './exclusao';
@@ -28,8 +28,12 @@ export type FestaDoApp = Turno & {
   id: string; buffet: string; funcao: string; tarefas: string; local: { estabelecimento: string | null; salao: string | null };
   valorCentavos: number | null; compensacaoCentavos: number | null;
 };
-/** `cheia` (B2b-3): convite de chamada com as vagas iguais já preenchidas; aceitar leva à lista de espera. */
-export type ConviteDoApp = FestaDoApp & { prazo: string; cheia?: true };
+/**
+ * `cheia` (B2b-3): convite de chamada com as vagas iguais já preenchidas; aceitar leva à lista de espera. `menorNoturno`: 16 ou
+ * 17 anos num turno da noite, pela regra do detalhe do convite (a âncora ou a vaga livre que a pessoa ocuparia); não pode aceitar
+ * nem entrar na espera, então nunca vem com `cheia` (r2 a r7 do Astra, P3).
+ */
+export type ConviteDoApp = FestaDoApp & { prazo: string; cheia?: true; menorNoturno?: true };
 export type EscalaDoApp = FestaDoApp & { mudou: boolean };
 
 type Linha = VagaLinha & { linha_id: string; empresa_id: string; buffet: string; valor: number | null; compensacao: number | null;
@@ -96,10 +100,19 @@ async function convites(tx: DbExecutor, s: SessaoApp): Promise<{ abertos: Convit
   // Mesmas conferências do convite pelo link: remarcada ou com termos diferentes, o convite já não vale e não aparece.
   const termosValem = linhas.filter(l => !remarcada(l) && hashTermos(termosDaVaga(l, l.valor, l.compensacao)) === l.termos_hash);
   const situacao = await situacaoDasChamadas(tx, termosValem.filter(l => l.chamada));
-  const valem = termosValem.filter(l => situacao.get(l.linha_id) !== 'encerrado');
+  const valem = termosValem.filter(l => situacao.get(l.linha_id)?.s !== 'encerrado');
+  // Menor no turno da noite, pela regra do detalhe: a vaga do convite ou, na chamada com vaga livre, a que a pessoa ocuparia.
+  const menores = new Set<string>();
+  for (const l of valem.filter(x => x.estado === 'ABERTA')) {
+    const sit = situacao.get(l.linha_id), outra = sit?.s === 'livre' && sit.vaga && sit.vaga !== l.id ? [sit.vaga] : [];
+    for (const vagaId of [l.id, ...outra]) {
+      if (await menorNoTurnoNoturno(tx, { empresaId: l.empresa_id, prestadorId: l.prestador_id, vagaId })) { menores.add(l.linha_id); break; }
+    }
+  }
   const unidades = await unidadesDe(tx, valem);
   const lista = (estado: 'ABERTA' | 'ESPERA'): ConviteDoApp[] => valem.filter(l => l.estado === estado)
-    .map(l => ({ ...saida(l, unidades), prazo: localSaoPaulo(new Date(l.prazo)), ...(situacao.get(l.linha_id) === 'cheia' ? { cheia: true as const } : {}) }));
+    .map(l => ({ ...saida(l, unidades), prazo: localSaoPaulo(new Date(l.prazo)),
+      ...(menores.has(l.linha_id) ? { menorNoturno: true as const } : situacao.get(l.linha_id)?.s === 'cheia' ? { cheia: true as const } : {}) }));
   return { abertos: lista('ABERTA'), espera: lista('ESPERA') };
 }
 
@@ -113,11 +126,12 @@ type LinhaDeConvite = Linha & { prazo: Date; termos_hash: string; estado: 'ABERT
  * e reaberturas vêm de uma instrução só com as vagas, no mesmo instantâneo (grupoNoInstante; r6 do Astra, P2). A pessoa que aparece como titular no grupo nesse instantâneo também
  * sai, mesmo que a escala tenha chegado depois da leitura da lista (r3 do Astra, P2): nunca vira um aviso de espera falso. A âncora
  * fora do grupo nesse instantâneo (encerrada ou remarcada depois da leitura da lista) também sai: o link já encerra o convite (r4 e
- * r5 do Astra, P2). Menor no turno da noite nunca recebe `cheia`: não pode entrar na espera. Uma consulta por festa e função com convite de chamada. A lista
+ * r5 do Astra, P2). Uma consulta por festa e função com convite de chamada. A lista
  * só mostra; quem decide é a resposta do convite, com as vagas travadas.
  */
-async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[]): Promise<Map<string, 'encerrado' | 'cheia' | 'livre'>> {
-  const r = new Map<string, 'encerrado' | 'cheia' | 'livre'>();
+type Situacao = { s: 'encerrado' | 'cheia' } | { s: 'livre'; vaga: string | null };
+async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[]): Promise<Map<string, Situacao>> {
+  const r = new Map<string, Situacao>();
   const grupos = new Map<string, LinhaDeConvite[]>();
   for (const l of linhas) { const k = `${l.empresa_id}|${l.festa_id}|${l.funcao}`; grupos.set(k, [...(grupos.get(k) ?? []), l]); }
   for (const doGrupo of grupos.values()) {
@@ -127,11 +141,9 @@ async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[]): Pr
     for (const l of doGrupo) {
       const grupo = grupoDaOferta(vagas, ref, { vaga_id: l.id, termos_hash: l.termos_hash, valor_centavos: l.valor, compensacao_centavos: l.compensacao });
       const ids = new Set(grupo.map(v => v.id));
-      if (!ids.has(l.id) || (l.designadas ?? []).some(id => ids.has(id)) || grupo.some(v => titulares.get(v.id) === l.prestador_id)) { r.set(l.linha_id, 'encerrado'); continue; }
+      if (!ids.has(l.id) || (l.designadas ?? []).some(id => ids.has(id)) || grupo.some(v => titulares.get(v.id) === l.prestador_id)) { r.set(l.linha_id, { s: 'encerrado' }); continue; }
       const guardadas = reabertas.filter(x => x.id !== l.linha_id && ids.has(x.vaga_id)).length;
-      const cheia = grupo.filter(v => !titulares.has(v.id)).length - guardadas <= 0;
-      // Menor no turno da noite não entra na espera: o convite fica para responder (recusar), sem a promessa (r2 a r6 do Astra, P3).
-      r.set(l.linha_id, cheia && !(await menorNoTurnoNoturno(tx, { empresaId: l.empresa_id, prestadorId: l.prestador_id, vagaId: l.id })) ? 'cheia' : 'livre');
+      r.set(l.linha_id, grupo.filter(v => !titulares.has(v.id)).length - guardadas > 0 ? { s: 'livre', vaga: vagaLivre(grupo, titulares, l.id)?.id ?? null } : { s: 'cheia' });
     }
   }
   return r;
@@ -148,8 +160,14 @@ async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promi
   return linhas.map(l => ({ ...saida(l, unidades), mudou: remarcada(l) }));
 }
 
+/**
+ * Os convites saem de uma transação só de leitura (REPEATABLE READ READ ONLY), depois da que renova a sessão: todas as consultas
+ * da lista (ofertas, vagas, titulares, reaberturas, idade) veem o mesmo instante, e nenhuma combinação de leituras de instantes
+ * diferentes vira um aviso de espera que não existiu (B2b-3, r3 a r7 do Astra, P2). A sessão e o vínculo são relidos nesse
+ * instante pela própria consulta (ABERTO_NA_SESSAO): encerrados no meio, a lista vem vazia.
+ */
 export async function consultarApp(token: string | null) {
-  return withTransaction(async tx => {
+  const { r, s, comConvites } = await withTransaction(async tx => {
     const s = await exigirSessaoApp(tx, token, { renovar: true });
     const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string; responsavel_nome: string | null; termos_versao: string; inteira: boolean; hoje: string }>(
       `SELECT q.nome,CASE WHEN c.inteira THEN q.email END AS email,CASE WHEN c.inteira THEN q.telefone END AS telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento,
@@ -165,18 +183,23 @@ export async function consultarApp(token: string | null) {
     // Com só parte dos buffets, o nome é o do cadastro que este aparelho já abre, nunca o da conta.
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
     const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
-    const ofertas = comConvites ? await convites(tx, s) : { abertos: [], espera: [] };
     const comEndereco = await cadastroAppInstalado(tx), endereco = comEndereco && p.inteira ? await lerEndereco(tx, s.pessoaId) : null;
-    return {
+    const r = {
       renovadaAte: s.renovadaAte,
       dados: {
         hoje: p.hoje, primeiroNome: primeiroNome(nome),
         pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(await exclusaoInstalada(tx) ? { podeExcluir: p.inteira } : {}), ...(comEndereco ? { comEndereco: true as const, endereco, contatoAutorizado: TERMOS_COM_CONTATO.includes(p.termos_versao) } : {}), ...(p.termos_versao === TERMOS_APP_VERSAO ? {} : { aceiteNovo: true as const }) },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         comHistorico: comEquipe && await historicoInstalado(tx),
-        convites: ofertas.abertos, espera: ofertas.espera, agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
+        convites: [] as ConviteDoApp[], espera: [] as ConviteDoApp[], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
       },
     };
+    return { r, s, comConvites };
   });
+  if (comConvites) {
+    const ofertas = await withTransacaoLeitura(tx => convites(tx, s));
+    r.dados.convites = ofertas.abertos; r.dados.espera = ofertas.espera;
+  }
+  return r;
 }
 export type DadosDoApp = Awaited<ReturnType<typeof consultarApp>>['dados'];

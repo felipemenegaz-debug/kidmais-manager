@@ -71,7 +71,7 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     const cv = usar<Conv>("lib/equipe/convites.ts"), pub = usar<Pub>("lib/equipe/convites-publico.ts"), eq = usar<Eq>("lib/equipe/service.ts");
     const planos = usar<Planos>("lib/assinatura/limites-usuarios.ts"), conta = usar<Conta>("lib/equipe-app/conta.ts"), painel = usar<Painel>("lib/equipe-app/painel.ts");
     const app = usar<App>("lib/equipe-app/convite.ts"), noite = usar<Noite>("lib/equipe/menor-noturno.ts");
-    const leitura = usar<{ consultarApp(token: string): Promise<{ dados: { convites: Array<{ id: string; cheia?: true }>; espera: Array<{ id: string }> } }> }>("lib/equipe-app/leitura.ts");
+    const leitura = usar<{ consultarApp(token: string): Promise<{ dados: { convites: Array<{ id: string; cheia?: true; menorNoturno?: true }>; espera: Array<{ id: string }> } }> }>("lib/equipe-app/leitura.ts");
     const { versaoVigente } = usar<{ versaoVigente(d: string): { versao: string } }>("lib/cadastro/documentos-legais.ts"), { TERMOS_APP_VERSAO } = usar<{ TERMOS_APP_VERSAO: string }>("lib/equipe-app/textos.ts");
     const emTx = porTransacao(c3);
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
@@ -645,7 +645,12 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     // A Bia pelo app na chamada da noite: também não entra na espera. Na lista, o convite fica para responder sem a promessa de
     // espera (r2 a r6 do Astra, P3), mesmo com as vagas da noite cheias para os adultos.
     const listaDo = async (token: string) => (await naTela(c1, () => leitura.consultarApp(token))).dados;
-    assert.deepEqual((await listaDo(tokenBia)).convites.filter((c) => c.id === doConvite(chNoite, bia).ofertaId).map((c) => c.cheia ?? false), [false], "menor no turno da noite: sem promessa de espera");
+    {
+      // r7 do Astra (P3): o convite traz menorNoturno, como o detalhe; conta em "para responder" e não em "com espera".
+      const daBia = (await listaDo(tokenBia)).convites;
+      assert.deepEqual(daBia.filter((c) => c.id === doConvite(chNoite, bia).ofertaId).map((c) => [c.cheia ?? false, c.menorNoturno ?? false]), [[false, true]], "menor no turno da noite: sem promessa de espera");
+      assert.equal(daBia.filter((c) => c.id === doConvite(chNoite, bia).ofertaId && c.cheia).length, 0, "não conta em com espera");
+    }
     const antesAppNoite = await foto(vNG);
     assert.deepEqual(await peloApp({ acao: "aceitar", ofertaId: doConvite(chNoite, bia).ofertaId, termos: vistoBiaNoite.termos }, tokenBia),
       { situacao: "INDISPONIVEL", mensagem: noite.MSG_MENOR_NOTURNO_PESSOA, menorNoturno: true });
@@ -799,6 +804,24 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.deepEqual(durante.convites.filter((c) => c.id === oRita && c.cheia), [], "vaga encerrada durante a leitura: sem aviso de espera");
       assert.ok((await um("SELECT encerrada_em FROM festa_vagas WHERE id = $1::uuid", [vw])).encerrada_em, "a vaga foi encerrada");
       assert.ok(!(await listaDo(tokenRita)).convites.some((c) => c.id === oRita), "depois: fora da lista");
+    }
+    // B2b-3, r7 do Astra (P2): no meio da leitura da lista (logo depois da consulta das ofertas), o Xavi recusa pelo link e a Yara
+    // aceita a única vaga. A lista do Xavi é de um instante só: o convite aberto sem aviso de espera, nunca aberto e cheio.
+    {
+      const xavi = await prestador("Xavi Adulto Sintético"), yara = await prestador("Yara Adulta Sintética");
+      const tokenXavi = await contaDoApp(xavi, "Xavi Adulto Sintético", "1986-03-03");
+      const fX = await festaFormal(A);
+      const vx = await novaVaga(fX, "09:00", "13:00");
+      const chX = await chamar(fX, vx, [xavi, yara]), oXavi = doConvite(chX, xavi).ofertaId;
+      const segX = doConvite(chX, xavi).segredo!, segY = doConvite(chX, yara).segredo!;
+      const termosX = (await publico({ acao: "ver", segredo: segX })).termos, termosY = (await publico({ acao: "ver", segredo: segY })).termos;
+      const mexer = async () => {
+        assert.equal((await naTela(c3, () => pub.responderConvitePublico({ acao: "recusar", segredo: segX, termos: termosX }))).situacao, "RECUSADA");
+        assert.equal((await naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: segY, termos: termosY }))).situacao, "ACEITA");
+      };
+      const durante = await noMeio(/AS designadas/, mexer, () => listaDo(tokenXavi));
+      assert.deepEqual(durante.convites.filter((c) => c.id === oXavi).map((c) => c.cheia ?? false), [false], "recusa e aceite durante a leitura: sem aviso de espera");
+      assert.deepEqual((await listaDo(tokenXavi)).convites.filter((c) => c.id === oXavi), [], "depois: o convite recusado sai");
     }
     // B2b-3, r6 do Astra (P2): no meio da leitura da lista da Ugo, o buffet cria outra vaga igual e a Vera aceita a âncora. Sempre
     // houve uma vaga livre: o convite da Ugo fica sem aviso de espera. O ponto é logo depois da leitura das vagas do grupo (a
