@@ -181,7 +181,7 @@ test('grupo B (22/10): contratante PF/PJ, teste por documento, Fundador com rese
     assert.match(privacidade, /nome civil e CPF \(pessoa física, que contrata em nome próprio\)/);
     assert.ok(DOCUMENTOS.PRIVACIDADE.secoes.some((x) => x.id === 'cpf'), '/privacidade#cpf');
     assert.match(privacidade, /O mascaramento não é anonimização/);
-    assert.match(privacidade, /Asaas \| Asaas Gestão Financeira Instituição de Pagamento S\.A\. \(Brasil\) \| Cobrança da assinatura e pagamentos \| Nome civil e CPF \(pessoa física\) ou razão social e CNPJ/);
+    assert.match(privacidade, /Asaas \| Asaas Gestão Financeira Instituição de Pagamento S\.A\. \(Brasil\) \| Cobrança da assinatura \| Nome civil e CPF \(pessoa física\) ou razão social e CNPJ/);
     assert.match(privacidade, /registros de continuidade CPF → CNPJ \| Durante o contrato/);
 });
 
