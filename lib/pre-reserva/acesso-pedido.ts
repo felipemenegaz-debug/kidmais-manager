@@ -138,7 +138,7 @@ export async function iniciarEntradaMeuPedido(tx: DbExecutor, empresaId: string,
     id = desafio.validacaoId;
     vinculo = entrega;
   } catch (error) {
-    if (!isIdentityServiceError(error) || !['CLIENTE_NAO_ENCONTRADO', 'CANAL_INDISPONIVEL', 'FALHA_ENVIO_OTP', 'LIMITE_ENVIOS_OTP'].includes(error.code)) throw error;
+    if (!isIdentityServiceError(error) || !['CLIENTE_NAO_ENCONTRADO', 'CANAL_INDISPONIVEL', 'FALHA_ENVIO_OTP', 'LIMITE_ENVIOS_OTP', 'VALIDACAO_NAO_PENDENTE'].includes(error.code)) throw error;
   }
   // Não consulta se há pedidos. O ticket fictício tem o mesmo formato e a mesma expiração do real.
   return { desafio: selarToken(pepper, 'desafio', { empresaId, id, expiraEm, ...vinculo }), expiraEm: new Date(expiraEm) };

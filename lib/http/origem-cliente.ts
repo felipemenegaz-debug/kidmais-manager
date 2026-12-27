@@ -107,10 +107,13 @@ export function origemConfiavel(request: Cabecalhos, env: Ambiente = ambienteDaO
 export function chaveDaOrigem(ip: string): string {
     if (isIP(ip) !== 6)
         return ip;
-    const [esquerda, direita = ''] = ip.split('::');
+    // Final em IPv4 decimal (2600::a:b:1.2.3.4) vale dois grupos: sem converter, a mesma rede teria duas chaves.
+    const hexa = ip.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) =>
+        `${(Number(a) * 256 + Number(b)).toString(16)}:${(Number(c) * 256 + Number(d)).toString(16)}`);
+    const [esquerda, direita = ''] = hexa.split('::');
     const a = esquerda ? esquerda.split(':') : [];
     const b = direita ? direita.split(':') : [];
-    const grupos = ip.includes('::') ? [...a, ...Array(8 - a.length - b.length).fill('0'), ...b] : a;
+    const grupos = hexa.includes('::') ? [...a, ...Array(8 - a.length - b.length).fill('0'), ...b] : a;
     return `${grupos.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(':')}::/64`;
 }
 

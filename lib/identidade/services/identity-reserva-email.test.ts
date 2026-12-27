@@ -76,11 +76,35 @@ function montar(opcoes: {
         maxEnvios: input.maxEnvios,
         ultimoEnvioEm: null,
         codigoExpiraEm: input.codigoExpiraEm,
-        criadoEm: agora.toISOString(),
+        criadoEm: input.criadoEm ?? agora.toISOString(),
       };
       validacoes.set(id, registro);
       return { ...registro };
     },
+    comTravaDoCliente: async (_clienteId: string, work: any) => work(undefined),
+    ehCodigoCorrente: async () => true,
+    usoDeCodigosDoCliente: async (clienteId: string) => {
+      const emissoes = new Map<string, number>();
+      for (const v of validacoes.values()) if (v.clienteId === clienteId) emissoes.set(v.criadoEm + v.finalidade, Math.max(emissoes.get(v.criadoEm + v.finalidade) ?? 0, v.tentativas));
+      return { hora: emissoes.size, dia: emissoes.size, erros: [...emissoes.values()].reduce((a, b) => a + b, 0) };
+    },
+    abrirDesafio: async (input: any, limites: any): Promise<any> => {
+      const pendentes = [...validacoes.values()].filter((v) => v.clienteId === input.clienteId && v.finalidade === input.finalidade && v.status === "PENDENTE");
+      if (pendentes.some((v) => !v.ultimoEnvioEm)) return "ENVIANDO";
+      const uso = await repos.usoDeCodigosDoCliente(input.clienteId);
+      if (uso.hora >= limites.porHora || uso.erros >= limites.errosPorDia) return "LIMITE";
+      for (const v of pendentes) v.status = "CANCELADA";
+      return repos.criarDesafioIdentidade(input);
+    },
+    trocarDesafio: async (origemId: string, input: any): Promise<any> => {
+      const origem = validacoes.get(origemId);
+      if (!origem || origem.status !== "PENDENTE" || origem.envios >= origem.maxEnvios) return null;
+      const { finalidade, tentativas, envios, maxTentativas, maxEnvios, criadoEm } = origem;
+      Object.assign(origem, { status: "CANCELADA", envios: envios + 1 });
+      return repos.criarDesafioIdentidade({ ...input, finalidade, tentativas, envios, maxTentativas, maxEnvios, criadoEm });
+    },
+    desfazerTroca: async (troca: any): Promise<any> =>
+      ((await repos.cancelarValidacaoPendente(troca.novoId)) ? repos.reabrirValidacaoCancelada(troca.origemId) : null),
     registrarEnvioOtp: async (id: string) => {
       const v = validacoes.get(id);
       if (opcoes.falharRegistro || !v || v.status !== "PENDENTE" || v.envios >= v.maxEnvios) return null;

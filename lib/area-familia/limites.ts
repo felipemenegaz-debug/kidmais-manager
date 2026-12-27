@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { isPostgresError } from "../db/errors.ts";
 import { criarLimitador, SEM_ORIGEM_FATOR } from "../http/limite-publico.ts";
+import { chaveDaOrigem } from "../http/origem-cliente.ts";
 
 /**
  * Limites no banco (123, tabela limites_contadores): contam entre réplicas e sobrevivem a reinício. Janela fixa.
@@ -56,7 +57,7 @@ export async function consumirLimiteDaSessao(conexao: DbExecutor, regra: RegraLi
 }
 
 /**
- * Conta uma tentativa. Devolve null (segue) ou os segundos até liberar. Sem origem confiável, conta pelo `escopo`
+ * Conta uma tentativa. Devolve null (segue) ou os segundos até liberar. IPv6 conta pela rede /64. Sem origem confiável, conta pelo `escopo`
  * (empresa ou rota) com teto SEM_ORIGEM_FATOR vezes maior, como o limitador público: nunca o limite de um IP para todos.
  */
 export async function consumirLimite(
@@ -66,7 +67,7 @@ export async function consumirLimite(
   escopo: string,
   pepper: string,
 ): Promise<number | null> {
-  const sujeito = origem ? `ip:${origem}` : `sem-origem:${escopo}`;
+  const sujeito = origem ? `ip:${chaveDaOrigem(origem)}` : `sem-origem:${escopo}`;
   const limite = origem ? regra.limite : regra.limite * SEM_ORIGEM_FATOR;
   try {
     const { rows } = await conexao.query<{ usados: number; espera: number }>(

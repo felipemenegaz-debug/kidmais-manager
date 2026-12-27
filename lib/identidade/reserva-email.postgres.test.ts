@@ -4,11 +4,10 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 import {
-  ambienteAssinatura, carregar, catalogoNativo, cenario, congelarEAssinarKidmais, cpfValido, dia, executor, id, poolNaTransacao,
+  ambienteAssinatura, carregar, catalogoNativo, cenario, congelarEAssinarKidmais, cpfValido, dia, executor, id, poolDescartavel, poolNaTransacao,
   type Cenario,
 } from "../../scripts/integracao-importados-test-support.ts";
 import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
-import type { DbExecutor } from "../db/contracts.ts";
 
 /**
  * Reserva por e-mail do código OTP (12/11/2026, LOCAL) no PostgreSQL DESCARTÁVEL, modelo 112 (sem migration nova: CANCELADA
@@ -19,9 +18,9 @@ import type { DbExecutor } from "../db/contracts.ts";
  *  3. envios esgotados: LIMITE_ENVIOS_OTP sem efeito no banco;
  *  4. falha do e-mail: o WhatsApp é REABERTO (pendente_check vale) e o código atrasado confirma (P2);
  *  5. reabrirValidacaoCancelada recusa expirado, confirmado e o que não está CANCELADA;
- *  6. corrida REAL entre duas conexões: dois cliques no botão → um vence, o outro VALIDACAO_NAO_PENDENTE;
- *  7. corrida REAL: clique durante a reabertura (e-mail falhou na outra conexão) → o segundo clique espera e segue sobre o
- *     desafio reaberto; no fim há um só desafio PENDENTE;
+ *  6. corrida REAL entre conexões: dois cliques no botão → um vence, o outro VALIDACAO_NAO_PENDENTE;
+ *  7. corrida REAL: clique durante o envio do e-mail é recusado; depois da falha, segue sobre o desafio reaberto; no fim há
+ *     um só desafio PENDENTE;
  *  8. contrato com a trava desligada: EMAIL → CANAL_INDISPONIVEL 400 (P3), WhatsApp segue.
  * Nenhum envio real: o emissor é injetado. Os testes 1–5 e 8 terminam em ROLLBACK; 6–7 gravam (precisam de duas conexões)
  * no banco de trabalho, que o check:v1:postgres recria a cada suíte.
@@ -84,7 +83,7 @@ async function linhas(db: Client, cpf: string) {
   return (await db.query<Linha>(
     `SELECT v.id::text AS id, v.canal, v.status, v.tentativas, v.envios, v.max_tentativas, v.max_envios
        FROM validacoes_identidade_cliente v JOIN clientes c ON c.id = v.cliente_id
-      WHERE c.cpf = $1 ORDER BY v.criado_em, v.canal DESC`, [cpf])).rows;
+      WHERE c.cpf = $1 ORDER BY v.criado_em, v.canal DESC, v.status`, [cpf])).rows;
 }
 
 test.before(async () => {
@@ -104,7 +103,7 @@ test("1. reserva automática: WhatsApp falha no envio → CANCELADA; e-mail PEND
     assert.equal(d.canal, "EMAIL");
     assert.equal(d.reserva, "FALHA_WHATSAPP");
     assert.deepEqual((await linhas(a, cpf)).map((l) => [l.canal, l.status, l.tentativas, l.envios]),
-      [["WHATSAPP", "CANCELADA", 0, 0], ["EMAIL", "PENDENTE", 0, 1]]);
+      [["WHATSAPP", "CANCELADA", 0, 1], ["EMAIL", "PENDENTE", 0, 1]]);
     assert.deepEqual(enviados.map((e) => e.canal), ["EMAIL"]);
     const prova = await s.confirmarCodigo({ validacaoId: d.validacaoId, codigo: enviados[0].codigo }, db);
     assert.ok(prova.provaToken);
@@ -129,7 +128,7 @@ test("2. botão: e-mail herda tentativas e envios (P1); 4 erros no WhatsApp deix
     const e = await s.receberCodigoPorEmail(d.validacaoId, db);
     assert.equal(e.canal, "EMAIL");
     assert.deepEqual((await linhas(a, cpf)).map((l) => [l.canal, l.status, l.tentativas, l.envios, l.max_tentativas, l.max_envios]),
-      [["WHATSAPP", "CANCELADA", 4, 1, 5, 3], ["EMAIL", "PENDENTE", 4, 2, 5, 3]]);
+      [["WHATSAPP", "CANCELADA", 4, 2, 5, 3], ["EMAIL", "PENDENTE", 4, 2, 5, 3]]);
     // O código antigo (WhatsApp) não vale mais.
     await recusa(() => s.confirmarCodigo({ validacaoId: d.validacaoId, codigo: enviados[0].codigo }, db), "VALIDACAO_NAO_PENDENTE");
     // Um erro no e-mail atinge o máximo herdado: BLOQUEADA (tentativas_check: 5 <= 5).
@@ -168,12 +167,12 @@ test("4. falha do e-mail no botão: WhatsApp REABERTO (pendente_check) e o códi
     const db = executor(a);
     const d = await s.iniciarDesafio({ cpf, canal: "WHATSAPP", escopo: escopo(c) }, db);
     await assert.rejects(s.receberCodigoPorEmail(d.validacaoId, db), (e: unknown) => (e as { code?: string }).code === "FALHA_ENVIO_OTP");
-    assert.deepEqual((await linhas(a, cpf)).map((l) => [l.canal, l.status, l.envios]), [["WHATSAPP", "PENDENTE", 1], ["EMAIL", "CANCELADA", 1]]);
-    // O cliente pode tentar o e-mail de novo (herda 1 envio do WhatsApp; o cancelado do e-mail não conta).
+    assert.deepEqual((await linhas(a, cpf)).map((l) => [l.canal, l.status, l.envios]), [["WHATSAPP", "PENDENTE", 2], ["EMAIL", "CANCELADA", 1]]);
+    // O cliente pode tentar o e-mail de novo (o e-mail que falhou pode ter saído: o envio dele fica gasto).
     emailFora = false;
     await a.query("SAVEPOINT de_novo");
     const e = await s.receberCodigoPorEmail(d.validacaoId, db);
-    assert.deepEqual((await linhas(a, cpf)).filter((l) => l.status === "PENDENTE").map((l) => [l.id === e.validacaoId, l.envios]), [[true, 2]]);
+    assert.deepEqual((await linhas(a, cpf)).filter((l) => l.status === "PENDENTE").map((l) => [l.id === e.validacaoId, l.envios]), [[true, 3]]);
     await a.query("ROLLBACK TO SAVEPOINT de_novo");
     // Ou confirmar o código do WhatsApp que chegou atrasado.
     assert.ok((await s.confirmarCodigo({ validacaoId: d.validacaoId, codigo: enviados[0].codigo }, db)).provaToken);
@@ -221,62 +220,55 @@ async function gravado(enviados: Envio[]) {
   try {
     const c = await cenario(a, 0);
     const cpf = await clientePf(a, c);
-    const d = await servico(enviados, nunca).iniciarDesafio({ cpf, canal: "WHATSAPP", escopo: escopo(c) }, executor(a));
     await a.query("COMMIT");
+    const d = await servico(enviados, nunca).iniciarDesafio({ cpf, canal: "WHATSAPP", escopo: escopo(c) });
     return { cpf, validacaoId: d.validacaoId };
   } catch (e) { await a.query("ROLLBACK"); throw e; }
 }
-const pidDe = async (k: Client) => Number((await k.query<{ p: number }>("SELECT pg_backend_pid() AS p")).rows[0].p);
-async function esperarBloqueio(obs: Client, pid: number, por: number) {
-  for (let i = 0; i < 100; i++) {
-    const r = await obs.query<{ ok: boolean }>("SELECT $2::int = ANY(pg_blocking_pids($1::int)) AS ok", [pid, por]);
-    if (r.rows[0]?.ok) return true;
-    await new Promise((f) => setTimeout(f, 100));
-  }
-  return false;
-}
 
 test("6. corrida REAL: dois cliques no botão em conexões diferentes → um vence, o outro VALIDACAO_NAO_PENDENTE", { skip: !opt(), timeout: 300_000 }, async () => {
-  const enviados: Envio[] = [];
-  const { cpf, validacaoId } = await gravado(enviados);
-  const [s1, s2, obs] = await Promise.all([1, 2, 3].map(() => conectarDescartavel({ travar: false })));
+  const enviados: Envio[] = [], restaurar = poolDescartavel(() => conectarDescartavel({ travar: false }));
+  const dono = await conectarDescartavel({ travar: false });
   try {
-    const servicoCorrida = servico(enviados, nunca);
-    // Conexão 1: clique completo dentro de uma transação aberta (segura a linha do desafio do WhatsApp).
-    await s1.query("BEGIN");
-    const r1 = await servicoCorrida.receberCodigoPorEmail(validacaoId, executor(s1) as DbExecutor);
-    // Conexão 2: o mesmo clique lê o desafio ainda PENDENTE (antes do COMMIT) e espera na linha.
-    const p2 = servicoCorrida.receberCodigoPorEmail(validacaoId, executor(s2) as DbExecutor).then((r) => ({ r }), (e) => ({ e }));
-    assert.ok(await esperarBloqueio(obs, await pidDe(s2), await pidDe(s1)), "o segundo clique espera o primeiro");
-    await s1.query("COMMIT");
-    const r2 = await p2;
-    assert.ok("e" in r2, "o segundo clique perde");
-    assert.equal((r2.e as { code?: string }).code, "VALIDACAO_NAO_PENDENTE");
-    assert.equal(r1.canal, "EMAIL");
-    assert.deepEqual((await linhas(a, cpf)).map((l) => [l.canal, l.status, l.envios]), [["WHATSAPP", "CANCELADA", 1], ["EMAIL", "PENDENTE", 2]]);
+    const { cpf, validacaoId } = await gravado(enviados);
+    // Os dois cliques leem o desafio PENDENTE e ficam presos na trava do cliente; só então ela é solta.
+    await dono.query("BEGIN");
+    await dono.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:codigo-identidade:' || (SELECT id::text FROM clientes WHERE cpf = $1), 0))", [cpf]);
+    const s = servico(enviados, nunca);
+    const cliques = Promise.allSettled([1, 2].map(() => s.receberCodigoPorEmail(validacaoId)));
+    for (let i = 0; ; i++) {
+      const r = await a.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'");
+      if (r.rows[0].n >= 2) break;
+      assert.ok(i < 100, "os dois cliques esperam a trava");
+      await new Promise((f) => setTimeout(f, 100));
+    }
+    await dono.query("COMMIT");
+    const r = await cliques;
+    const perdeu = r.filter((x) => x.status === "rejected");
+    assert.equal(perdeu.length, 1);
+    assert.equal(((perdeu[0] as PromiseRejectedResult).reason as { code?: string }).code, "VALIDACAO_NAO_PENDENTE");
+    assert.deepEqual((await linhas(a, cpf)).map((l) => [l.canal, l.status, l.envios]), [["WHATSAPP", "CANCELADA", 2], ["EMAIL", "PENDENTE", 2]]);
     assert.deepEqual(enviados.map((e) => e.canal), ["WHATSAPP", "EMAIL"], "um só e-mail enviado");
-  } finally { for (const k of [s1, s2, obs]) await k.end().catch(() => undefined); }
+  } finally { await dono.end().catch(() => undefined); restaurar(); }
 });
 
-test("7. corrida REAL: clique durante a reabertura (e-mail falhou na outra conexão) → segue sobre o desafio reaberto; um só PENDENTE", { skip: !opt(), timeout: 300_000 }, async () => {
-  const enviados: Envio[] = [];
-  const { cpf, validacaoId } = await gravado(enviados);
-  const [s1, s2, obs] = await Promise.all([1, 2, 3].map(() => conectarDescartavel({ travar: false })));
+test("7. corrida REAL: clique durante o envio do e-mail é recusado; depois da falha, segue sobre o desafio reaberto; um só PENDENTE", { skip: !opt(), timeout: 300_000 }, async () => {
+  const enviados: Envio[] = [], restaurar = poolDescartavel(() => conectarDescartavel({ travar: false }));
   try {
-    // Conexão 1: o e-mail falha; cancela, cria e descarta o desafio do e-mail e reabre o WhatsApp, sem COMMIT ainda.
-    await s1.query("BEGIN");
-    await assert.rejects(servico(enviados, (canal) => canal === "EMAIL").receberCodigoPorEmail(validacaoId, executor(s1) as DbExecutor),
-      (e: unknown) => (e as { code?: string }).code === "FALHA_ENVIO_OTP");
-    // Conexão 2: novo clique (e-mail de volta) espera a linha.
-    const p2 = servico(enviados, nunca).receberCodigoPorEmail(validacaoId, executor(s2) as DbExecutor).then((r) => ({ r }), (e) => ({ e }));
-    assert.ok(await esperarBloqueio(obs, await pidDe(s2), await pidDe(s1)), "o clique espera a reabertura");
-    await s1.query("COMMIT");
-    const r2 = await p2;
-    assert.ok("r" in r2, `o clique segue sobre o desafio reaberto: ${"e" in r2 ? (r2.e as { code?: string }).code : ""}`);
+    const { cpf, validacaoId } = await gravado(enviados);
+    const s = servico(enviados, nunca);
+    let durante: unknown;
+    const falha = servicos().criarIdentityService({
+      otpPepper: PEPPER, reservaEmail: true, reservaEmailEsperaMs: 1,
+      enviarOtp: async () => { durante = await s.receberCodigoPorEmail(validacaoId).catch((e) => e); throw new Error("e-mail sintético fora"); },
+    });
+    await assert.rejects(falha.receberCodigoPorEmail(validacaoId), (e: unknown) => (e as { code?: string }).code === "FALHA_ENVIO_OTP");
+    assert.equal((durante as { code?: string }).code, "VALIDACAO_NAO_PENDENTE");
+    const r = await s.receberCodigoPorEmail(validacaoId);
     const fim = await linhas(a, cpf);
-    assert.deepEqual(fim.filter((l) => l.status === "PENDENTE").map((l) => [l.id === r2.r.validacaoId, l.canal, l.envios]), [[true, "EMAIL", 2]]);
+    assert.deepEqual(fim.filter((l) => l.status === "PENDENTE").map((l) => [l.id === r.validacaoId, l.canal, l.envios]), [[true, "EMAIL", 3]]);
     assert.deepEqual(fim.map((l) => [l.canal, l.status]), [["WHATSAPP", "CANCELADA"], ["EMAIL", "CANCELADA"], ["EMAIL", "PENDENTE"]]);
-  } finally { for (const k of [s1, s2, obs]) await k.end().catch(() => undefined); }
+  } finally { restaurar(); }
 });
 
 // --- 8: contrato (P3) com a trava desligada, pelo serviço público real.
