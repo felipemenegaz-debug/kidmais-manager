@@ -14,12 +14,14 @@ const ARQUIVO_FIXTURE = "lib/equipe/equipe-fluxos-reais.postgres.test.ts";
 
 /**
  * Equipe da festa (M02-F1, rodada 1, prova 3) pelos FLUXOS REAIS no PostgreSQL DESCARTÁVEL (modelo 167), sem
- * session_replication_role em nenhuma parte: contrato histórico integrado pelo serviço real da importação (que cria a
+ * session_replication_role nos fluxos (exceção no fim desta lista): contrato histórico integrado pelo serviço real da importação (que cria a
  * Festa), remarcação pelos serviços reais (nova versão → editar festa → assinaturas Kidmais e cliente → aplicação),
  * cancelamento real (comandarFesta) e equipe pelo serviço real. Dados 100% sintéticos.
  *  - só a hora final mudando pede revisão e mostra o fim;
  *  - troca de salão na remarcação pede revisão e mostra o salão antes e depois, com data, início e fim;
- *  - cancelamento × edição da equipe em duas conexões, nas duas ordens (a segunda fica comprovadamente esperando).
+ *  - cancelamento × edição da equipe em duas conexões, nas duas ordens (a segunda fica comprovadamente esperando);
+ *  - remarcação aceita pelo cliente × remoção dos dados a pedido, nas duas ordens. Só aqui a fixture usa session_replication_role, e só
+ *    para envelhecer a festa já contratada: o serviço não formaliza festa no passado.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const HORA = { inicio: "10:00", fim: "22:00" };
@@ -33,6 +35,10 @@ type Eq = {
   consultarEquipeDaFesta(festaId: string, ctx: unknown): Promise<Equipe>;
   comandarEquipe(festaId: string, raw: unknown, ctx: unknown): Promise<R>;
   comandarPrestador(raw: unknown, ctx: unknown): Promise<R & { prestadorId: string }>;
+};
+type Rem = {
+  consultarRemocao(id: string, ctx: unknown): Promise<{ revisao: number; nomeFicaAte: string | null; impede: string | null }>;
+  removerDados(id: string, raw: unknown, ctx: unknown): Promise<R>;
 };
 type Festas = { comandarFesta(id: string, raw: unknown, ctx: unknown): Promise<R> };
 
@@ -85,7 +91,7 @@ async function contratada(c: Cenario, nativo: Awaited<ReturnType<typeof catalogo
   const fechamento = (await a.query<{ id: string }>(`SELECT fechamento_id::text id FROM contratos WHERE id = $1`, [r.contratoId])).rows[0].id;
   const festaId = (await a.query<{ id: string }>(`SELECT id::text FROM festas WHERE contrato_id = $1::uuid AND invalidada_em IS NULL`, [r.contratoId])).rows[0].id;
   const tx = executor(a);
-  const remarcar = async (motivo: string, destino: string, hora: { inicio: string; fim: string }, turnoDestino: string | null = null) => {
+  const prepararRemarcacao = async (motivo: string, destino: string, hora: { inicio: string; fim: string }, turnoDestino: string | null = null) => {
     const vigente = (await a.query<{ v: string }>(`SELECT versao_vigente_id::text v FROM contrato_fluxos WHERE contrato_id = $1`, [r.contratoId])).rows[0].v;
     await operar(vigente, { acao: "nova_versao", tipo: "NOVA_VERSAO", motivo, chaveCriacao: randomUUID() }, c.token, ctxOp(), c.empresa);
     const v2 = (await a.query<{ id: string }>(`SELECT versao_em_preparacao_id::text id FROM contrato_fluxos WHERE contrato_id = $1`, [r.contratoId])).rows[0].id;
@@ -97,11 +103,15 @@ async function contratada(c: Cenario, nativo: Awaited<ReturnType<typeof catalogo
       idadeAniversarianteEvento: 6, temaFesta: "Circo", buffetStatus: "PENDENTE", buffetSalgados: "", buffetBebidas: "", buffetDoces: "", buffetBolo: "", buffetOutros: "",
       observacoesEquipe: "Equipe reais" }, c.token, ctxOp(), c.empresa);
     await congelarEAssinarKidmais(a, operar, v2, c.empresa, c.token, nativo.tokenRepresentante);
+    return v2;
+  };
+  const remarcar = async (...x: Parameters<typeof prepararRemarcacao>) => {
+    const v2 = await prepararRemarcacao(...x);
     await assinarComoCliente(r.contratoId, cpf);
     await validarAgora(a);
     return v2;
   };
-  return { contrato: r.contratoId, fechamento, festaId, remarcar };
+  return { contrato: r.contratoId, fechamento, festaId, cpf, prepararRemarcacao, remarcar };
 }
 
 /** Cenário numa transação com os serviços apontados para ela e COMMIT real no fim (como a suíte da 094). */
@@ -277,6 +287,100 @@ test("prova 3: cancelamento real × edição da equipe em duas conexões, nas du
   } finally {
     g.__kidmaisPgPool = anterior;
     for (const cx of [t1, t2, obs]) await encerrarDescartavel(cx, false);
+  }
+});
+
+test("remoção dos dados a pedido × remarcação aceita pelo cliente em duas conexões, nas duas ordens: a empresa travada põe uma depois da outra", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!tem167) return t.skip("exige a 167");
+  const eq = carregar<Eq>("lib/equipe/service.ts");
+  const rem = carregar<Rem>("lib/equipe/remocao-dados.ts");
+  const { hashSnapshotContrato } = carregar<typeof import("../contratos/services/snapshot-core.ts")>("lib/contratos/services/snapshot-core.ts");
+  // Duas festas reais que já terminaram, cada uma com a sua pessoa escalada e uma remarcação para o futuro à espera do cliente.
+  const base = await comCommit(async () => {
+    const c = await cenario(a, 0);
+    const nativo = await catalogoNativo(a, c);
+    await modeloContrato(c);
+    await capacidades(c);
+    // Só a Gestão remove dados: a representante do cenário, com as mesmas capacidades da Festa.
+    const gestao = { ...c, token: nativo.tokenRepresentante, membership: nativo.representante.membershipId };
+    await capacidades(gestao);
+    const casos: Array<{ contrato: string; cpf: string; pessoa: string; nova: string }> = [];
+    for (const n of [170, 172]) {
+      const data = dia(n), passada = dia(-10);
+      const F = await contratada(c, nativo, data);
+      const versao = (await eq.consultarEquipeDaFesta(F.festaId, ctxDe(c))).versaoId;
+      const pessoa = (await eq.comandarPrestador({ acao: "criar", chave: randomUUID(), tipo: "PESSOA", nome: `Nia Remarcada ${n} Sintética`, telefone: "(61) 90000-7001", funcoes: ["Monitor"] }, ctxDe(c))).prestadorId;
+      const vaga = (await eq.comandarEquipe(F.festaId, { acao: "criar_vaga", chave: randomUUID(), versaoId: versao, funcao: "Monitor", data, horaInicio: HORA.inicio, horaFim: HORA.fim }, ctxDe(c)) as { vagaId: string }).vagaId;
+      await eq.comandarEquipe(F.festaId, { acao: "designar", chave: randomUUID(), versaoId: versao, vagaId: vaga, revisao: 1, prestadorId: pessoa }, ctxDe(c));
+      await a.query("SET LOCAL session_replication_role = replica");
+      const antes = (await a.query<{ s: { evento: R } }>("SELECT snapshot AS s FROM contrato_versoes WHERE id = $1::uuid", [versao])).rows[0].s;
+      const envelhecido = { ...antes, evento: { ...antes.evento, data: passada } };
+      await a.query("UPDATE contrato_versoes SET snapshot = $2::jsonb, snapshot_hash = $3 WHERE id = $1::uuid", [versao, JSON.stringify(envelhecido), hashSnapshotContrato(envelhecido as never)]);
+      await a.query("UPDATE festa_vagas SET inicio = inicio - $2::int * interval '1 day', fim = fim - $2::int * interval '1 day', ref_data = $3::date WHERE id = $1::uuid", [vaga, n + 10, passada]);
+      await a.query("UPDATE festa_designacoes SET inicio_vigencia = inicio_vigencia - interval '20 days' WHERE vaga_id = $1::uuid", [vaga]);
+      await a.query("SET LOCAL session_replication_role = origin");
+      const nova = await F.prepararRemarcacao("Família remarcou a festa", dia(n + 1), HORA, nativo.turno);
+      casos.push({ contrato: F.contrato, cpf: F.cpf, pessoa, nova });
+    }
+    return { gestao, casos };
+  });
+
+  const abertas: Client[] = [];
+  const abrir = async () => { const cx = await conectarDescartavel({ travar: false }); abertas.push(cx); return cx; };
+  const g = globalThis as { __kidmaisPgPool?: unknown };
+  const anterior = g.__kidmaisPgPool;
+  const restaurarAmbiente = ambienteAssinatura();
+  const tela = new AsyncLocalStorage<Client>();
+  let barreira: { conexao: Client; trecho: RegExp; chegou: ReturnType<typeof adiado>; seguir: ReturnType<typeof adiado> } | null = null;
+  // A segunda avisa quando pede a linha da empresa: só daí em diante faz sentido procurar o bloqueio.
+  let pediuEmpresa: { conexao: Client; aviso: ReturnType<typeof adiado> } | null = null;
+  const conexaoDa = (cx: Client) => ({ async query(sql: string, v?: unknown[]) {
+    if (pediuEmpresa?.conexao === cx && /FROM empresas WHERE id = \$1::uuid FOR (KEY SHARE|UPDATE)/.test(sql)) pediuEmpresa.aviso.liberar();
+    const r = await cx.query(sql, v);
+    if (barreira && barreira.conexao === cx && barreira.trecho.test(sql)) { const bb = barreira; barreira = null; bb.chegou.liberar(); await bb.seguir.p; }
+    return r;
+  }, release() {} });
+  const naTela = <T>(cx: Client, f: () => Promise<T>) => tela.run(cx, f);
+  const resultado = (p: Promise<unknown>) => p.then(() => "ok", (e: unknown) => `${(e as { status?: number }).status}:${(e as Error).message}`);
+  const { gestao, casos } = base;
+  try {
+    const t1 = await abrir(), t2 = await abrir(), obs = await abrir();
+    g.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? t1).query(sql, v), connect: async () => conexaoDa(tela.getStore() ?? t1) };
+    const pid1 = await pid(t1), pid2 = await pid(t2);
+    for (const [i, ordem] of (["remarcação primeiro", "remoção primeiro"] as const).entries()) {
+      const f = casos[i], remarca = ordem === "remarcação primeiro";
+      const { impede, ...visto } = await naTela(t1, () => rem.consultarRemocao(f.pessoa, ctxDe(gestao)));
+      assert.equal(impede, null, `${ordem}: com a festa terminada, a tela oferece a remoção`);
+      const aceitar = (cx: Client) => naTela(cx, () => assinarComoCliente(f.contrato, f.cpf));
+      const remover = (cx: Client) => naTela(cx, () => rem.removerDados(f.pessoa, { chave: randomUUID(), ...visto }, ctxDe(gestao)));
+      // A primeira para já no ponto decisivo: a versão nova gravada sem commit, ou o cadastro preso antes da decisão.
+      const bb = { conexao: t1, trecho: remarca ? /UPDATE contrato_fluxos SET versao_vigente_id/ : /FROM prestadores WHERE .* FOR UPDATE/, chegou: adiado(), seguir: adiado() };
+      barreira = bb;
+      const vence = resultado(remarca ? aceitar(t1) : remover(t1));
+      await Promise.race([bb.chegou.p, vence.then((r) => { throw new Error(`${ordem}: terminou sem passar pela barreira (${r})`); })]);
+      const aviso = adiado();
+      pediuEmpresa = { conexao: t2, aviso };
+      const perde = resultado(remarca ? remover(t2) : aceitar(t2));
+      try {
+        await Promise.race([aviso.p.then(() => esperarBloqueio(obs, pid2, pid1)), perde.then((r) => { throw new Error(`${ordem}: a segunda não esperou (${r})`); })]);
+      } finally { bb.seguir.liberar(); await Promise.all([vence, perde]); }
+      assert.equal(await vence, "ok", `${ordem}: a primeira grava`);
+      const rp = await perde;
+      const vigente = (await obs.query("SELECT versao_vigente_id::text v FROM contrato_fluxos WHERE contrato_id = $1::uuid", [f.contrato])).rows[0].v;
+      assert.equal(vigente, f.nova, `${ordem}: a remarcação vale`);
+      const p = (await obs.query("SELECT telefone, ativo FROM prestadores WHERE id = $1::uuid", [f.pessoa])).rows[0];
+      if (remarca) {
+        assert.match(rp, /^409:.*ainda está escalada/, "a remoção espera e decide pela data nova");
+        assert.equal(p.ativo, true); assert.ok(p.telefone, "os dados continuam");
+      } else {
+        assert.equal(rp, "ok", "o aceite espera e conclui, sem deadlock");
+        assert.deepEqual(p, { telefone: null, ativo: false }, "a remoção foi concluída antes da remarcação");
+      }
+    }
+  } finally {
+    restaurarAmbiente();
+    g.__kidmaisPgPool = anterior;
+    for (const cx of abertas) await encerrarDescartavel(cx, false);
   }
 });
 

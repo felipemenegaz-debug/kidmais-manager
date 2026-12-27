@@ -196,7 +196,22 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // o vídeo do piloto continua no meio do artigo.
   // 07/12/2026 (Felipe: "Aprovo as duas"): parcelas criadas sozinhas na assinatura; botão só quando o sistema não conseguiu.
   "fechamento-de-festa": { versao: 5, sha256: "d1fd27dca0923564c49bfbd80685efc08ed6f31f57f107227e93008f25b8b5ec", em: "2026-12-07" },
-  festas: { versao: 4, sha256: "14a96be857a47b179723a3c256e4d07478ce136511560bced41162c197674ee3", em: "2026-11-09" },
+  // 26/12/2026 (Felipe: "Aprovo os 4"): lote 1, com três artigos novos, e as seções Equipe e Fornecedores em Festas.
+  festas: { versao: 5, sha256: "af4fc66978ff6cd5f2767783c5a8c78daac656dc4fed1b7532e55b6a69f398a8", em: "2026-12-26" },
+  "equipe-da-festa": { versao: 1, sha256: "d9749d3076be0a52388b04ba38e5f909813e3fc196786928b17fd091ab50d326", em: "2026-12-26" },
+  "profissionais-e-regras-de-equipe": { versao: 1, sha256: "96ea4fdd7a7f811c80e8aae4b5427af2add9518cda8c3290a7e178d96fc7b5c1", em: "2026-12-26" },
+  fornecedores: { versao: 1, sha256: "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272", em: "2026-12-26" },
+  // 26/12/2026 (Felipe: "Aprovo o artigo"): aplicativo do freelancer, só para staging enquanto ele estiver desligado em production.
+  "app-do-freelancer": { versao: 1, sha256: "52f7156c3d40716c300d737efe62ef176bbccc0efa69d715abf41dec4c3b282f", em: "2026-12-26" },
+  // 26/12/2026 (Felipe: "Aprovo os 4"): lote 2, dinheiro. O prazo do Pix parcelado fica só em staging até a migration 176 ir a production.
+  "pre-reserva-e-sinal": { versao: 1, sha256: "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827", em: "2026-12-26" },
+  "pix-automatico": { versao: 1, sha256: "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89", em: "2026-12-26" },
+  "descontos-e-promocoes": { versao: 1, sha256: "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa", em: "2026-12-26" },
+  "prazo-do-pix-parcelado": { versao: 1, sha256: "d31d86ceb9adccf94332df0876ef6e1a1c2830e350a09f89fa73fafc4f63c121", em: "2026-12-26" },
+  // 26/12/2026 (Felipe: "Aprovo os 3"): lote 3, vendas e porta.
+  "fechamento-negociado": { versao: 1, sha256: "3a171497434f6d6e5c7abd04bb2efab68ccb8793aa745607433469aee8267365", em: "2026-12-26" },
+  "cancelar-fechamento": { versao: 1, sha256: "970b53c063b62e5a6c4f3d78df65526cbdc10d74aadee370c46db787a402bf07", em: "2026-12-26" },
+  "lista-da-porta": { versao: 1, sha256: "d5adf97513eb3502718998848fdd690e147269413eb229c732404ca69e7d4028", em: "2026-12-26" },
   // 07/12/2026 (Felipe: "Aprovo as duas"): mesmo texto do plano automático na assinatura.
   "financeiro-recebimentos": { versao: 5, sha256: "2700c118131f7b4cabc4e8babb669fee1413953e4c8212f676b0c54749342232", em: "2026-12-25" },
   // 08/12/2026 (Felipe: "Sim, aprovar artigos"): a tela virou Documentos, com o contrato do buffet no topo.

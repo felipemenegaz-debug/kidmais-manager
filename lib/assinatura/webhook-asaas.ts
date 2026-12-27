@@ -2,7 +2,7 @@
  * Webhook do Asaas (E8, sandbox). Rota pública, fora de /api/admin: app/api/integracoes/asaas/webhook/route.ts.
  *
  *   1. cobrança desligada (lib/assinatura/asaas.ts → configuracaoAsaas) → 503 sem gravar nada;
- *   2. limite por IP (limites_autenticacao, namespace próprio) → 429;
+ *   2. limite por IP, com IPv6 contado pela rede /64 (limites_autenticacao, namespace próprio) → 429;
  *   3. cabeçalho `asaas-access-token` comparado em tempo constante com ASAAS_WEBHOOK_TOKEN; ausente/errado → 401.
  *      Só se grava a recusa na auditoria, ela mesma limitada por IP; nunca o corpo nem o token recebido;
  *   4. corpo ≤ 64 KB (413), JSON com id e tipo do evento (400);
@@ -14,6 +14,7 @@
 import { cobrancaDestravada } from './trava-cobranca.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
+import { chaveDaOrigem } from '../http/origem-cliente.ts';
 import { configuracaoAsaas } from './asaas.ts';
 import { extrairEvento, registrarEvento } from './sincronizacao.ts';
 
@@ -102,10 +103,10 @@ export async function receberWebhookAsaas(request: Request, deps: DepsWebhook): 
     // Sem IP confiável, nunca uma chave única que trave todo mundo: o balde é separado pelo resultado do token (já
     // conferido em tempo constante), então uma enxurrada com token errado não bloqueia as entregas autênticas.
     const [origem, regraIp, regraRecusa] = deps.ip
-        ? [deps.ip, REGRA_IP, REGRA_RECUSA]
+        ? [chaveDaOrigem(deps.ip), REGRA_IP, REGRA_RECUSA]
         : [valido ? 'SEM_ORIGEM:TOKEN_VALIDO' : 'SEM_ORIGEM:TOKEN_INVALIDO', REGRA_IP_SEM_ORIGEM, REGRA_RECUSA_SEM_ORIGEM];
 
-    // Limite por IP e registro da recusa: só o motivo, o IP (quando conhecido) e um id; nada do corpo ou do token.
+    // Limite por IP e registro da recusa: só o motivo, o IP completo (quando conhecido) e um id; nada do corpo ou do token.
     const triagem = await deps.withTransaction(async (tx) => {
         if (!await cobrancaDestravada(tx, 'webhook Asaas', deps.env))
             return 503;
