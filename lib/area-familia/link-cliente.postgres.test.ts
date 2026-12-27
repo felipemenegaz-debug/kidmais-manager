@@ -253,6 +253,8 @@ test("ficha: o motivo de não haver área aberta, em todos os estados do link", 
     const f = await festa(40);
     const motivo = async (x: Festa, config?: { ligado: boolean; segredo: Buffer | null }) => {
       const e = await estado(x, config);
+      // A leitura combinada da ficha dá as mesmas festas, na mesma ordem, que a leitura da entrada da família.
+      assert.deepEqual(e.festasAbertas, await doCliente().festasAbertasDoCliente(executor(a), x.ctx.empresaId, x.clienteId));
       return [e.semArea, e.areaEncerradaEm, e.festasAbertas.length];
     };
     const semGatilhos = async (tabela: "contratos" | "contrato_fluxos" | "festas", sql: string, params: unknown[]) => {
@@ -271,7 +273,7 @@ test("ficha: o motivo de não haver área aberta, em todos os estados do link", 
 
     assert.deepEqual(await motivo(f), [null, null, 1], "festa aberta: sem motivo");
     assert.deepEqual(await motivo(await outroCliente()), ["SEM_CONTRATO", null, 0], "cadastro sem contrato, com outro cliente contratado no mesmo buffet");
-    await isolado(async () => { await cancelar(f); assert.deepEqual(await motivo(f), ["SEM_CONTRATO", null, 0], "só contrato cancelado"); });
+    await isolado(async () => { await cancelar(f); assert.deepEqual(await motivo(f), ["CONTRATO_CANCELADO", null, 0], "só contrato cancelado"); });
     await isolado(async () => { await remover(f); assert.deepEqual(await motivo(f), ["SEM_FESTA_VALIDA", null, 0], "contrato assinado, festa removida"); });
     await isolado(async () => {
       await semAssinatura(f);
@@ -288,8 +290,30 @@ test("ficha: o motivo de não haver área aberta, em todos os estados do link", 
       await mudarData(antiga, -90);
       await mudarData(f, -40);
       assert.deepEqual(await motivo(f), ["AREA_ENCERRADA", await fechamento(-40), 0]);
-      await isolado(async () => { await remover(f); assert.deepEqual(await motivo(f), ["AREA_ENCERRADA", await fechamento(-90), 0]); });
+      await remover(f);
+      assert.deepEqual(await motivo(f), ["AREA_ENCERRADA", await fechamento(-90), 0]);
     });
+    // Festa antiga encerrada e contrato novo: sem assinatura, falta assinar; cancelado, vale a encerrada; assinado, a área abre.
+    await isolado(async () => {
+      await mudarData(f, -40);
+      const nova = await festa(60, { irma: f });
+      assert.deepEqual(await motivo(f), [null, null, 1], "a festa nova abre a área");
+      await semAssinatura(nova);
+      assert.deepEqual(await motivo(f), ["CONTRATO_NAO_ASSINADO", null, 0], "há contrato esperando assinatura");
+      await cancelar(nova);
+      assert.deepEqual(await motivo(f), ["AREA_ENCERRADA", await fechamento(-40), 0], "o contrato cancelado não conta");
+      await cancelar(f);
+      assert.deepEqual(await motivo(f), ["CONTRATO_CANCELADO", null, 0], "todos cancelados");
+    });
+    // Várias abertas: a ordem de D-LC-5 na leitura da ficha (à frente, a mais próxima; depois a passada mais recente).
+    await isolado(async () => {
+      const perto = await festa(20, { irma: f });
+      const passada = await festa(50, { irma: f });
+      await mudarData(passada, -5);
+      assert.deepEqual(await motivo(f), [null, null, 3]);
+      assert.deepEqual((await estado(f)).festasAbertas.map((x) => x.id), [perto.festaId, f.festaId, passada.festaId]);
+    });
+    assert.deepEqual(await motivo(f), [null, null, 1], "cada cenário se desfaz por inteiro");
     // Outro buffet não lê o cadastro nem o motivo.
     const alheia = await festa(45);
     await recusaServico(() => doCliente().estadoLinkCliente(executor(a), alheia.ctx, f.clienteId, LIGADO), "CLIENTE_NAO_ENCONTRADO", 404);

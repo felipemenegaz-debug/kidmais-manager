@@ -12,7 +12,8 @@ const diaDaFesta = (d: string) => d.slice(0, 10).split('-').reverse().join('/');
 function motivo({ semArea, areaEncerradaEm }: EstadoLinkCliente): string | null {
   switch (semArea) {
     case 'SEM_CONTRATO': return 'Este cliente ainda não tem contrato. A área da família fica disponível depois que o contrato for assinado.';
-    case 'CONTRATO_NAO_ASSINADO': return 'O contrato deste cliente ainda não foi assinado. A área da família abre depois da assinatura.';
+    case 'CONTRATO_CANCELADO': return 'O contrato deste cliente foi cancelado. A área da família fica disponível quando houver um novo contrato assinado.';
+    case 'CONTRATO_NAO_ASSINADO': return 'Há um contrato deste cliente ainda sem assinatura. A área da família abre depois da assinatura.';
     case 'AREA_ENCERRADA': return `A área da família deste cliente foi encerrada depois da última festa${areaEncerradaEm ? `, em ${dia(areaEncerradaEm, 'numeric')}` : ''}. Ela volta a abrir quando houver uma nova festa contratada.`;
     case 'SEM_FESTA_VALIDA': return 'O contrato deste cliente está assinado, mas não há uma festa ativa ligada a ele. A área da família abre quando houver uma festa ativa.';
     default: return null;
