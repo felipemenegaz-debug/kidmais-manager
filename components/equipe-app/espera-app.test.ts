@@ -29,6 +29,16 @@ test('aba Convites: a lista de espera aparece depois dos convites para responder
   (ver[0].props.onClick as () => void)(); assert.equal((abertos[0] as { id: string }).id, 'w1');
 });
 
+test('B2b-3: convite de chamada com as vagas preenchidas fica entre os para responder e avisa que aceitar leva à lista de espera', () => {
+  const t = telas();
+  const a = t.render('Convites', { d: d([{ ...c('c1'), cheia: true }, c('c2')], []), abrir() {}, acao: null });
+  const cards = elementos(a).filter(n => n.type === 'section').map(n => texto(n));
+  assert.equal(cards.length, 2); assert.match(cards[0], /^Convite novoResponda até/);
+  assert.match(cards[0], /As vagas já foram preenchidas\. Se aceitar, você entra na lista de espera\./);
+  assert.doesNotMatch(cards[1], /preenchidas/, 'só o convite cheio avisa');
+  assert.equal(sub(a), 'Você tem 2 convites para responder.', 'o convite cheio conta como para responder');
+});
+
 test('só na espera: sem o "Tudo em dia"; sem nada: o "Tudo em dia" volta', () => {
   const t = telas();
   const a = t.render('Convites', { d: d([], [c('w1')]), abrir() {}, acao: null }), so = texto(a);

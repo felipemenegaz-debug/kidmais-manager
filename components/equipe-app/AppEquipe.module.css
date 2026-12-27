@@ -61,5 +61,7 @@
 .menu button { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-height:52px; border:0; border-radius:12px; background:transparent; color:var(--t2); font-size:12px; font-weight:700; font-family:inherit; cursor:pointer; }
 .menu button[aria-current] { color:var(--te); background:rgba(93,227,176,.08); }
 .contagem { position:absolute; top:4px; left:calc(50% + 8px); min-width:18px; padding:0 5px; border-radius:999px; background:var(--te); color:#090D1B; font-size:11px; font-weight:800; line-height:18px; }
+/* B2b-3: quantos convites para responder levam à lista de espera, sob o nome da aba. */
+.menuNota { margin-top:-2px; font-size:10px; font-weight:600; line-height:12px; color:var(--t2); }
 .soLeitor { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
 .termos h2 { margin:0; font-size:17px; font-weight:900; color:var(--li); }
