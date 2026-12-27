@@ -77,7 +77,7 @@ function remarcada(l: Linha) {
  * devolve nas duas listas. Abertos pelo prazo; a fila na ordem do aceite. A lista é o que mostrar; quem decide é a resposta do
  * convite, ao abrir.
  */
-async function convites(tx: DbExecutor, s: SessaoApp): Promise<{ abertos: ConviteDoApp[]; espera: ConviteDoApp[] }> {
+async function convites(tx: DbExecutor, s: SessaoApp, agora: string): Promise<{ abertos: ConviteDoApp[]; espera: ConviteDoApp[] }> {
   // Convite de chamada sem depender da 175 no texto da consulta: antes dela a coluna não existe e todo convite é individual.
   const CHAMADA = `to_jsonb(o)->>'chamada_id' IS NOT NULL`;
   // Vagas `g` da mesma função da festa da vaga `v` em que a pessoa do convite é titular ou foi escalada depois do convite (a regra
@@ -90,16 +90,16 @@ async function convites(tx: DbExecutor, s: SessaoApp): Promise<{ abertos: Convit
       o.valor_centavos::int AS valor,o.compensacao_centavos::int AS compensacao,o.prazo,o.termos_hash,o.estado,o.encerrada_em,o.prestador_id::text AS prestador_id,
       (${CHAMADA}) AS chamada,CASE WHEN ${CHAMADA} THEN ${DESIGNADAS} END AS designadas
     FROM ${VINCULOS_DA_SESSAO}
-    JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado IN ('ABERTA','ESPERA') AND o.prazo>transaction_timestamp()
+    JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado IN ('ABERTA','ESPERA') AND o.prazo>$3::timestamptz
     JOIN festa_vagas v ON v.empresa_id=o.empresa_id AND v.id=o.vaga_id AND v.encerrada_em IS NULL ${FESTA_VALE}
     WHERE ${ABERTO_NA_SESSAO} AND (
       (o.estado='ABERTA' AND NOT ${CHAMADA} AND v.revisao=o.vaga_revisao AND ${SEM_TITULAR('v')})
       OR (o.estado='ABERTA' AND ${CHAMADA})
       OR (o.estado='ESPERA' AND ${CHAMADA}))
-    ORDER BY CASE WHEN o.estado='ABERTA' THEN o.prazo ELSE o.encerrada_em END,o.id`, [s.pessoaId, s.id])).rows;
+    ORDER BY CASE WHEN o.estado='ABERTA' THEN o.prazo ELSE o.encerrada_em END,o.id`, [s.pessoaId, s.id, agora])).rows;
   // Mesmas conferências do convite pelo link: remarcada ou com termos diferentes, o convite já não vale e não aparece.
   const termosValem = linhas.filter(l => !remarcada(l) && hashTermos(termosDaVaga(l, l.valor, l.compensacao)) === l.termos_hash);
-  const situacao = await situacaoDasChamadas(tx, termosValem.filter(l => l.chamada));
+  const situacao = await situacaoDasChamadas(tx, termosValem.filter(l => l.chamada), agora);
   const valem = termosValem.filter(l => situacao.get(l.linha_id)?.s !== 'encerrado');
   // Menor no turno da noite, pela regra do detalhe: a vaga do convite ou, na chamada com vaga livre, a que a pessoa ocuparia.
   const menores = new Set<string>();
@@ -130,14 +130,14 @@ type LinhaDeConvite = Linha & { prazo: Date; termos_hash: string; estado: 'ABERT
  * só mostra; quem decide é a resposta do convite, com as vagas travadas.
  */
 type Situacao = { s: 'encerrado' | 'cheia' } | { s: 'livre'; vaga: string | null };
-async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[]): Promise<Map<string, Situacao>> {
+async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[], agora: string): Promise<Map<string, Situacao>> {
   const r = new Map<string, Situacao>();
   const grupos = new Map<string, LinhaDeConvite[]>();
   for (const l of linhas) { const k = `${l.empresa_id}|${l.festa_id}|${l.funcao}`; grupos.set(k, [...(grupos.get(k) ?? []), l]); }
   for (const doGrupo of grupos.values()) {
     const [p] = doGrupo;
     const ref = { ...refDoSnapshot(p.festa_snapshot), estabelecimentoId: p.festa_estabelecimento_id, salaoId: p.festa_salao_id };
-    const { vagas, titulares, reabertas } = await grupoNoInstante(tx, p.empresa_id, p.festa_id, p.funcao, ref);
+    const { vagas, titulares, reabertas } = await grupoNoInstante(tx, p.empresa_id, p.festa_id, p.funcao, ref, agora);
     for (const l of doGrupo) {
       const grupo = grupoDaOferta(vagas, ref, { vaga_id: l.id, termos_hash: l.termos_hash, valor_centavos: l.valor, compensacao_centavos: l.compensacao });
       const ids = new Set(grupo.map(v => v.id));
@@ -149,13 +149,13 @@ async function situacaoDasChamadas(tx: DbExecutor, linhas: LinhaDeConvite[]): Pr
   return r;
 }
 
-async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promise<EscalaDoApp[]> {
+async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean, agora: string): Promise<EscalaDoApp[]> {
   const linhas = (await tx.query<Linha>(`SELECT ${COMUNS},d.id AS linha_id,CASE WHEN d.valor_a_confirmar THEN NULL ELSE d.valor_centavos::int END AS valor,
       ${comConvites ? '(SELECT a.compensacao_centavos::int FROM festa_vaga_aceites a WHERE a.empresa_id=d.empresa_id AND a.designacao_id=d.id)' : 'NULL::int'} AS compensacao
     FROM ${VINCULOS_DA_SESSAO}
     JOIN festa_designacoes d ON d.empresa_id=w.empresa_id AND d.prestador_id=w.prestador_id AND d.fim_vigencia IS NULL
-    JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL AND v.fim>transaction_timestamp() ${FESTA_VALE}
-    WHERE ${ABERTO_NA_SESSAO} ORDER BY v.inicio,d.id`, [s.pessoaId, s.id])).rows;
+    JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL AND v.fim>$3::timestamptz ${FESTA_VALE}
+    WHERE ${ABERTO_NA_SESSAO} ORDER BY v.inicio,d.id`, [s.pessoaId, s.id, agora])).rows;
   const unidades = await unidadesDe(tx, linhas);
   return linhas.map(l => ({ ...saida(l, unidades), mudou: remarcada(l) }));
 }
@@ -163,24 +163,27 @@ async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promi
 /**
  * Duas transações (B2b-3, r3 a r8 do Astra): a primeira só confere e renova a sessão, com trava (é a única gravação). A segunda,
  * só de leitura (REPEATABLE READ READ ONLY), relê a sessão sem trava e lê tudo o que a tela mostra (pessoa, buffets, aparelhos,
- * agenda, convites e espera) no mesmo instante, com o mesmo relógio (transaction_timestamp): nenhuma combinação de leituras de
+ * agenda, convites e espera) no mesmo instante, com o mesmo relógio: `agora`, o clock_timestamp() lido na primeira instrução,
+ * a que fixa o instantâneo (r9 do Astra, P2; transaction_timestamp() é o do BEGIN, antes do instantâneo). Nenhuma combinação de leituras de
  * instantes diferentes vira um aviso de espera que não existiu, uma festa sumida ou um convite de quem já perdeu o acesso. Sessão
  * encerrada ou vencida entre as duas: 401.
  */
 export async function consultarApp(token: string | null) {
   const { renovadaAte, id } = await withTransaction(tx => exigirSessaoApp(tx, token, { renovar: true }));
   return withTransacaoLeitura(async tx => {
+    // Primeira instrução: fixa o instantâneo e o relógio de todos os prazos desta leitura, com microssegundos.
+    const { agora } = (await tx.query<{ agora: string }>('SELECT clock_timestamp()::text AS agora')).rows[0];
     const lida = await appInstalado(tx) ? await lerSessaoApp(tx, token, { comBuffet: true }) : null;
     const s = lida?.id === id ? lida : null;
     exigir(s, MSG_SESSAO, 401);
     const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string; responsavel_nome: string | null; termos_versao: string; inteira: boolean; hoje: string }>(
       `SELECT q.nome,CASE WHEN c.inteira THEN q.email END AS email,CASE WHEN c.inteira THEN q.telefone END AS telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento,
-        CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,q.termos_versao,c.inteira,to_char(transaction_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
-       FROM equipe_pessoas q CROSS JOIN (SELECT ${CONTA_INTEIRA} AS inteira) c WHERE q.id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
+        CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,q.termos_versao,c.inteira,to_char($3::timestamptz AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
+       FROM equipe_pessoas q CROSS JOIN (SELECT ${CONTA_INTEIRA} AS inteira) c WHERE q.id=$1::uuid`, [s.pessoaId, s.id, agora])).rows[0];
     const buffets = (await tx.query<{ nome: string; funcoes: string[]; cadastro: string }>(`SELECT e.nome,p.funcoes,p.nome AS cadastro FROM ${VINCULOS_DA_SESSAO} WHERE ${ABERTO_NA_SESSAO} ORDER BY e.nome,w.id`,
       [s.pessoaId, s.id])).rows;
     const aparelhos = (await tx.query<{ desde: Date; este: boolean }>(`SELECT x.criada_em AS desde,x.id=$2::uuid AS este FROM equipe_app_sessoes x
-      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND x.expira_em>transaction_timestamp() AND (x.id=$2::uuid OR ${AO_ALCANCE}) ORDER BY este DESC,x.criada_em DESC LIMIT 20`, [s.pessoaId, s.id])).rows;
+      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND x.expira_em>$3::timestamptz AND (x.id=$2::uuid OR ${AO_ALCANCE}) ORDER BY este DESC,x.criada_em DESC LIMIT 20`, [s.pessoaId, s.id, agora])).rows;
     const comEquipe = await schemaInstalado(tx), comConvites = comEquipe && await convitesInstalados(tx);
     // Empresa e cadastro não ficam presos: se o último deixou de valer desde a conferência da sessão, a resposta é a mesma.
     exigir(buffets[0], MSG_SESSAO, 401);
@@ -188,7 +191,7 @@ export async function consultarApp(token: string | null) {
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
     const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
     const comEndereco = await cadastroAppInstalado(tx), endereco = comEndereco && p.inteira ? await lerEndereco(tx, s.pessoaId) : null;
-    const ofertas = comConvites ? await convites(tx, s) : { abertos: [], espera: [] };
+    const ofertas = comConvites ? await convites(tx, s, agora) : { abertos: [], espera: [] };
     return {
       renovadaAte,
       dados: {
@@ -196,7 +199,7 @@ export async function consultarApp(token: string | null) {
         pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(await exclusaoInstalada(tx) ? { podeExcluir: p.inteira } : {}), ...(comEndereco ? { comEndereco: true as const, endereco, contatoAutorizado: TERMOS_COM_CONTATO.includes(p.termos_versao) } : {}), ...(p.termos_versao === TERMOS_APP_VERSAO ? {} : { aceiteNovo: true as const }) },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         comHistorico: comEquipe && await historicoInstalado(tx),
-        convites: ofertas.abertos, espera: ofertas.espera, agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
+        convites: ofertas.abertos, espera: ofertas.espera, agenda: comEquipe ? await agenda(tx, s, comConvites, agora) : [],
       },
     };
   });

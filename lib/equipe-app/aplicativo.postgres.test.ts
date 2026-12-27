@@ -308,12 +308,13 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
         dw = (await leitura.consultarApp(tokenAna)).dados;
         // B2b-3 (r8 do Astra, P2): a escala nova é em outro turno, fora do grupo da oferta; pela regra do link, a w2 segue na fila.
         assert.deepEqual(dw.espera.map((c) => c.id), [w2.ofertaId], "vencida sai; escalada em outro turno da mesma função segue na espera");
+        assert.deepEqual([dw.agenda.length, dw.agenda.some((e) => e.id === outra)], [5, true], "a escala em outro turno vai para a agenda");
         // Escalada numa vaga do mesmo grupo (mesmo turno, mesmos termos): sai da espera.
         const mesma = (await cmdEq(w2.p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: w2.p.data, horaInicio: "15:00", horaFim: "19:00" }, gA)).vagaId as string;
         await cmdEq(w2.p, { acao: "designar", vagaId: mesma, revisao: 1, prestadorId: ana, valorCentavos: 19000, confirmarAvisos: true }, gA);
         dw = (await leitura.consultarApp(tokenAna)).dados;
         assert.deepEqual(dw.espera, [], "escalada no mesmo grupo sai da espera");
-        assert.equal(dw.agenda.length, 5, "a escala nova vai para a agenda");
+        assert.deepEqual([dw.agenda.length, dw.agenda.some((e) => e.id === outra), dw.agenda.some((e) => e.id === mesma)], [6, true, true], "as duas escalas novas na agenda (r9 do Astra, P2)");
       }
       // Convite que deixou de valer some: revogado pelo buffet e vaga alterada.
       await cv.comandarConvites(cb.p.festaId, { chave: randomUUID(), versaoId: cb.p.versao, acao: "revogar_oferta", vagaId: cb.vagaId, ofertaId: cb.ofertaId, motivo: "Mudou o plano" }, gB.ctx());

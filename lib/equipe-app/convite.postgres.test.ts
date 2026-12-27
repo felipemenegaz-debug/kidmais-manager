@@ -779,15 +779,19 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.deepEqual((await listaDo(tokenQuim)).convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "vaga guardada não conta como livre");
       // r2 do Astra (P3): para o Pedro, dono da reabertura, a vaga guardada é dele: sem aviso de espera.
       assert.deepEqual((await listaDo(tokenPedro)).convites.filter((c) => c.id === reZ.ofertaId).map((c) => c.cheia ?? false), [false], "a reabertura ocupa a vaga guardada");
-      // r8 do Astra (P2): o prazo da reabertura passa no meio da leitura da lista do Quim. A lista usa o relógio da transação: a vaga
-      // continua guardada nesse instante, nunca "livre" porque o tempo andou entre duas consultas. Prazos devolvidos depois.
+      // r8 e r9 do Astra (P2/P3): o prazo do convite do Quim e, logo depois, o da reabertura passam no meio da leitura da lista do
+      // Quim (referência comum do PostgreSQL). A lista usa o relógio do instantâneo: o convite segue cheio nesse instante, nunca
+      // "livre" porque o tempo andou entre duas consultas; a leitura seguinte já o omite. Prazos devolvidos depois.
       {
-        const antes = await um("SELECT criado_em::text AS c,prazo::text AS p FROM festa_vaga_ofertas WHERE id=$1::uuid", [reZ.ofertaId]);
+        const ids = [oQuim, reZ.ofertaId];
+        const antes = (await c3.query("SELECT id::text,criado_em::text AS c,prazo::text AS p FROM festa_vaga_ofertas WHERE id=ANY($1::uuid[])", [ids])).rows as Array<{ id: string; c: string; p: string }>;
         const mudarPrazo = (sql: string, v: unknown[]) => emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query(sql, v); });
-        await mudarPrazo("UPDATE festa_vaga_ofertas SET prazo=clock_timestamp()+interval '1500 milliseconds',criado_em=clock_timestamp()+interval '1500 milliseconds'-interval '2 hours' WHERE id=$1::uuid", [reZ.ofertaId]);
+        await mudarPrazo(`WITH t AS (SELECT clock_timestamp() AS r) UPDATE festa_vaga_ofertas o SET prazo=t.r+CASE WHEN o.id=$1::uuid THEN interval '1500 milliseconds' ELSE interval '2000 milliseconds' END,
+          criado_em=t.r+CASE WHEN o.id=$1::uuid THEN interval '1500 milliseconds' ELSE interval '2000 milliseconds' END-interval '2 hours' FROM t WHERE o.id=ANY($2::uuid[])`, [oQuim, ids]);
         const durante = await noMeio(/AS designadas/, () => new Promise((ok) => setTimeout(ok, 2500)), () => listaDo(tokenQuim));
-        assert.deepEqual(durante.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "prazo da reabertura vencido durante a leitura: a vaga segue guardada nesse instante");
-        await mudarPrazo("UPDATE festa_vaga_ofertas SET criado_em=$2::timestamptz,prazo=$3::timestamptz WHERE id=$1::uuid", [reZ.ofertaId, antes.c, antes.p]);
+        assert.deepEqual(durante.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "os dois prazos vencidos durante a leitura: o convite segue cheio nesse instante");
+        assert.ok(!(await listaDo(tokenQuim)).convites.some((c) => c.id === oQuim), "a leitura seguinte omite o convite vencido");
+        for (const a of antes) await mudarPrazo("UPDATE festa_vaga_ofertas SET criado_em=$2::timestamptz,prazo=$3::timestamptz WHERE id=$1::uuid", [a.id, a.c, a.p]);
       }
       // r2 do Astra (P2): o Pedro aceita a reabertura no meio da leitura da lista do Quim (logo depois da 1ª leitura de
       // titulares). Ocupação e reaberturas vêm do mesmo instantâneo, então a vaga nunca aparece livre para o Quim.
@@ -840,10 +844,30 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       const chZc = await chamar(fZc, vzc, [zeca]), oZeca = doConvite(chZc, zeca).ofertaId, segZc = doConvite(chZc, zeca).segredo!;
       const termosZc = (await publico({ acao: "ver", segredo: segZc })).termos;
       const aceitar = async () => assert.equal((await naTela(c3, () => pub.responderConvitePublico({ acao: "aceitar", segredo: segZc, termos: termosZc }))).situacao, "ACEITA");
-      const durante = await noMeio(/AS designadas/, aceitar, () => listaDo(tokenZeca));
-      assert.deepEqual([durante.convites.map((c) => c.id), durante.agenda.length], [[oZeca], 0], "aceite durante a leitura: o instante de antes, inteiro");
+      // r9 do Astra (P3): o aceite vem logo depois da primeira das duas consultas, a dos convites ou a da agenda, qualquer que seja a
+      // ordem. A resposta tem exatamente uma das duas representações.
+      const durante = await noMeio(/AS designadas|JOIN festa_designacoes d ON d\.empresa_id=w\.empresa_id/, aceitar, () => listaDo(tokenZeca));
+      const comConvite = durante.convites.some((c) => c.id === oZeca), naAgenda = durante.agenda.length === 1;
+      assert.ok(comConvite !== naAgenda && durante.agenda.length <= 1, "aceite durante a leitura: o convite ou a escala, nunca os dois nem nenhum");
       const depois = await listaDo(tokenZeca);
       assert.deepEqual([depois.convites.length, depois.agenda.length], [0, 1], "depois: a festa na agenda");
+    }
+    // B2b-3, r9 do Astra (P2): entre o BEGIN da leitura e a primeira instrução (a que fixa o instantâneo), o convite cheio da Nina
+    // vence e o buffet cria uma vaga igual. O relógio da lista é o desse instantâneo: o convite já venceu e sai, nunca "livre".
+    {
+      const caio = await prestador("Caio Adulto Sintético"), nina = await prestador("Nina Adulta Sintética");
+      const tokenNina = await contaDoApp(nina, "Nina Adulta Sintética", "1982-04-04");
+      const fN = await festaFormal(A);
+      const vn = await novaVaga(fN, "09:00", "13:00");
+      const chN = await chamar(fN, vn, [caio, nina]), oNina = doConvite(chN, nina).ofertaId;
+      assert.equal((await aceitarPeloLink(doConvite(chN, caio).segredo!)).situacao, "ACEITA");
+      assert.deepEqual((await listaDo(tokenNina)).convites.filter((c) => c.id === oNina).map((c) => c.cheia ?? false), [true], "cheia antes");
+      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query("WITH t AS (SELECT clock_timestamp()+interval '1500 milliseconds' AS p) UPDATE festa_vaga_ofertas o SET prazo=t.p,criado_em=t.p-interval '2 hours' FROM t WHERE o.id=$1::uuid", [oNina]); });
+      const vencerECriar = async () => { await new Promise((ok) => setTimeout(ok, 2000));
+        await naTela(c3, () => eq.comandarEquipe(fN.festaId, { chave: randomUUID(), versaoId: fN.versao, acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: fN.data, horaInicio: "09:00", horaFim: "13:00", confirmarAvisos: true }, gA.ctx())); };
+      const durante = await noMeio(/REPEATABLE READ/, vencerECriar, () => listaDo(tokenNina));
+      assert.ok(!durante.convites.some((c) => c.id === oNina), "vencido antes do instantâneo: fora da lista, nunca livre");
     }
     // B2b-3, r7 do Astra (P2): no meio da leitura da lista (logo depois da consulta das ofertas), o Xavi recusa pelo link e a Yara
     // aceita a única vaga. A lista do Xavi é de um instante só: o convite aberto sem aviso de espera, nunca aberto e cheio.
