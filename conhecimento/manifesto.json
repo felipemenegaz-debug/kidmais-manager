@@ -161,27 +161,27 @@
       "arquivo": "fechamento-de-festa.md",
       "id": "fechamento-de-festa",
       "titulo": "Fechamento de festa",
-      "versao": 5,
-      "vigenteDesde": "2026-11-01",
-      "vigenteAte": null,
-      "situacao": "APROVADO",
-      "acl": {
-        "tipo": "PLATAFORMA"
-      },
-      "sha256": "d1fd27dca0923564c49bfbd80685efc08ed6f31f57f107227e93008f25b8b5ec"
-    },
-    {
-      "arquivo": "festas.md",
-      "id": "festas",
-      "titulo": "Festas",
-      "versao": 5,
+      "versao": 6,
       "vigenteDesde": "2026-12-26",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "af4fc66978ff6cd5f2767783c5a8c78daac656dc4fed1b7532e55b6a69f398a8"
+      "sha256": "1c98665c9f95d6e9971a8cd1a72d36e3c5d0fee40ddfa2cf7ba5bddcc2abb570"
+    },
+    {
+      "arquivo": "festas.md",
+      "id": "festas",
+      "titulo": "Festas",
+      "versao": 6,
+      "vigenteDesde": "2026-12-26",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "b69117ddd852a09089a5b0610ec4e99aec200d765806564fc634d1d265aac888"
     },
     {
       "arquivo": "financeiro-recebimentos.md",

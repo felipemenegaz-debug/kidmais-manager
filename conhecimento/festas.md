@@ -21,7 +21,9 @@ O preço oficial e a disponibilidade do horário são conferidos pelo sistema ao
 
 ## Como acompanhar as festas
 
-Em Festas, use as abas **Em contratação**, **Hoje**, **Próximas**, **Pendências** e **Histórico**. No Histórico, filtre por **Todas**, **Realizadas** ou **Canceladas**. Cada cartão mostra contratante, aniversariante, data, horário, pacote, convidados e situação: Próxima, Hoje, Realizada, Cancelada ou Removida por engano.
+Em Festas, use as abas **Hoje**, **Próximas**, **Pendências** e **Histórico**. No Histórico, filtre por **Todas**, **Realizadas** ou **Canceladas**. Cada cartão mostra contratante, aniversariante, data, horário, pacote, convidados e situação: Próxima, Hoje, Realizada, Cancelada ou Removida por engano.
+
+O botão **Em contratação** abre [Oportunidades](/admin/oportunidades), onde ficam as negociações que ainda não viraram festa. Para acompanhar um fechamento, veja o artigo Fechamento de festa.
 
 Clique em **Ver detalhes** para abrir a festa. Lá estão as seções **Visão geral**, **Buffet**, **Checklist**, **Equipe**, **Fornecedores**, **Financeiro** e **Histórico**, onde a equipe registra tarefas, pendências, presentes, hora extra e itens adicionais.
 
