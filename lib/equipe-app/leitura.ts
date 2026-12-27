@@ -6,11 +6,11 @@ import { COLUNAS_VAGA, nomeDe, nomesDasUnidades, refDaVaga, schemaInstalado, typ
 import { convitesInstalados } from '../equipe/convites';
 import { hashTermos, termosDaVaga } from '../equipe/convites-dominio';
 import { grupoDaOferta, grupoNoInstante, vagaLivre } from '../equipe/convites-chamada';
-import { menorNoTurnoNoturno } from '../equipe/menor-noturno';
+import { vagasNoturnas } from '../equipe/menor-noturno';
 import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { exclusaoInstalada } from './exclusao';
 import { historicoInstalado } from './historico';
-import { idadeEm, MAIORIDADE } from './idade';
+import { faixaEm, idadeEm, MAIORIDADE } from './idade';
 import { ABERTO_NA_SESSAO, AO_ALCANCE, appInstalado, CONTA_INTEIRA, exigirSessaoApp, lerSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
 import { MSG_SESSAO, primeiroNome, TERMOS_APP_VERSAO, TERMOS_COM_CONTATO } from './textos';
 
@@ -77,7 +77,7 @@ function remarcada(l: Linha) {
  * devolve nas duas listas. Abertos pelo prazo; a fila na ordem do aceite. A lista é o que mostrar; quem decide é a resposta do
  * convite, ao abrir.
  */
-async function convites(tx: DbExecutor, s: SessaoApp, agora: string): Promise<{ abertos: ConviteDoApp[]; espera: ConviteDoApp[] }> {
+async function convites(tx: DbExecutor, s: SessaoApp, agora: string, nascimento: string | null): Promise<{ abertos: ConviteDoApp[]; espera: ConviteDoApp[] }> {
   // Convite de chamada sem depender da 175 no texto da consulta: antes dela a coluna não existe e todo convite é individual.
   const CHAMADA = `to_jsonb(o)->>'chamada_id' IS NOT NULL`;
   // Vagas `g` da mesma função da festa da vaga `v` em que a pessoa do convite é titular ou foi escalada depois do convite (a regra
@@ -88,7 +88,7 @@ async function convites(tx: DbExecutor, s: SessaoApp, agora: string): Promise<{ 
   const SEM_TITULAR = (vaga: string) => `NOT EXISTS(SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=${vaga}.empresa_id AND d.vaga_id=${vaga}.id AND d.fim_vigencia IS NULL)`;
   const linhas = (await tx.query<LinhaDeConvite>(`SELECT ${COMUNS},o.id AS linha_id,
       o.valor_centavos::int AS valor,o.compensacao_centavos::int AS compensacao,o.prazo,o.termos_hash,o.estado,o.encerrada_em,o.prestador_id::text AS prestador_id,
-      (${CHAMADA}) AS chamada,CASE WHEN ${CHAMADA} THEN ${DESIGNADAS} END AS designadas
+      (v.inicio AT TIME ZONE 'America/Sao_Paulo')::date::text AS data_turno,(${CHAMADA}) AS chamada,CASE WHEN ${CHAMADA} THEN ${DESIGNADAS} END AS designadas
     FROM ${VINCULOS_DA_SESSAO}
     JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado IN ('ABERTA','ESPERA') AND o.prazo>$3::timestamptz
     JOIN festa_vagas v ON v.empresa_id=o.empresa_id AND v.id=o.vaga_id AND v.encerrada_em IS NULL ${FESTA_VALE}
@@ -101,14 +101,25 @@ async function convites(tx: DbExecutor, s: SessaoApp, agora: string): Promise<{ 
   const termosValem = linhas.filter(l => !remarcada(l) && hashTermos(termosDaVaga(l, l.valor, l.compensacao)) === l.termos_hash);
   const situacao = await situacaoDasChamadas(tx, termosValem.filter(l => l.chamada), agora);
   const valem = termosValem.filter(l => situacao.get(l.linha_id)?.s !== 'encerrado');
-  // Menor no turno da noite, pela regra do detalhe: a vaga do convite ou, na chamada com vaga livre, a que a pessoa ocuparia.
+  // Menor no turno da noite, pela regra do detalhe (menorNoTurnoNoturno): a vaga do convite ou, na chamada com vaga livre, a que a
+  // pessoa ocuparia. Sem uma consulta por convite (r10 e r11 do Astra, P3): o turno da noite é decidido no banco, em lote, uma
+  // consulta por empresa (vagasNoturnas); a idade é medida na data local em que o turno começa (data_turno, do banco) com o
+  // nascimento da pessoa da sessão. Todo convite da lista é de um vínculo aberto desta pessoa (ABERTO_NA_SESSAO), e com vínculo
+  // aberto faixaDeIdadeDoProfissional lê exatamente esse nascimento.
   const menores = new Set<string>();
-  for (const l of valem.filter(x => x.estado === 'ABERTA')) {
+  const candidatas = valem.filter(x => x.estado === 'ABERTA' && faixaEm(nascimento, x.data_turno) === 'MENOR_16_17').map(l => {
     const sit = situacao.get(l.linha_id), outra = sit?.s === 'livre' && sit.vaga && sit.vaga !== l.id ? [sit.vaga] : [];
-    for (const vagaId of [l.id, ...outra]) {
-      if (await menorNoTurnoNoturno(tx, { empresaId: l.empresa_id, prestadorId: l.prestador_id, vagaId })) { menores.add(l.linha_id); break; }
-    }
+    return { l, vagas: [l.id, ...outra] };
+  });
+  const porEmpresa = new Map<string, Set<string>>();
+  for (const { l, vagas } of candidatas) {
+    let ids = porEmpresa.get(l.empresa_id);
+    if (!ids) porEmpresa.set(l.empresa_id, ids = new Set());
+    for (const id of vagas) ids.add(id);
   }
+  const daNoite = new Set<string>();
+  for (const [empresaId, ids] of porEmpresa) for (const id of await vagasNoturnas(tx, empresaId, [...ids])) daNoite.add(empresaId + '|' + id);
+  for (const { l, vagas } of candidatas) if (vagas.some(id => daNoite.has(l.empresa_id + '|' + id))) menores.add(l.linha_id);
   const unidades = await unidadesDe(tx, valem);
   const lista = (estado: 'ABERTA' | 'ESPERA'): ConviteDoApp[] => valem.filter(l => l.estado === estado)
     .map(l => ({ ...saida(l, unidades), prazo: localSaoPaulo(new Date(l.prazo)),
@@ -116,7 +127,7 @@ async function convites(tx: DbExecutor, s: SessaoApp, agora: string): Promise<{ 
   return { abertos: lista('ABERTA'), espera: lista('ESPERA') };
 }
 
-type LinhaDeConvite = Linha & { prazo: Date; termos_hash: string; estado: 'ABERTA' | 'ESPERA'; encerrada_em: Date | null; chamada: boolean; designadas: string[] | null; prestador_id: string };
+type LinhaDeConvite = Linha & { data_turno: string; prazo: Date; termos_hash: string; estado: 'ABERTA' | 'ESPERA'; encerrada_em: Date | null; chamada: boolean; designadas: string[] | null; prestador_id: string };
 
 /**
  * Convites de chamada, abertos ou na espera (B2b-3, r1 e r2 do Astra, P2): a regra do link (conferirVagasDaChamada), lida sem
@@ -176,7 +187,7 @@ export async function consultarApp(token: string | null) {
     const lida = await appInstalado(tx) ? await lerSessaoApp(tx, token, { comBuffet: true }) : null;
     const s = lida?.id === id ? lida : null;
     exigir(s, MSG_SESSAO, 401);
-    const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string; responsavel_nome: string | null; termos_versao: string; inteira: boolean; hoje: string }>(
+    const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string | null; responsavel_nome: string | null; termos_versao: string; inteira: boolean; hoje: string }>(
       `SELECT q.nome,CASE WHEN c.inteira THEN q.email END AS email,CASE WHEN c.inteira THEN q.telefone END AS telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento,
         CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,q.termos_versao,c.inteira,to_char($3::timestamptz AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
        FROM equipe_pessoas q CROSS JOIN (SELECT ${CONTA_INTEIRA} AS inteira) c WHERE q.id=$1::uuid`, [s.pessoaId, s.id, agora])).rows[0];
@@ -191,7 +202,7 @@ export async function consultarApp(token: string | null) {
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
     const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
     const comEndereco = await cadastroAppInstalado(tx), endereco = comEndereco && p.inteira ? await lerEndereco(tx, s.pessoaId) : null;
-    const ofertas = comConvites ? await convites(tx, s, agora) : { abertos: [], espera: [] };
+    const ofertas = comConvites ? await convites(tx, s, agora, p.nascimento) : { abertos: [], espera: [] };
     return {
       renovadaAte,
       dados: {

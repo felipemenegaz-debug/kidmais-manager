@@ -650,6 +650,8 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       const daBia = (await listaDo(tokenBia)).convites;
       assert.deepEqual(daBia.filter((c) => c.id === doConvite(chNoite, bia).ofertaId).map((c) => [c.cheia ?? false, c.menorNoturno ?? false]), [[false, true]], "menor no turno da noite: sem promessa de espera");
       assert.equal(daBia.filter((c) => c.id === doConvite(chNoite, bia).ofertaId && c.cheia).length, 0, "não conta em com espera");
+      // r11 do Astra (P3): a trava da noite agora é decidida em lote; o convite de dia da mesma menor segue sem ela.
+      assert.deepEqual(daBia.filter((c) => c.id === oBiaDia.ofertaId).map((c) => c.menorNoturno ?? false), [false], "de dia, menor sem trava");
     }
     const antesAppNoite = await foto(vNG);
     assert.deepEqual(await peloApp({ acao: "aceitar", ofertaId: doConvite(chNoite, bia).ofertaId, termos: vistoBiaNoite.termos }, tokenBia),
@@ -779,17 +781,32 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.deepEqual((await listaDo(tokenQuim)).convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "vaga guardada não conta como livre");
       // r2 do Astra (P3): para o Pedro, dono da reabertura, a vaga guardada é dele: sem aviso de espera.
       assert.deepEqual((await listaDo(tokenPedro)).convites.filter((c) => c.id === reZ.ofertaId).map((c) => c.cheia ?? false), [false], "a reabertura ocupa a vaga guardada");
-      // r8 e r9 do Astra (P2/P3): o prazo do convite do Quim e, logo depois, o da reabertura passam no meio da leitura da lista do
-      // Quim (referência comum do PostgreSQL). A lista usa o relógio do instantâneo: o convite segue cheio nesse instante, nunca
-      // "livre" porque o tempo andou entre duas consultas; a leitura seguinte já o omite. Prazos devolvidos depois.
+      // r8 a r11 do Astra (P2/P3): o relógio da leitura é o da primeira consulta. A leitura testada recebe um relógio controlado
+      // (T, 10 s antes do relógio real); os prazos do convite do Quim (T + 1 s) e da reabertura (T + 1,5 s) ficam depois de T e já
+      // vencidos no relógio real. Nesse instante o convite segue cheio, com a vaga ainda guardada para a reabertura, nunca "livre"
+      // porque o tempo andou entre duas consultas; a leitura seguinte, com o relógio real, o omite. Sem setTimeout. Prazos devolvidos depois.
       {
         const ids = [oQuim, reZ.ofertaId];
         const antes = (await c3.query("SELECT id::text,criado_em::text AS c,prazo::text AS p FROM festa_vaga_ofertas WHERE id=ANY($1::uuid[])", [ids])).rows as Array<{ id: string; c: string; p: string }>;
         const mudarPrazo = (sql: string, v: unknown[]) => emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query(sql, v); });
-        await mudarPrazo(`WITH t AS (SELECT clock_timestamp() AS r) UPDATE festa_vaga_ofertas o SET prazo=t.r+CASE WHEN o.id=$1::uuid THEN interval '1500 milliseconds' ELSE interval '2000 milliseconds' END,
-          criado_em=t.r+CASE WHEN o.id=$1::uuid THEN interval '1500 milliseconds' ELSE interval '2000 milliseconds' END-interval '2 hours' FROM t WHERE o.id=ANY($2::uuid[])`, [oQuim, ids]);
-        const durante = await noMeio(/AS designadas/, () => new Promise((ok) => setTimeout(ok, 2500)), () => listaDo(tokenQuim));
-        assert.deepEqual(durante.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "os dois prazos vencidos durante a leitura: o convite segue cheio nesse instante");
+        const T = (await c3.query("SELECT (clock_timestamp()-interval '10 seconds')::text AS t")).rows[0].t as string;
+        await mudarPrazo(`UPDATE festa_vaga_ofertas o SET prazo=$3::timestamptz+CASE WHEN o.id=$1::uuid THEN interval '1 second' ELSE interval '1500 milliseconds' END,
+          criado_em=$3::timestamptz+CASE WHEN o.id=$1::uuid THEN interval '1 second' ELSE interval '1500 milliseconds' END-interval '2 hours' WHERE o.id=ANY($2::uuid[])`, [oQuim, ids, T]);
+        const RELOGIO = /^SELECT clock_timestamp\(\)::text AS agora$/;
+        let relogios = 0;
+        const ordem: string[] = [];
+        const q = c1.query;
+        (c1 as { query: unknown }).query = (...a: unknown[]) => {
+          if (typeof a[0] === "string") ordem.push(a[0]);
+          if (typeof a[0] === "string" && RELOGIO.test(a[0])) { relogios += 1; a = ["SELECT $1::timestamptz::text AS agora", [T]]; }
+          return (q as (...x: unknown[]) => unknown).apply(c1, a);
+        };
+        const durante = await (async () => { try { return await listaDo(tokenQuim); } finally { (c1 as { query: unknown }).query = q; } })();
+        assert.equal(relogios, 1, "a leitura lê o relógio uma vez");
+        // r1 da correção (Astra, P3): o relógio é a primeira consulta da transação de leitura, logo depois do BEGIN, que fixa o instantâneo.
+        const iRelogio = ordem.findIndex((x) => RELOGIO.test(x));
+        assert.equal(ordem[iRelogio - 1]?.trim(), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "relógio logo depois do BEGIN da leitura");
+        assert.deepEqual(durante.convites.filter((c) => c.id === oQuim).map((c) => c.cheia ?? false), [true], "no relógio da leitura os dois prazos valem: o convite segue cheio");
         assert.ok(!(await listaDo(tokenQuim)).convites.some((c) => c.id === oQuim), "a leitura seguinte omite o convite vencido");
         for (const a of antes) await mudarPrazo("UPDATE festa_vaga_ofertas SET criado_em=$2::timestamptz,prazo=$3::timestamptz WHERE id=$1::uuid", [a.id, a.c, a.p]);
       }

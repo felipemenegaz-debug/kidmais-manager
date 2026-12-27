@@ -159,8 +159,11 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
     const emitir = async (id: string, g: P = gA, c = c1) => { const r = await naTela(c, () => painel.comandarAcessoAoApp(id, { acao: "emitir" }, g.ctx())); assert.match(r.segredo!, /^[A-Za-z0-9_-]{43}$/); segredos.push(r.segredo!); return r.segredo!; };
     const entrar = async (raw: R, token: string | null = null, c = c1) => { const r = await naTela(c, () => conta.entrarNoApp(raw, token)); if (r.sessao) segredos.push(r.sessao.token); return r; };
     const ver = async (segredo: string, token: string | null = null) => (await entrar({ acao: "ver", segredo }, token)).resposta;
+    // Com a 178 o cadastro exige endereço (endereco.ts); antes dela o campo não existe. Endereço sintético, igual ao de pedidos.postgres.test.ts.
+    let com178 = false;
+    const endereco = { cep: "70000-000", logradouro: "Quadra Sintética 1", numero: "S/N", complemento: "", bairro: "Asa Teste", cidade: "Brasília", uf: "df" };
     const dados = (extra: R = {}) => ({ nome: "Ana Souza Sintética", cpf: cpf(), email: "Ana@Aplicativo.Test", telefone: "(61) 98888-7777", nascimento: "1995-03-10", aceite: true,
-      termosVersao: TERMOS_APP_VERSAO, privacidadeVersao: versaoVigente("PRIVACIDADE").versao, ...extra });
+      termosVersao: TERMOS_APP_VERSAO, privacidadeVersao: versaoVigente("PRIVACIDADE").versao, ...(com178 ? { endereco } : {}), ...extra });
     const cadastrar = (segredo: string, extra: R = {}, token: string | null = null, c = c1) => entrar({ acao: "cadastrar", segredo, ...dados(extra) }, token, c);
 
     if (!(await um("SELECT to_regclass('public.equipe_pessoas') IS NOT NULL AS ok")).ok) {
@@ -175,6 +178,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       });
       return;
     }
+    com178 = (await um("SELECT to_regclass('public.equipe_cadastro_codigos') IS NOT NULL AND to_regclass('public.equipe_cadastro_pedidos') IS NOT NULL AND to_regclass('public.equipe_pessoa_enderecos') IS NOT NULL AS ok")).ok === true;
     const contar = async (tabela: string) => Number((await um("SELECT count(*) AS n FROM " + tabela)).n);
     const ativacoes = async (prestadorId: string) => Number((await um("SELECT ativacoes FROM equipe_app_links WHERE prestador_id=$1 AND encerrado_em IS NULL", [prestadorId])).ativacoes);
 
@@ -185,7 +189,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const s = await emitir(ana);
       const antes = [await contar("equipe_app_eventos"), await contar("equipe_app_sessoes")];
       const v = await ver(s);
-      assert.deepEqual(v, { situacao: "CADASTRAR", buffet: nomeA, nome: "Ana", cadastro: { nome: "Ana Souza", telefone: v.cadastro && (v.cadastro as R).telefone } });
+      assert.deepEqual(v, { situacao: "CADASTRAR", buffet: nomeA, nome: "Ana", cadastro: { nome: "Ana Souza", telefone: v.cadastro && (v.cadastro as R).telefone, ...(com178 ? { comEndereco: true } : {}) } });
       assert.deepEqual([await contar("equipe_app_eventos"), await contar("equipe_app_sessoes")], antes);
       assert.equal(await ativacoes(ana), 0);
       const r = await cadastrar(s, { cpf: cpfAna.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4") });
@@ -217,11 +221,20 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       await assert.rejects(cadastrar(s, { cpf: cpfAna }), erro(409, /Já existe uma conta/));
       assert.deepEqual([await contar("equipe_pessoas"), await contar("equipe_app_eventos"), await ativacoes(id)], [...antes, 0]);
       // Exatamente 16 anos hoje, com responsável.
-      const r = await cadastrar(s, { nascimento: anos(16), responsavelNome: "Carla Lima", responsavelTelefone: "61977776666", responsavelAutoriza: true });
+      const cpfMenor = cpf(), nascMenor = anos(16);
+      const r = await cadastrar(s, { cpf: cpfMenor, nascimento: nascMenor, responsavelNome: "Carla Lima", responsavelTelefone: "61977776666", responsavelAutoriza: true });
       const d = (await leitura.consultarApp(r.sessao!.token)).dados;
       assert.equal(d.pessoa.menorDeIdade, true);
       assert.equal(d.pessoa.responsavel, "Carla Lima");
-      assert.deepEqual(Object.keys(d.pessoa).sort(), ["email", "menorDeIdade", "nome", "parcial", "responsavel", "telefone"], "CPF e nascimento nunca voltam");
+      // A 178 e as seguintes acrescentam campos (endereço, exclusão, contato); CPF e nascimento nunca voltam em nenhuma delas.
+      // r1 do Astra (P2): a busca desce em todos os níveis, e só os campos conhecidos da 178 em diante podem somar-se aos de base.
+      const base = ["email", "menorDeIdade", "nome", "parcial", "responsavel", "telefone"], chaves = Object.keys(d.pessoa).sort();
+      const todas = (o: unknown): string[] => o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => [k, ...todas(v)]) : [];
+      assert.ok(!todas(d.pessoa).some((k) => /cpf|nascimento/i.test(k)), "CPF e nascimento nunca voltam");
+      const texto = JSON.stringify(d.pessoa);
+      assert.ok(!texto.includes(cpfMenor) && !texto.includes(nascMenor), "nem o valor do CPF ou do nascimento, em campo nenhum");
+      const extras = com178 ? ["comEndereco", "contatoAutorizado", "endereco", "podeExcluir"] : [];
+      assert.deepEqual(chaves.filter((k) => !extras.includes(k)), base);
       const pa = await painel.consultarAcessoAoApp(id, gA.ctx());
       assert.deepEqual([pa.menorDeIdade, pa.responsavel], [true, { nome: "Carla Lima", telefone: "61977776666" }]);
       assert.equal((await painel.consultarAcessoAoApp(id, opA.ctx())).responsavel, null, "contato do responsável só para a Gestão");
@@ -279,6 +292,28 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       for (let i = 0; i < 3; i++) await vagaCom(gA, A, ana, 16000, false);
       assert.equal((await leitura.consultarApp(tokenAna)).dados.agenda.length, 4);
       assert.equal(await consultas(), umaFesta);
+      // Nem com a quantidade de convites individuais abertos da mesma empresa (r10 e r11 do Astra, P3; r1 da correção, P3): com a
+      // pessoa de 16 anos nos turnos, a trava da noite consulta o banco uma vez por empresa (A e B), não por convite. Os turnos são
+      // de dia: nenhum convite ganha a trava. Nascimento e convites extras devolvidos depois.
+      const menor = (sim: boolean) => emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query(`UPDATE equipe_pessoas SET nascimento=$2::date,responsavel_nome=$3,responsavel_telefone=$4,responsavel_autorizou_em=CASE WHEN $3::text IS NULL THEN NULL ELSE clock_timestamp() END
+          WHERE id=(SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id=$1::uuid ORDER BY encerrado_em DESC NULLS FIRST LIMIT 1)`,
+          sim ? [ana, anos(16, -1), "Carla Lima", "61977776666"] : [ana, "1995-03-10", null, null]);
+      });
+      await menor(true);
+      try {
+        const comMenor = await consultas();
+        assert.equal(comMenor, umaFesta + 2, "menor nos turnos: uma consulta da noite por empresa");
+        const extras = [];
+        for (let i = 0; i < 3; i++) extras.push(await vagaCom(gA, A, ana, 17000, true));
+        const cinco = (await leitura.consultarApp(tokenAna)).dados.convites;
+        assert.deepEqual([cinco.length, cinco.filter((c) => c.menorNoturno).length], [5, 0], "de dia, sem trava");
+        assert.equal(await consultas(), comMenor);
+        for (const x of extras) await cv.comandarConvites(x.p.festaId, { chave: randomUUID(), versaoId: x.p.versao, acao: "revogar_oferta", vagaId: x.vagaId, ofertaId: x.ofertaId, motivo: "Fim do teste" }, gA.ctx());
+      } finally { await menor(false); }
+      assert.equal((await leitura.consultarApp(tokenAna)).dados.convites.length, 2);
+      assert.equal(await consultas(), umaFesta, "adulta: a trava da noite não consulta");
       // Sessão aberta só pelo link do B não vê nada do A.
       const s2 = await emitir(anaB, gB), so = (await entrar({ acao: "entrar", segredo: s2, como: "ENTRAR" })).sessao!.token;
       const db = (await leitura.consultarApp(so)).dados;
@@ -342,7 +377,8 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.equal("aceiteNovo" in (await leitura.consultarApp(um1)).dados.pessoa, false);
       await c3.query("UPDATE equipe_pessoas SET termos_versao='2026-12-22-minuta4' WHERE id=(SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id=$1::uuid AND encerrado_em IS NULL)", [id]);
       const antiga = (await leitura.consultarApp(um1)).dados.pessoa;
-      assert.deepEqual([antiga.aceiteNovo, "comEndereco" in antiga], [true, false]);
+      // r1 do Astra (P2): com a 178 o valor tem de ser true; sem ela, a chave não existe.
+      assert.deepEqual([antiga.aceiteNovo, com178 ? antiga.comEndereco : "comEndereco" in antiga], [true, com178 ? true : false]);
       assert.deepEqual(await conta.atualizarDadosDoApp({ aceite: true, termosVersao: TERMOS_APP_VERSAO, privacidadeVersao: versaoVigente("PRIVACIDADE").versao }, um1), { alterados: 1 });
       assert.equal("aceiteNovo" in (await leitura.consultarApp(um1)).dados.pessoa, false);
       // Aparelho vencido não é outro aparelho: nada a encerrar, nada no histórico.
