@@ -588,14 +588,27 @@ async function copiarRegras(tx: DbExecutor, empresaId: string, origemId: string 
       [origemId, destinoId, empresaId, corte],
     );
   }
-  // Todo horário precisa de categoria de preço em cada dia em que existe; sem origem, promocional (PADRAO).
-  await tx.query(
+  await garantirCategoriaDosDias(tx, destinoId, dias, corte);
+}
+
+/**
+ * Todo horário precisa de categoria de preço em cada dia em que existe; sem ela, nenhum pacote tem preço no dia e a agenda
+ * pública bloqueia o período. Dia sem regra que valha do corte em diante recebe promocional (PADRAO). Vale para o horário
+ * novo e para o já existente que ganha dias. Devolve os dias preenchidos.
+ */
+async function garantirCategoriaDosDias(tx: DbExecutor, horarioId: string, dias: number[], corte: string) {
+  const r = await tx.query<{ dia: number }>(
     `INSERT INTO regras_categoria_horario (dia_semana, configuracao_agenda_id, categoria_horario, vigencia_inicio, ativo, observacoes)
      SELECT d, $1::uuid, 'PADRAO', $3::date, true, 'Padrão da configuração da agenda (093)'
        FROM unnest($2::smallint[]) AS d
-      WHERE NOT EXISTS (SELECT 1 FROM regras_categoria_horario r WHERE r.configuracao_agenda_id = $1::uuid AND r.dia_semana = d AND r.ativo)`,
-    [destinoId, dias, corte],
+      WHERE NOT EXISTS (SELECT 1 FROM regras_categoria_horario r WHERE r.configuracao_agenda_id = $1::uuid AND r.dia_semana = d AND r.ativo
+                           AND (r.vigencia_fim IS NULL OR r.vigencia_fim >= $3::date))
+     ON CONFLICT (dia_semana, configuracao_agenda_id, vigencia_inicio)
+     DO UPDATE SET categoria_horario = 'PADRAO', ativo = true, vigencia_fim = NULL
+     RETURNING dia_semana AS dia`,
+    [horarioId, dias, corte],
   );
+  return r.rows.map((x) => Number(x.dia)).sort((a, b) => a - b);
 }
 
 /** Horário técnico do modo livre: preço, disponibilidade e descontos por dia da semana (decisão de Felipe). */
@@ -792,6 +805,8 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
   } : null);
   const herdados = antes.horarios.every((h) => h.herdado);
   const gravados: string[] = [];
+  // Dias de horários já existentes que estavam sem categoria de preço e foram preenchidos neste salvamento.
+  const categoriasCriadas: { horarioId: string; dias: number[] }[] = [];
   // Códigos já ocupados no escopo: TODOS os horários próprios da projeção, inclusive os removidos (ativo = false) e o
   // técnico do modo livre, porque o índice único (062) vale para todos; e os escolhidos neste salvamento. Antes eram só os
   // ativos, e um horário novo na posição de um removido recebia o código dele (10/12/2026, "Já existe um horário com o
@@ -821,6 +836,8 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
           ...(depoisDisponivel ? [ajuste.depois] : [])],
       );
       id = atual.id;
+      const diasCriados = await garantirCategoriaDosDias(tx, id, h.dias, corte);
+      if (diasCriados.length > 0) categoriasCriadas.push({ horarioId: id, dias: diasCriados });
     } else {
       // Horário novo do escopo. Vindo do assistente sobre um herdado, mantém o código (TURNO_1/TURNO_2) se ele estiver
       // livre no escopo (senão recebe um HORARIO_n) e copia as regras de preço, disponibilidade e desconto do herdado;
@@ -881,7 +898,7 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
   const depois = await lerAgendaEscopo(tx, ctx.empresaId, input.estabelecimentoId);
   // Astra r1 (P2): salvar de novo a mesma agenda (inclusive o par antes/depois igual ao efetivo) não muda o agregado,
   // não muda a versão e não acrescenta AGENDA_ATUALIZADA; só a mudança efetiva é auditada.
-  if (antes.config && antes.versaoAgenda === depois.versaoAgenda && fotografiaAuditada(antes) === fotografiaAuditada(depois)) return depois;
+  if (categoriasCriadas.length === 0 && antes.config && antes.versaoAgenda === depois.versaoAgenda && fotografiaAuditada(antes) === fotografiaAuditada(depois)) return depois;
   await auditarMutacaoComercial(tx, {
     usuarioId: ctx.usuarioId,
     requestId: ctx.requestId,
@@ -891,7 +908,7 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
     entidadeId: depois.horarios[0]?.id ?? ctx.empresaId,
     empresaId: ctx.empresaId,
     antes: { estabelecimentoId: input.estabelecimentoId, versaoAgenda: antes.versaoAgenda, config: antes.config, horarios: antes.horarios.map(({ festasFuturas, ...h }) => ({ ...h, festas: festasFuturas.quantidade })) },
-    depois: { estabelecimentoId: input.estabelecimentoId, origem, versaoAgenda: depois.versaoAgenda, config: depois.config, saloes: depois.saloes, horarios: depois.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade, saloes: h.saloes, ajusteInicioMinutos: h.ajusteInicioMinutos, ajusteInicioAntesMinutos: h.ajusteInicioAntesMinutos, ajusteInicioDepoisMinutos: h.ajusteInicioDepoisMinutos })) },
+    depois: { estabelecimentoId: input.estabelecimentoId, origem, versaoAgenda: depois.versaoAgenda, ...(categoriasCriadas.length > 0 ? { categoriasCriadas } : {}), config: depois.config, saloes: depois.saloes, horarios: depois.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade, saloes: h.saloes, ajusteInicioMinutos: h.ajusteInicioMinutos, ajusteInicioAntesMinutos: h.ajusteInicioAntesMinutos, ajusteInicioDepoisMinutos: h.ajusteInicioDepoisMinutos })) },
   });
   return depois;
 }
