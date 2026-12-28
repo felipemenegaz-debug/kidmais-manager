@@ -238,7 +238,7 @@ test('menu com um convite cheio e outro livre: conta os dois e avisa que um leva
   assert.ok(elementos(a).find(n => n.type === m.Convites) === undefined, 'a aba Agenda está aberta');
   assert.match(menu(a), /Convites2, 2 para responder, 1 leva à lista de espera1 leva à espera/);
   m.e.proxima = dados([convite('c2')]); a = await m.passar(60_000);
-  assert.match(menu(a), /Convites1, 1 para responder(?!,)/); assert.doesNotMatch(menu(a), /com espera/, 'sem convite cheio, sem aviso');
+  assert.match(menu(a), /Convites1, 1 para responder(?!,)/); assert.doesNotMatch(menu(a), /à espera/, 'sem convite cheio, sem aviso');
 });
 
 test('resposta a caminho (rede lenta): a releitura que termina antes dela não fecha o detalhe; sem resposta dada, fecha', async (t) => {

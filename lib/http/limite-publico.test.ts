@@ -394,6 +394,9 @@ test('rota de convite do app: admissão LEITURA antes de ler o corpo, "ver" sem 
     assert.ok(pos('verificarOrigem(request)') < pos("limitarPublico(request, 'LEITURA')"), 'origem conferida antes da admissão');
     assert.ok(pos("limitarPublico(request, 'LEITURA')") < pos('lerCorpo(request)'), 'admissão antes de ler o corpo');
     assert.ok(pos('lerCorpo(request)') < pos('limitarRespostaDoApp(request)'), 'limite das respostas depois do corpo');
+    // A recusa de cada limite é devolvida (r1 do Astra, P3): a da LEITURA antes de ler o corpo; a das respostas logo depois de calculada.
+    assert.ok(pos("limitarPublico(request, 'LEITURA')") < pos('if (admissao) return admissao;') && pos('if (admissao) return admissao;') < pos('lerCorpo(request)'), 'a recusa da LEITURA volta antes do corpo');
+    assert.ok(pos('limitarRespostaDoApp(request)') < pos('if (limite) return limite;'), 'a recusa do limite das respostas volta');
     assert.match(fonte, /=== 'ver' \? null : limitarRespostaDoApp\(request\)/, '"ver" não passa pelo limite das respostas');
     const entrada = readFileSync('app/equipe-app/api/entrada/route.ts', 'utf8');
     assert.match(entrada, /=== 'ver' \? null : await limitarPublico\(request, 'IDENTIDADE'\)/, 'o cadastro e a entrada continuam no IDENTIDADE (CPF)');
