@@ -330,14 +330,14 @@
       "arquivo": "equipe-da-festa.md",
       "id": "equipe-da-festa",
       "titulo": "Equipe da festa",
-      "versao": 1,
-      "vigenteDesde": "2026-12-26",
+      "versao": 2,
+      "vigenteDesde": "2026-12-28",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "d9749d3076be0a52388b04ba38e5f909813e3fc196786928b17fd091ab50d326"
+      "sha256": "0c124d256730cd5d010457b2221c8874f8025c73bd14065d1a319db5b1be0217"
     },
     {
       "arquivo": "profissionais-e-regras-de-equipe.md",
