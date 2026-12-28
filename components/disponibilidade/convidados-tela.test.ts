@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement, type ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { legendaMinimo, minimoDoDia, convidadosDaUrl, datasProximas, estadoDoDia, linkContatoBuffet, resumoSemanal, whatsappComMensagem, textoCapacidade } from './convidados-tela.ts';
+import { diaVendavel, minimoDoDia, convidadosDaUrl, datasProximas, estadoDoDia, linkContatoBuffet, resumoSemanal, whatsappComMensagem } from './convidados-tela.ts';
 import { precoDoMinimo } from '../../lib/comercial/oferta-intervalo.ts';
 import { motivoNaoComporta, pacotesExibidos, separarPorConvidados, type FatosPacote } from '../fechamento/pacotes-tela.ts';
 import { PACOTES_FECHAMENTO_V1 } from '../fechamento/data.ts';
@@ -46,13 +46,10 @@ test('S-C: estado do dia distingue "sem salão" de ocupado', () => {
     assert.equal(estadoDoDia(dia('2026-11-01', ['INDISPONIVEL'], { opcoes: 0, motivo: 'CAPACIDADE' })), 'SEM_SALAO');
 });
 
-test('S-C: textos de opções', () => {
-    assert.equal(textoCapacidade(undefined, 80), null);
-    assert.equal(textoCapacidade({ opcoes: 2, motivo: 'OK' }, null), null);
-    assert.equal(textoCapacidade({ opcoes: 2, motivo: 'OK' }, 80), '2 opções de salão');
-    assert.equal(textoCapacidade({ opcoes: 1, motivo: 'OK' }, 80), 'Só 1 opção de salão');
-    assert.equal(textoCapacidade({ opcoes: 0, motivo: 'CAPACIDADE' }, 80), 'Sem salão para 80');
-    assert.equal(textoCapacidade({ opcoes: 0, motivo: 'OCUPADO' }, 80), 'Indisponível');
+test('agenda do cliente: o calendário só diz se há horário à venda (sem "parcial")', () => {
+    assert.equal(diaVendavel(undefined), false);
+    assert.equal(diaVendavel(dia('2026-11-01', ['DISPONIVEL', 'INDISPONIVEL'])), true);
+    assert.equal(diaVendavel(dia('2026-11-01', ['INDISPONIVEL'])), false);
 });
 
 test('S-C: datas próximas — só livres, a partir de hoje, as 3 mais perto, em ordem', () => {
@@ -139,7 +136,7 @@ test('P3-R2: a consulta vai até o fim do mês seguinte (no máximo 62 dias) e a
 test('P3-R2: a tela pede até o fim do mês seguinte', () => {
     const fonte = readFileSync('components/disponibilidade/DisponibilidadePublica.tsx', 'utf8');
     assert.match(fonte, /fimDoMesSeguinte\(ano, mes\)/);
-    assert.match(fonte, /doMes\(porData, ano, mes\)\.some/);
+    assert.match(fonte, /descontosDoMes = doMes\(porData, ano, mes\)/, "legenda só do mês visível");
 });
 
 test('Pacotes e preços desde a abertura: antes dos convidados e depois, só pela instalação', () => {
@@ -192,10 +189,7 @@ test('D-FP-6: só marca o dia se todos os períodos vendáveis exigirem mínimo'
     assert.equal(estadoDoDia(sabado), 'MINIMO');
     assert.equal(minimoDoDia(sabado), 50);
     const quinta = dia('2026-11-26', ['DISPONIVEL']);
-    assert.equal(legendaMinimo([quinta], 30), null);
-    assert.equal(legendaMinimo([quinta, sabado], 30), 'Mínimo de 50 convidados');
     quinta.periodos[0].minimoFaturavel = 40;
-    assert.equal(legendaMinimo([quinta, sabado], 30), 'Cobrança mínima acima de 30 convidados');
     const mista = dia('2026-12-01', ['DISPONIVEL', 'DISPONIVEL']);
     mista.periodos[0].minimoFaturavel = 80;
     assert.equal(estadoDoDia(mista), 'DISPONIVEL');

@@ -6,7 +6,7 @@ import {
   EXCLUSIVOS, fraseConvivencia, GRUPOS_ITEM, idadeSugerida, NOMES_GRUPO, pendenciasPublicacao,
   type Exclusivo, type GrupoItem,
 } from "./salao-apresentacao-regras.ts";
-import { itensDosPacotesDoSalao, pacotesElegiveisDoSalao } from "./salao-pacotes.ts";
+import { itensDosPacotesDoSalao, pacotesElegiveisDoSalao, salaoRecebePacote } from "./salao-pacotes.ts";
 import { estadoCombinados } from "./estado-combinados.ts";
 import { combinadosPublicos } from "./combinados-publicos.ts";
 import { menorPreco, pacotesDaOfertaPublica, precoMinimo, precosPublicosDeHoje } from "../comercial/oferta-publica.ts";
@@ -229,7 +229,10 @@ export function motivoRecomendado(convidados: number, capacidade: number | null)
   return capacidade == null ? `indicado para ${convidados}` : `indicado para ${convidados} · cabe até ${capacidade}`;
 }
 
-export type ConsultaPublica = { data: string; configuracaoId: string; inicio: string; fim: string; convidados: number };
+export type ConsultaPublica = { data: string; configuracaoId: string; inicio: string; fim: string; convidados: number;
+  /** Agenda do cliente (28/12/2026): código do pacote já escolhido; só os salões que o recebem aparecem. */
+  pacote?: string;
+};
 
 /**
  * Lista pública (D2): salões prontos ELEGÍVEIS no horário pedido (inelegível nem aparece), com a situação e o
@@ -242,6 +245,12 @@ export async function listarSaloesPublicos(
   const situacoes = await situacaoDosSaloesNoHorario({ ...consulta, incluirCombinados: comCombinados }, db, escopo);
   if (!situacoes) naoPublicado();
   const porId = new Map(situacoes!.map((s) => [s.salaoId, s.situacao]));
+  if (consulta.pacote) {
+    for (const s of prontos.filter((x) => porId.has(x.id)))
+      if (!(await salaoRecebePacote(db, escopo.empresaId!, s.id, consulta.pacote))) porId.delete(s.id);
+    // Nenhum salão publicado e livre recebe o pacote (o livre dele não tem página pronta): a etapa não se aplica.
+    if (!prontos.some((s) => porId.get(s.id) === "livre")) naoPublicado();
+  }
   // E2b (D-E2b-4, P2-E2b-2): o combinado só aparece com pacote no universo efetivo — catálogo do endereço ∩ pacotes que
   // o servem ∩ comportam N (o mesmo da etapa de pacotes); a faixa usa o menor preço publicado não nulo desse universo.
   // Data, horário e tabela ficam fora (limite declarado: a cotação seguinte explica).

@@ -6,6 +6,7 @@ import * as rotas from '../../lib/fechamentos/rota-publica.ts';
 import * as navegacao from '../../lib/pagina-embutida/navegacao.ts';
 import * as saloesTela from './saloes-tela.ts';
 import { diferencas, faixaCombinado, linhaNumeros, mesPorExtenso, organizar, selecaoInicial, seguirSemEtapa, seloAlternativa, textoAvisoSalao, motivoDaRecusa, textoSituacao, type ListaPublica } from './saloes-tela.ts';
+import { buscaDaAgenda } from '../disponibilidade/pacotes-da-data.ts';
 import { candidatoDaEntrada, destinoDaRecusaDoSalao, motivoForaDoSalao, situacaoDoPreferido } from '../fechamento/salao-preferido.ts';
 import { soAMaisRecente } from '../fechamento/convidados-trava.ts';
 import type { SalaoPublico } from '../../lib/agenda/salao-publico.ts';
@@ -103,6 +104,7 @@ test('Umami: monta a abertura de salões só quando a lista é exibida', async (
                 '@/components/fechamento/FestaDecoracao': { default: () => null },
                 '@/components/fechamento/MarcaPublica': { useMarcaPublica: () => ({ kidmais: true }), usePaginaEmbutida: () => false, useTrocaDeTela: () => [false, () => true], MarcaPublicaCabecalho: () => null },
                 '@/components/disponibilidade/convidados-tela': {},
+                '@/components/disponibilidade/pacotes-da-data': { buscaDaAgenda },
                 '@/lib/fechamentos/rota-publica': rotas,
                 '@/lib/pagina-embutida/navegacao': navegacao,
                 './saloes-tela': saloesTela,
@@ -219,6 +221,11 @@ test('E2b: recusa do envio volta aos salões só com voltarParaSaloes (E2b), sem
         { codigo: 'SALAO_INDISPONIVEL', detalhes: { voltarParaSaloes: true } })!, 'http://x');
     assert.deepEqual(['data', 'configuracaoId', 'ajuste', 'inicio', 'fim'].map((k) => outro.searchParams.get(k)), ['2026-11-22', 'c2', '-30', '14:30', '18:00']);
     assert.equal(outro.searchParams.has('motivo'), false);
+    // O pacote enviado vence o da URL (o cliente pode ter trocado na etapa Pacote); sem pacote, o antigo não fica.
+    const comPacote = new URLSearchParams(atuais); comPacote.set('pacote', 'ESSENCIAL');
+    const recusa = { codigo: 'SALAO_INDISPONIVEL', detalhes: { voltarParaSaloes: true } };
+    assert.equal(new URL(destinoDaRecusaDoSalao('buffet-a', comPacote, { ...enviado, pacote: 'COMPLETA' }, recusa)!, 'http://x').searchParams.get('pacote'), 'COMPLETA');
+    assert.equal(new URL(destinoDaRecusaDoSalao('buffet-a', comPacote, enviado, recusa)!, 'http://x').searchParams.has('pacote'), false);
     assert.equal(destinoDaRecusaDoSalao('buffet-a', atuais, enviado, { codigo: 'SALAO_INDISPONIVEL' }), null, 'E2a: sem detalhes, sem volta');
     assert.equal(destinoDaRecusaDoSalao('buffet-a', atuais, enviado, { codigo: 'HORARIO_NAO_DISPONIVEL', detalhes: { voltarParaSaloes: true } }), null);
     assert.equal(destinoDaRecusaDoSalao('buffet-a', atuais, enviado, null), null);

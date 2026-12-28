@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+// HISTÓRICO: prova a agenda anterior a 28/12/2026 (período antes do pacote). A tela atual é provada por scripts/agenda-cliente-ui.cjs.
 /** E2E opt-in da S-D ("Conheça os salões" e salão de preferência) no fluxo público /b/<código>, com PostgreSQL DESCARTÁVEL
  * e dados sintéticos (modelo 106: o staging com a 106). Restaura SOMENTE o banco sintético do runner. Nenhum .env, banco
  * real, e-mail, provedor ou serviço Render. Execute com os três KIDMAIS_* do descartável, KIDMAIS_PLAYWRIGHT_MODULE e Chrome.

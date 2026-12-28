@@ -29,6 +29,12 @@ export async function pacotesElegiveisDoSalao(db: DbExecutor, empresaId: string,
   return (await db.query<{ id: string }>(`SELECT id::text AS id FROM (${SQL_PACOTES_ELEGIVEIS_DO_SALAO}) e ORDER BY id`, [empresaId, salaoId])).rows.map((r) => r.id);
 }
 
+/** Pacote já escolhido na agenda (código do servidor): o mesmo universo elegível do salão. */
+export async function salaoRecebePacote(db: DbExecutor, empresaId: string, salaoId: string, codigo: string): Promise<boolean> {
+  return (await db.query(`SELECT 1 FROM (${SQL_PACOTES_ELEGIVEIS_DO_SALAO}) e JOIN pacotes escolhido ON escolhido.id = e.id WHERE escolhido.codigo = $3 LIMIT 1`,
+    [empresaId, salaoId, codigo])).rows.length > 0;
+}
+
 export async function itensDosPacotesDoSalao(db: DbExecutor, empresaId: string, salaoId: string) {
   const elegiveis = SQL_PACOTES_ELEGIVEIS_DO_SALAO;
   const total = Number((await db.query<{ n: number }>(`SELECT count(DISTINCT id)::int AS n FROM (${elegiveis}) e`, [empresaId, salaoId])).rows[0]?.n ?? 0);
