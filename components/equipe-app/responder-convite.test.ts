@@ -14,12 +14,12 @@ test.beforeEach(() => { Date.now = () => agora; });
 test.afterEach(() => { Date.now = agoraReal; });
 
 function montar(respostas: Resposta[]) {
-  const pedidos: { url: string; corpo: Record<string, unknown> }[] = [], avisos: string[] = [];
+  const pedidos: { url: string; corpo: Record<string, unknown> }[] = [], avisos: string[] = [], envios: boolean[] = [];
   const c = carregarComponente('components/equipe-app/ResponderConvite.tsx', {
     '@/components/acesso/token': { postarPublico: async (url: string, corpo: Record<string, unknown>) => { pedidos.push({ url, corpo }); return respostas.shift() ?? new Promise(() => {}); } },
     './AppEquipe.module.css': cssFalso });
   let montado = true;
-  const tela = () => c.render('ResponderConvite', { ofertaId: 'of-1', aoResponder: () => avisos.push('respondeu'), aoPerderAcesso: () => avisos.push('sem acesso') });
+  const tela = () => c.render('ResponderConvite', { ofertaId: 'of-1', aoResponder: () => avisos.push('respondeu'), aoPerderAcesso: () => avisos.push('sem acesso'), aoEnviar: (sim: boolean) => envios.push(sim) });
   const esperar = async () => { for (let k = 0; k < 8; k += 1) { tela(); c.efeitos(); await tique(); } };
   const botoes = () => elementos(tela()).filter(e => e.type === 'button').map(texto);
   const botao = (rotulo: string) => { const b = elementos(tela()).find(e => e.type === 'button' && texto(e) === rotulo); assert.ok(b, `botão ${rotulo} (há: ${botoes().join(' | ')})`); return b; };
@@ -27,7 +27,7 @@ function montar(respostas: Resposta[]) {
   const tocarJunto = async (rotulo: string) => { (botao(rotulo).props.onClick as () => void)(); await esperar(); };
   const sair = () => { if (montado) { c.desmontar(); montado = false; } };
   const abrir = async () => { tela(); c.efeitos(); await new Promise(r => setTimeout(r, 1)); await esperar(); };
-  return { c, pedidos, avisos, tela, botoes, botao, clicar, tocarJunto, sair, abrir, ler: () => texto(tela()), alerta: () => elementos(tela()).filter(e => e.props.role === 'alert').map(texto) };
+  return { c, pedidos, avisos, envios, tela, botoes, botao, clicar, tocarJunto, sair, abrir, ler: () => texto(tela()), alerta: () => elementos(tela()).filter(e => e.props.role === 'alert').map(texto) };
 }
 
 test('abre pedindo "ver" e aceita com os termos recebidos', async () => {
@@ -141,7 +141,31 @@ test('401: o aplicativo é avisado e a mensagem fica à vista (se a sessão aind
 test('sem conexão ao abrir: erro com Tentar de novo; ao responder: erro e os botões ficam', async () => {
   const m = montar([{ ok: false, erro: 'Falha de conexão. Tente novamente.', status: 0 }, aberta(), { ok: false, erro: 'Falha de conexão. Tente novamente.', status: 0 }]);
   await m.abrir(); assert.deepEqual(m.alerta(), ['Falha de conexão. Tente novamente.']);
+  assert.equal(texto(elementos(m.tela()).find(e => e.props.role === 'status')), '', 'a falha ao abrir é lida uma vez só, pelo alerta');
   await m.clicar('Tentar de novo'); assert.deepEqual(m.botoes(), ['Aceitar convite', 'Não posso']);
   await m.clicar('Aceitar convite'); assert.deepEqual(m.alerta(), ['Falha de conexão. Tente novamente.']); assert.deepEqual(m.botoes(), ['Aceitar convite', 'Não posso']);
   assert.deepEqual(m.avisos, []);
+});
+
+test('"Voltar" na confirmação devolve o foco ao botão que a abriu ("Não posso" e "Sair da lista de espera")', async () => {
+  const m = montar([aberta(), { ok: true, data: { situacao: 'ESPERA', mensagem: 'Na espera.', termos: TERMOS } }]); await m.abrir();
+  const alvo = { focou: 0, focus() { this.focou += 1; } };
+  (m.botao('Não posso').props.ref as { current: unknown }).current = alvo;
+  await m.clicar('Não posso'); assert.equal(alvo.focou, 0, 'abrir a confirmação leva o foco à pergunta, não ao botão');
+  await m.clicar('Voltar'); assert.equal(alvo.focou, 1, 'Voltar devolve o foco a "Não posso"');
+  await m.clicar('Aceitar convite'); const sair = { focou: 0, focus() { this.focou += 1; } };
+  (m.botao('Sair da lista de espera').props.ref as { current: unknown }).current = sair;
+  await m.clicar('Sair da lista de espera'); await m.clicar('Voltar'); assert.equal(sair.focou, 1, 'Voltar devolve o foco a "Sair da lista de espera"');
+});
+
+test('resposta a caminho: avisa o aplicativo ao enviar e quando a resposta chega (dando certo ou não); abrir não avisa', async () => {
+  const m = montar([aberta(), { ok: false, erro: 'Falha de conexão. Tente novamente.', status: 0 }, { ok: true, data: { situacao: 'ACEITA' } }]); await m.abrir();
+  assert.deepEqual(m.envios, [], 'o "ver" não é resposta');
+  await m.clicar('Aceitar convite'); assert.deepEqual(m.envios, [true, false]);
+  let soltar!: (r: Resposta) => void; const m2 = montar([aberta(), new Promise<Resposta>(r => { soltar = r; }) as unknown as Resposta]); await m2.abrir();
+  (m2.botao('Aceitar convite').props.onClick as () => void)(); await tique();
+  assert.deepEqual(m2.envios, [true], 'enquanto a resposta não chega, o aplicativo segura o detalhe');
+  soltar({ ok: true, data: { situacao: 'ACEITA' } }); await tique(); await tique();
+  assert.deepEqual(m2.envios, [true, false]); assert.deepEqual(m2.avisos, ['respondeu']);
+  await m.clicar('Aceitar convite'); assert.deepEqual(m.envios, [true, false, true, false]);
 });
