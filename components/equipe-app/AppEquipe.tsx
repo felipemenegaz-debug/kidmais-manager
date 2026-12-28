@@ -122,6 +122,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   // Convite respondido nesta tela (B2b): a releitura tira ele da lista, mas o resultado fica à vista até a pessoa voltar.
   const [respondido, setRespondido] = useState<ConviteDoApp | null>(null);
   // Resposta a caminho (rede lenta): uma releitura que termine antes dela também não fecha o detalhe.
+  // A chegada de uma resposta antiga (de outro convite) não apaga a guarda do convite aberto agora.
   const [enviandoDe, setEnviandoDe] = useState<ConviteDoApp | null>(null);
   const daLista = tela.t === 'dentro' && abertoId ? [...tela.d.convites, ...tela.d.espera, ...tela.d.agenda].find(x => x.id === abertoId) ?? null : null;
   const guardado = [respondido, enviandoDe].find(x => x && x.id === abertoId) ?? null;
@@ -175,7 +176,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   else { const acao = <Atualizar lendo={atualizando} lidoAs={lidoAs} aoTocar={() => void atualizarAgora()} />, n = tela.d.convites.length, k = tela.d.convites.filter(c => c.cheia).length; conteudo = <>
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} respondido={respondido?.id === aberto.id}
       naEspera={tela.d.espera.some(x => x.id === aberto.id)} resposta={'prazo' in aberto && <ResponderConvite key={aberto.id} ofertaId={aberto.id} aoResponder={() => aoResponder(aberto)} aoPerderAcesso={perdeuAcesso}
-        aoEnviar={(sim: boolean) => setEnviandoDe(sim ? aberto : null)} />} />
+        aoEnviar={(sim: boolean) => setEnviandoDe(x => sim ? aberto : x?.id === aberto.id ? null : x)} />} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} acao={acao} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} acao={acao} />
         : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} voltas={voltas} />
         : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }}
