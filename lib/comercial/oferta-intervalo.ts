@@ -4,7 +4,7 @@ import { PACOTES_CONTRATAVEIS_V1, codigoDaOfertaDaDona } from "./pacotes-v1.ts";
 import { regrasPublicasDoPacote } from "./disponibilidade-pacote-publica.ts";
 import { motivoPacoteNoPeriodo, type OfertaPeriodo } from "./venda-periodo.ts";
 
-import { descontoSobreBase } from "./descontos-dia.ts";
+import { descontoSobreBase, ehDescontoDeData, PADRAO_CODIGO_DESCONTO_DATA } from "./descontos-dia.ts";
 import { centavosPorPontos } from "./modelo-preco.ts";
 import { promocaoDoDia, somarDescontos } from "./promocoes-pacote.ts";
 import { lerPromocoesPacote } from "./promocoes-pacote-db.ts";
@@ -33,6 +33,7 @@ type Linha = Parameters<typeof regrasPublicasDoPacote>[0][number] & {
   pacote: string; minimo: number | null; maximo: number | null;
   precos_cartao?: FaixaCartao[];
   percentual_cartao?: number;
+  desconto_codigo_cartao?: string | null;
   datas_com_preco: string[]; saloes: string[];
 };
 
@@ -129,6 +130,16 @@ const precosCartao = `(SELECT jsonb_agg(jsonb_build_object(
     WHERE pp.ativo AND pp.pacote_id = p.id AND pp.tabela_preco_id = tabela.id
       AND pp.categoria_horario IN (categoria.categoria_horario, 'GERAL'))`;
 
+// A regra de desconto que a cotação escolhe para a data e o horário do cartão ($2 e $5): percentual e código da mesma linha.
+const juncaoDescontoCartao = `
+      LEFT JOIN LATERAL (SELECT d.percentual, d.codigo FROM regras_desconto_pacote d
+               WHERE d.ativo AND d.pacote_id = p.id AND d.dia_semana = extract(isodow FROM $2::date)
+                 AND (d.configuracao_agenda_id = $5::uuid OR d.configuracao_agenda_id IS NULL)
+                 AND d.vigencia_inicio <= $2::date AND (d.vigencia_fim IS NULL OR d.vigencia_fim >= $2::date)
+               ORDER BY CASE WHEN d.configuracao_agenda_id = $5::uuid THEN 0 ELSE 1 END,
+                        CASE WHEN d.codigo ~ '${PADRAO_CODIGO_DESCONTO_DATA}' THEN 0 ELSE 1 END, d.prioridade, d.vigencia_inicio DESC
+               LIMIT 1) desconto_cartao ON true`;
+
 export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmais: boolean, inicio: string, fim: string, convidados?: number, porSalao = false, configuracaoCartao?: string, quantidadeCartao?: number) {
   // $4 só liga o filtro do endereço da dona (null em /b). Desde a F2 todo código V1 também casa com o padrão de código
   // livre, então na dona o filtro efetivo é "código em maiúsculas" (sete V1 + extras); o corte fino é codigoDaOfertaDaDona.
@@ -139,12 +150,7 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
   const { rows } = await db.query<Linha>(`${convidados ? ctesDatasComPreco : ""}
     SELECT p.codigo AS pacote, p.convidados_minimos AS minimo, p.convidados_maximos AS maximo,
            ${incluirPrecoCartao ? precosCartao + ` AS precos_cartao,
-             (SELECT d.percentual FROM regras_desconto_pacote d
-               WHERE d.ativo AND d.pacote_id = p.id AND d.dia_semana = extract(isodow FROM $2::date)
-                 AND (d.configuracao_agenda_id = $5::uuid OR d.configuracao_agenda_id IS NULL)
-                 AND d.vigencia_inicio <= $2::date AND (d.vigencia_fim IS NULL OR d.vigencia_fim >= $2::date)
-               ORDER BY CASE WHEN d.configuracao_agenda_id = $5::uuid THEN 0 ELSE 1 END, d.prioridade, d.vigencia_inicio DESC
-               LIMIT 1) AS percentual_cartao,` : ""}
+             desconto_cartao.percentual AS percentual_cartao, desconto_cartao.codigo AS desconto_codigo_cartao,` : ""}
            r.dia_semana, r.estado, r.configuracao_agenda_id::text AS configuracao_id,
            c.codigo, r.vigencia_inicio::text, r.vigencia_fim::text,
            ${convidados ? datasComPreco : "ARRAY[]::text[]"} AS datas_com_preco,
@@ -152,7 +158,7 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
       FROM pacotes p
       LEFT JOIN regras_disponibilidade_pacote r ON r.pacote_id = p.id AND r.ativo
        AND r.vigencia_inicio <= $3::date AND (r.vigencia_fim IS NULL OR r.vigencia_fim >= $2::date)
-      LEFT JOIN configuracao_agenda c ON c.id = r.configuracao_agenda_id${convidados ? juncaoDatasComPreco : ""}
+      LEFT JOIN configuracao_agenda c ON c.id = r.configuracao_agenda_id${convidados ? juncaoDatasComPreco : ""}${incluirPrecoCartao ? juncaoDescontoCartao : ""}
      WHERE p.empresa_id = $1::uuid AND p.ativo AND p.vigente AND p.arquivado_em IS NULL
        AND ($4::text[] IS NULL OR p.codigo = ANY($4::text[]) OR p.codigo ~ '^[A-Z][A-Z0-9_]{1,49}$')
      ORDER BY p.codigo, r.vigencia_inicio`, params);
@@ -174,10 +180,12 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
       const base = incluirPrecoCartao && quantidadeCartao && (!row.maximo || quantidadeCartao <= row.maximo)
         ? precoDoMinimo(row.precos_cartao ?? [], faturados) : null;
       const percentualDia = Number(row.percentual_cartao ?? 0);
-      const percentual = somarDescontos(percentualDia, promocaoCartao?.percentual ?? 0);
+      // Desconto de uma data não soma promoção, como na cotação.
+      const promocao = ehDescontoDeData(row.desconto_codigo_cartao) ? null : promocaoCartao;
+      const percentual = somarDescontos(percentualDia, promocao?.percentual ?? 0);
       const precoData: PrecoCartao | null = base === null ? null : {
         base, faturados, percentual, liquido: descontoSobreBase(base, percentual).aplicado,
-        ...(promocaoCartao ? { percentualDia, promocao: promocaoCartao } : {}),
+        ...(promocao ? { percentualDia, promocao } : {}),
       };
       pacote = { ...(incluirPrecoCartao && quantidadeCartao ? { precoData } : {}), codigo: row.pacote, convidadosMinimos: row.minimo, convidadosMaximos: row.maximo, disponibilidade: [],
         ...(incluirPrecoCartao && row.minimo ? { precoNoMinimo: precoDoMinimo(row.precos_cartao ?? [], row.minimo) } : {}),

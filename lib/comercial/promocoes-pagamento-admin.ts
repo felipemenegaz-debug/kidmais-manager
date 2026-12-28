@@ -159,7 +159,7 @@ const instalada = (tx: DbExecutor) => promocoesPacoteInstaladas(tx);
 
 async function maiorDescontoDia(tx: DbExecutor, empresaId: string): Promise<number | null> {
   const porPacote = await descontosPublicosDaEmpresa(tx, empresaId);
-  const todos = Object.values(porPacote ?? {}).flat().map((r) => r.percentual);
+  const todos = Object.values(porPacote ?? {}).flat().filter((r) => !r.especial).map((r) => r.percentual); // desconto de uma data não soma promoção
   return todos.length ? Math.max(...todos) : null;
 }
 

@@ -43,6 +43,8 @@ const EDITORES_DO_CATALOGO = [
     'lib/agenda/salao-apresentacao.ts#travarSalao#UPDATE#agenda_saloes',
     'lib/comercial/adicionais-admin.ts#excluirAdicionalAdmin#UPDATE#adicionais',
     'lib/comercial/adicionais-admin.ts#salvarAdicionalAdmin#UPDATE#adicionais',
+    // 28/12/2026: desconto de uma data. Trava só as linhas da mesma data, depois da trava da empresa; não espera outra linha.
+    'lib/comercial/descontos-data-admin.ts#salvarDescontoDataAdmin#UPDATE#regras_desconto_pacote',
     'lib/comercial/descontos-dia-admin.ts#linhasDaTela#UPDATE#regras_desconto_pacote',
     'lib/comercial/pacote-precos.ts#travarCorrente#UPDATE#tabelas_preco',
     'lib/comercial/pacotes-admin.ts#buscar#UPDATE#pacotes',
