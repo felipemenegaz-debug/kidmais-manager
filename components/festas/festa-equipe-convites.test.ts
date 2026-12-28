@@ -738,14 +738,14 @@ test('proposta C: resumo do topo em uma frase; pendências só quando existem', 
   const c = () => ({ ...convites(false), vagas: [{ ...base, vagaId: 'v-a', situacao: 'COBERTA', convite: null }, { ...base, vagaId: 'v-b' }, { ...base, vagaId: 'v-c', situacao: 'DESCOBERTA', convite: null },
     { ...base, vagaId: 'v-d', situacao: 'ENCERRADA', encerrada: true, convite: null }] });
   let a = await pronto(montar(c, [], eq));
-  assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas', '1 aguardando resposta', '1 vaga sem ninguém chamado'], 'a vaga encerrada não conta');
+  assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2', '1 aguardando resposta', '1 vaga sem ninguém chamado'], 'a vaga encerrada não conta');
   assert.doesNotMatch(texto(a), /Pendências:|vaga\(s\)|turno\(s\)|valor\(es\)/);
   // Pendências maiores que zero aparecem; as zeradas, não.
   a = await pronto(montar(c, [], { ...eq, pendentes: { descobertas: 2, aRevisar: 1, conflitos: 2, aConfirmar: 1 } }));
-  assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas', '1 aguardando resposta', '1 vaga sem ninguém chamado', '1 turno a revisar', '2 conflitos de horário', '1 valor a confirmar']);
+  assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2', '1 aguardando resposta', '1 vaga sem ninguém chamado', '1 turno a revisar', '2 conflitos de horário', '1 valor a confirmar']);
   // Sem a 168 (convites não instalados): ninguém aguarda; quem não tem titular está sem ninguém.
   a = await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], eq));
-  assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas'], 'sem convites, ninguém aguarda');
+  assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2'], 'sem convites, ninguém aguarda');
 });
 
 test('tela A (itens 2, 3 e 5): uma ação de destaque por situação; o resto fica em "Mais opções" e nada some', async () => {
@@ -1269,11 +1269,11 @@ test('rodada 2 (P3-6) e proposta C: o resumo do topo omite "aguardando resposta"
   const v = equipe.vagas[0];
   const eq = { ...equipe, vagas: [{ ...v, id: 'v-a', titular: titularAna }, { ...v, id: 'v-b' }] };
   const vagasC = (comConvite: boolean) => [{ ...convites(false).vagas[0], vagaId: 'v-a', situacao: 'COBERTA' }, { ...convites(comConvite).vagas[0], vagaId: 'v-b' }];
-  assert.deepEqual(topo(await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], eq))), ['Falta 1 de 2 pessoas']);
-  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(false) }), [], eq))), ['Falta 1 de 2 pessoas'], 'fora do plano');
+  assert.deepEqual(topo(await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], eq))), ['1 de 2 vagas preenchidas · falta 1']);
+  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(false) }), [], eq))), ['1 de 2 vagas preenchidas · falta 1'], 'fora do plano');
   // Zeros não aparecem; fora do plano com convite antigo aguardando, a etiqueta aparece para a conta fechar.
-  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false), vagas: vagasC(false) }), [], eq))), ['Falta 1 de 2 pessoas']);
-  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(true) }), [], eq))), ['Falta 1 de 2 pessoas', '1 aguardando resposta']);
+  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false), vagas: vagasC(false) }), [], eq))), ['1 de 2 vagas preenchidas · falta 1']);
+  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(true) }), [], eq))), ['1 de 2 vagas preenchidas · falta 1', '1 aguardando resposta']);
 });
 
 test('rodada 2 (P3-7): o aviso diz "<Buffet> confirma você como…"; cadastro que não é pessoa é chamado pelo nome inteiro, no aviso e na mensagem do convite', async () => {
@@ -1415,7 +1415,7 @@ test('proposta C: o topo conta quem foi chamado em lote; Lembrar fica na linha d
   await comJanela(async () => {
     const m = montar(() => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(2, 'Bia Lima', 'ABERTA'), conviteC(3, 'Caio Reis', 'RECUSADA'), conviteC(4, 'Duda Melo', 'VENCIDA')])] }), [], equipeC, prestadoresB2);
     const a = await pronto(m);
-    assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas', '1 aguardando resposta', '1 vaga sem ninguém chamado']);
+    assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2', '1 aguardando resposta', '1 vaga sem ninguém chamado']);
     const bia = linhaDe(a, 'Bia Lima')!;
     const lembrar = elementos(bia).find(e => e.type === 'a' && texto(e) === 'Lembrar')!;
     assert.match(String(lembrar.props.href), /wa\.me/);
@@ -1438,7 +1438,7 @@ test('proposta C: função completa nasce recolhida com os nomes à vista; valor
     const completa = (extra: object = {}) => ({ ...equipeC, vagas: [{ ...equipeC.vagas[0], titular: { ...titularAna, ...extra } }] });
     let m = montar(() => convitesB2(), [], completa(), prestadoresB2);
     let a = await pronto(m);
-    assert.deepEqual(topo(a), ['Equipe completa: 1 pessoa']);
+    assert.deepEqual(topo(a), ['Equipe completa: 1 vaga preenchida']);
     const corpo = (arv: unknown) => elementos(elementos(arv).find(e => e.type === 'article' && e.props['aria-label'] === 'Função Garçom')).find(e => e.type === 'div' && 'hidden' in e.props)!;
     assert.equal(corpo(a).props.hidden, true);
     assert.ok(elementos(a).some(e => e.type === 'p' && texto(e) === 'Ana Souza'), 'nome à vista');
@@ -1630,4 +1630,15 @@ test('proposta C (Astra r3): copiar pelo cartão em "Vagas desta função" devol
     area.falha = false; await acionar(doCartao());
     assert.equal(lembrar(), true);
   }));
+});
+
+test('proposta C: o topo diz de onde vem o número de vagas, só com a regra lida e com vaga por preencher', async () => {
+  const v = equipe.vagas[0], titular = { designacaoId: 'd1', prestadorId: 'p1', nome: 'Ana Souza', tipo: 'PESSOA', desde: '2027-06-01T10:00', valorCentavos: 18000, aConfirmar: false, conflitos: [] };
+  const sugestao = { ok: true, aplicavel: true, regraId: 'r', regraRevisao: 1, convidados: 50, faixa: { de: 20, ate: 50 }, faltam: 0, sobram: 0, ajustes: 0, funcoes: [funcaoSug('garçom', 'Garçom', 2, 2)] };
+  const origem = async (eq: object) => elementos(await pronto(montar(convitesB2, [], eq as typeof equipe, prestadoresB2))).find(e => e.type === 'p' && 'data-origem-vagas' in e.props);
+  const falta = { ...equipe, vagas: [{ ...v, id: 'v-a', titular }, { ...v, id: 'v-b', titular: null }] };
+  const p = await origem({ ...falta, sugestao });
+  assert.match(texto(p), /^A regra do pacote pede 2 pessoas para 50 convidados\. Ver a regra$/);
+  assert.equal(await origem({ ...falta, sugestao: null }), undefined, 'sem regra');
+  assert.equal(await origem({ ...falta, vagas: [{ ...v, id: 'v-a', titular }], sugestao }), undefined, 'equipe completa');
 });

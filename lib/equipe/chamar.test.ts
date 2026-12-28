@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aprovacaoServe, detalhesDoTopo, fraseDoTopo, MSG_CHAMADA_MUDOU, MSG_GESTAO_APROVA, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, type PedidoChamada, type ReservaDaChamada, type VagaDaChamada } from './chamar.ts';
+import { aprovacaoServe, detalhesDoTopo, fraseDoTopo, origemDasVagas, MSG_CHAMADA_MUDOU, MSG_GESTAO_APROVA, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, type PedidoChamada, type ReservaDaChamada, type VagaDaChamada } from './chamar.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
 import { mensagemDeAviso, nomeNaSaudacao, numeroWhatsApp } from './convites-mensagem.ts';
 
@@ -88,12 +88,12 @@ test('resumo do topo: confirmado = tem titular; aguardando = convite aberto sem 
   const convites = [{ vagaId: 'a', convite: { id: 'x' } }, { vagaId: 'c', convite: { id: 'y' } }, { vagaId: 'd', convite: null }, { vagaId: 'e', convite: { id: 'z' } }];
   const r = resumoDaEquipe(vagas, convites);
   assert.deepEqual(r, { total: 4, confirmados: 2, aguardando: 1, semNinguem: 1 }, 'titular com convite aberto conta como confirmado, uma vez só');
-  assert.equal(fraseDoTopo(r), 'Faltam 2 de 4 pessoas');
+  assert.equal(fraseDoTopo(r), '2 de 4 vagas preenchidas · faltam 2');
   assert.deepEqual(detalhesDoTopo(r), ['1 aguardando resposta', '1 vaga sem ninguém chamado']);
-  assert.equal(fraseDoTopo({ total: 6, confirmados: 5 }), 'Falta 1 de 6 pessoas');
-  assert.equal(fraseDoTopo({ total: 1, confirmados: 0 }), 'Falta 1 de 1 pessoa');
-  assert.equal(fraseDoTopo({ total: 6, confirmados: 6 }), 'Equipe completa: 6 pessoas');
-  assert.equal(fraseDoTopo({ total: 1, confirmados: 1 }), 'Equipe completa: 1 pessoa');
+  assert.equal(fraseDoTopo({ total: 6, confirmados: 5 }), '5 de 6 vagas preenchidas · falta 1');
+  assert.equal(fraseDoTopo({ total: 1, confirmados: 0 }), '0 de 1 vaga preenchida · falta 1');
+  assert.equal(fraseDoTopo({ total: 6, confirmados: 6 }), 'Equipe completa: 6 vagas preenchidas');
+  assert.equal(fraseDoTopo({ total: 1, confirmados: 1 }), 'Equipe completa: 1 vaga preenchida');
   assert.deepEqual(resumoDaEquipe(vagas, null), { total: 4, confirmados: 2, aguardando: 0, semNinguem: 2 }, 'sem convites instalados');
   // Ninguém aguardando: a frase já diz tudo, sem zeros.
   assert.deepEqual(detalhesDoTopo(resumoDaEquipe(vagas, null)), []);
@@ -123,4 +123,13 @@ test('aviso de quem foi escalado direto: texto simples, sem link, sem prazo e se
   // Rodada 2 (P3-8): telefone que serve para o wa.me.
   assert.equal(numeroWhatsApp('(61) 99999-0000'), '5561999990000'); assert.equal(numeroWhatsApp('5561999990000'), '5561999990000');
   for (const ruim of [null, undefined, '', '123', 'sem telefone']) assert.equal(numeroWhatsApp(ruim), '');
+});
+
+test('de onde vêm as vagas: soma o que a regra pede, sem as funções que só a festa tem; sem regra, nada', () => {
+  // A festa de staging que gerou a dúvida: Premium, 50 convidados, 10 vagas e 3 profissionais no cadastro.
+  const funcoes = [2, 1, 1, 2, 3, 1].map(exigidas => ({ exigidas }));
+  assert.equal(origemDasVagas({ ok: true, convidados: 50, funcoes: [...funcoes, { exigidas: 4, soNaFesta: true }] }), 'A regra do pacote pede 10 pessoas para 50 convidados.');
+  assert.equal(origemDasVagas({ ok: true, convidados: 1, funcoes: [{ exigidas: 1 }] }), 'A regra do pacote pede 1 pessoa para 1 convidado.');
+  assert.equal(origemDasVagas({ ok: true, convidados: 50, funcoes: [] }), null);
+  for (const x of [{ ok: false as const }, null, undefined]) assert.equal(origemDasVagas(x), null);
 });
