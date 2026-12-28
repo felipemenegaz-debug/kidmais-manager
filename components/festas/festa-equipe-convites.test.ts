@@ -738,14 +738,14 @@ test('proposta C: resumo do topo em uma frase; pendências só quando existem', 
   const c = () => ({ ...convites(false), vagas: [{ ...base, vagaId: 'v-a', situacao: 'COBERTA', convite: null }, { ...base, vagaId: 'v-b' }, { ...base, vagaId: 'v-c', situacao: 'DESCOBERTA', convite: null },
     { ...base, vagaId: 'v-d', situacao: 'ENCERRADA', encerrada: true, convite: null }] });
   let a = await pronto(montar(c, [], eq));
-  assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas', '1 aguardando resposta', '1 vaga sem ninguém chamado'], 'a vaga encerrada não conta');
+  assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2', '1 aguardando resposta', '1 vaga sem ninguém chamado'], 'a vaga encerrada não conta');
   assert.doesNotMatch(texto(a), /Pendências:|vaga\(s\)|turno\(s\)|valor\(es\)/);
   // Pendências maiores que zero aparecem; as zeradas, não.
   a = await pronto(montar(c, [], { ...eq, pendentes: { descobertas: 2, aRevisar: 1, conflitos: 2, aConfirmar: 1 } }));
-  assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas', '1 aguardando resposta', '1 vaga sem ninguém chamado', '1 turno a revisar', '2 conflitos de horário', '1 valor a confirmar']);
+  assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2', '1 aguardando resposta', '1 vaga sem ninguém chamado', '1 turno a revisar', '2 conflitos de horário', '1 valor a confirmar']);
   // Sem a 168 (convites não instalados): ninguém aguarda; quem não tem titular está sem ninguém.
   a = await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], eq));
-  assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas'], 'sem convites, ninguém aguarda');
+  assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2'], 'sem convites, ninguém aguarda');
 });
 
 test('tela A (itens 2, 3 e 5): uma ação de destaque por situação; o resto fica em "Mais opções" e nada some', async () => {
@@ -1269,11 +1269,11 @@ test('rodada 2 (P3-6) e proposta C: o resumo do topo omite "aguardando resposta"
   const v = equipe.vagas[0];
   const eq = { ...equipe, vagas: [{ ...v, id: 'v-a', titular: titularAna }, { ...v, id: 'v-b' }] };
   const vagasC = (comConvite: boolean) => [{ ...convites(false).vagas[0], vagaId: 'v-a', situacao: 'COBERTA' }, { ...convites(comConvite).vagas[0], vagaId: 'v-b' }];
-  assert.deepEqual(topo(await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], eq))), ['Falta 1 de 2 pessoas']);
-  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(false) }), [], eq))), ['Falta 1 de 2 pessoas'], 'fora do plano');
+  assert.deepEqual(topo(await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], eq))), ['1 de 2 vagas preenchidas · falta 1']);
+  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(false) }), [], eq))), ['1 de 2 vagas preenchidas · falta 1'], 'fora do plano');
   // Zeros não aparecem; fora do plano com convite antigo aguardando, a etiqueta aparece para a conta fechar.
-  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false), vagas: vagasC(false) }), [], eq))), ['Falta 1 de 2 pessoas']);
-  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(true) }), [], eq))), ['Falta 1 de 2 pessoas', '1 aguardando resposta']);
+  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false), vagas: vagasC(false) }), [], eq))), ['1 de 2 vagas preenchidas · falta 1']);
+  assert.deepEqual(topo(await pronto(montar(() => ({ ...convites(false, false), vagas: vagasC(true) }), [], eq))), ['1 de 2 vagas preenchidas · falta 1', '1 aguardando resposta']);
 });
 
 test('rodada 2 (P3-7): o aviso diz "<Buffet> confirma você como…"; cadastro que não é pessoa é chamado pelo nome inteiro, no aviso e na mensagem do convite', async () => {
@@ -1415,7 +1415,7 @@ test('proposta C: o topo conta quem foi chamado em lote; Lembrar fica na linha d
   await comJanela(async () => {
     const m = montar(() => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(2, 'Bia Lima', 'ABERTA'), conviteC(3, 'Caio Reis', 'RECUSADA'), conviteC(4, 'Duda Melo', 'VENCIDA')])] }), [], equipeC, prestadoresB2);
     const a = await pronto(m);
-    assert.deepEqual(topo(a), ['Faltam 2 de 3 pessoas', '1 aguardando resposta', '1 vaga sem ninguém chamado']);
+    assert.deepEqual(topo(a), ['1 de 3 vagas preenchidas · faltam 2', '1 aguardando resposta', '1 vaga sem ninguém chamado']);
     const bia = linhaDe(a, 'Bia Lima')!;
     const lembrar = elementos(bia).find(e => e.type === 'a' && texto(e) === 'Lembrar')!;
     assert.match(String(lembrar.props.href), /wa\.me/);
@@ -1438,7 +1438,7 @@ test('proposta C: função completa nasce recolhida com os nomes à vista; valor
     const completa = (extra: object = {}) => ({ ...equipeC, vagas: [{ ...equipeC.vagas[0], titular: { ...titularAna, ...extra } }] });
     let m = montar(() => convitesB2(), [], completa(), prestadoresB2);
     let a = await pronto(m);
-    assert.deepEqual(topo(a), ['Equipe completa: 1 pessoa']);
+    assert.deepEqual(topo(a), ['Equipe completa: 1 vaga preenchida']);
     const corpo = (arv: unknown) => elementos(elementos(arv).find(e => e.type === 'article' && e.props['aria-label'] === 'Função Garçom')).find(e => e.type === 'div' && 'hidden' in e.props)!;
     assert.equal(corpo(a).props.hidden, true);
     assert.ok(elementos(a).some(e => e.type === 'p' && texto(e) === 'Ana Souza'), 'nome à vista');
@@ -1499,8 +1499,8 @@ test('proposta C (Astra): função completa com convite sem resposta fica aberta
   }, { valor: '150,00' });
 });
 
-const filaAberta = async (respostas: Resposta[], estadoDaBia = () => 'ABERTA') => {
-  const vivos = () => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', estadoDaBia()), conviteC(3, 'Caio Reis', 'ABERTA')])] });
+const filaAberta = async (respostas: Resposta[], estadoDaBia = () => 'ABERTA', daBia: () => object = () => ({}), daChamada: () => object = () => ({})) => {
+  const vivos = () => ({ ...convitesB2(), chamadas: [{ ...chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', estadoDaBia(), daBia()), conviteC(3, 'Caio Reis', 'ABERTA')]), ...daChamada() }] });
   const m = montar(vivos, [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z',
     convites: [{ ofertaId: 'of1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) },
       { ofertaId: 'of3', prestadorId: 'p3', nome: 'Caio', segredo: 'C'.repeat(43) }] }), ...respostas],
@@ -1630,4 +1630,77 @@ test('proposta C (Astra r3): copiar pelo cartão em "Vagas desta função" devol
     area.falha = false; await acionar(doCartao());
     assert.equal(lembrar(), true);
   }));
+});
+
+test('proposta C: o topo diz de onde vem o número de vagas, só com a regra lida e com vaga por preencher', async () => {
+  const v = equipe.vagas[0], titular = { designacaoId: 'd1', prestadorId: 'p1', nome: 'Ana Souza', tipo: 'PESSOA', desde: '2027-06-01T10:00', valorCentavos: 18000, aConfirmar: false, conflitos: [] };
+  const sugestao = { ok: true, aplicavel: true, regraId: 'r', regraRevisao: 1, convidados: 50, faixa: { de: 20, ate: 50 }, faltam: 0, sobram: 0, ajustes: 0, funcoes: [funcaoSug('garçom', 'Garçom', 2, 2)] };
+  const origem = async (eq: object) => elementos(await pronto(montar(convitesB2, [], eq as typeof equipe, prestadoresB2))).find(e => e.type === 'p' && 'data-origem-vagas' in e.props);
+  const falta = { ...equipe, vagas: [{ ...v, id: 'v-a', titular }, { ...v, id: 'v-b', titular: null }] };
+  const p = await origem({ ...falta, sugestao });
+  assert.match(texto(p), /^A regra do pacote pede 2 pessoas para 50 convidados\. Ver a regra$/);
+  assert.equal(await origem({ ...falta, sugestao: null }), undefined, 'sem regra');
+  assert.equal(await origem({ ...falta, vagas: [{ ...v, id: 'v-a', titular }], sugestao }), undefined, 'equipe completa');
+});
+
+const reler = async (m: Awaited<ReturnType<typeof filaAberta>>) => { await clicar(m, 'Mais uma vaga de Garçom'); for (let i = 0; i < 6; i++) await tique(); };
+const maisUmaOk = () => ok({ vagaIds: ['x'] });
+const lembrarDe = (a: unknown, nome: string) => elementos(linhaDe(a, nome)!).some(e => e.type === 'a' && texto(e) === 'Lembrar');
+
+test('proposta C (Astra r4): link de Bia trocado em outra aba, com o convite ainda aguardando, sai das cópias; o gerado aqui fica', async () => {
+  await comJanela(() => comArea(async copiados => {
+    let emissoes = 1;
+    const m = await filaAberta([maisUmaOk(), ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' }), maisUmaOk()], undefined, () => ({ emissoes }));
+    emissoes = 2; await reler(m);
+    assert.match(texto(m.render()), /Sem link que valha: Bia\./);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    emissoes = 3; await depoisDoLink(m); await reler(m);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    assert.deepEqual(copiados.map(links), [['A', 'C'], ['A', 'N', 'C']]);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r4): enquanto o link novo não chega, o anterior não entra em nenhuma cópia; recusa do servidor o devolve', async () => {
+  for (const recusa of [false, true]) await comJanela(() => comArea(async copiados => {
+    let soltar!: () => void; const espera = new Promise<void>(r => { soltar = r; });
+    const m = await filaAberta([async () => { await espera; return recusa ? { status: 409, json: async () => ({ ok: false, codigo: 'CONFLITO', erro: 'Não foi possível.' }) }
+      : ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })(); }]);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    await clicar(m, 'Gerar link novo: Bia Lima');
+    assert.match(texto(m.render()), /Gerando o link novo de Bia\./);
+    assert.equal(lembrarDe(m.render(), 'Bia Lima'), false);
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    soltar(); for (let i = 0; i < 8; i++) await tique();
+    assert.doesNotMatch(texto(m.render()), /Gerando o link novo/);
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    assert.deepEqual(copiados.map(links), [['A', 'B', 'C'], ['A', 'C'], ['A', recusa ? 'B' : 'N', 'C']]);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r4): a mensagem do grupo usa os lugares livres de agora, depois de acrescentar e de preencher', async () => {
+  await comJanela(() => comArea(async copiados => {
+    let livres = 1;
+    const m = await filaAberta([maisUmaOk(), maisUmaOk()], undefined, undefined, () => ({ livres }));
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    livres = 2; await reler(m); await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    livres = 0; await reler(m); await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    assert.match(copiados[0], /precisa de 1 pessoa /); assert.match(copiados[1], /precisa de 2 pessoas /); assert.match(copiados[2], /já foram preenchidas/);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r4): resposta perdida e repetição sem segredo: Bia fica fora das duas cópias e sem Lembrar', async () => {
+  await comJanela(() => comArea(async copiados => {
+    const m = await filaAberta([async () => { throw new Error('rede'); }, ok({ vagaId: G(2), ofertaId: 'of2', repetido: true })]);
+    await clicar(m, 'Gerar link novo: Bia Lima'); for (let i = 0; i < 6; i++) await tique();
+    assert.equal(lembrarDe(m.render(), 'Bia Lima'), false);
+    await clicar(m, 'Tentar de novo'); for (let i = 0; i < 6; i++) await tique();
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    assert.deepEqual(copiados.map(links), [['A', 'C'], ['A', 'C']]);
+    assert.equal(lembrarDe(m.render(), 'Bia Lima'), false);
+    assert.equal(lembrarDe(m.render(), 'Ana Souza'), true);
+  }), { prazoMinutos: '1440' });
 });

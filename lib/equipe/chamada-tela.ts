@@ -350,9 +350,11 @@ function turnoDaMensagem(inicio: string, fim: string) {
  */
 export function mensagemDoGrupo(m: { buffet: string; funcao: string; inicio: string; fim: string; prazo: string; lugares: number; pessoas: ReadonlyArray<{ nome: string; link: string }> }) {
   const quem = m.buffet.trim() ? `${m.buffet.trim()} precisa de` : 'Precisamos de';
-  const lugares = plural(Math.max(1, m.lugares), 'pessoa', 'pessoas');
   const linhas = m.pessoas.map(p => `${p.nome}: ${p.link}`);
-  return `Olá, pessoal! ${quem} ${lugares} para trabalhar como ${m.funcao} ${turnoDaMensagem(m.inicio, m.fim)}. Cada um tem o seu link: abra o seu, veja os detalhes e responda até ${diaEHora(m.prazo)}. `
+  // `lugares` é o de agora, não o da hora da chamada: sem lugar livre, a mensagem não pode prometer vaga.
+  if (m.lugares <= 0) return `Olá, pessoal! ${m.buffet.trim() ? `Em ${m.buffet.trim()}, as` : 'As'} vagas de ${m.funcao} ${turnoDaMensagem(m.inicio, m.fim)} já foram preenchidas, mas há lista de espera. `
+    + `Cada um tem o seu link: abra o seu, veja os detalhes e responda até ${diaEHora(m.prazo)}. Quem aceitar entra na lista de espera.\n\n${linhas.join('\n')}`;
+  return `Olá, pessoal! ${quem} ${plural(m.lugares, 'pessoa', 'pessoas')} para trabalhar como ${m.funcao} ${turnoDaMensagem(m.inicio, m.fim)}. Cada um tem o seu link: abra o seu, veja os detalhes e responda até ${diaEHora(m.prazo)}. `
     + `Quem aceitar primeiro fica com o lugar; depois de completo, quem aceitar entra na lista de espera.\n\n${linhas.join('\n')}`;
 }
 
@@ -431,4 +433,19 @@ export function filaDaResposta(d: unknown, ctx: { funcao: string; inicio: string
   }
   if (!itens.length) return { fila: null, repetida: true };
   return { fila: { chamadaId: x.chamadaId, vagaId: x.vagaId, funcao: ctx.funcao, inicio: ctx.inicio, fim: ctx.fim, prazo: String(x.prazo ?? ''), lugares: ctx.lugares, itens }, repetida: false };
+}
+
+/**
+ * Emissão mais nova que a do link guardado: outra aba ou outra pessoa gerou outro link, e o desta tela parou de funcionar.
+ * `minhas`: a emissão esperada de cada link que esta tela recebeu. Leitura mais antiga que o link (emissão menor) não apaga nada.
+ */
+export function linksSuperados(minhas: Readonly<Record<string, number>>, lidos: ReadonlyArray<{ ofertaId: string; emissoes: number }>): string[] {
+  return lidos.filter(x => minhas[x.ofertaId] !== undefined && x.emissoes > minhas[x.ofertaId]).map(x => x.ofertaId);
+}
+
+/** Marca curta de um texto copiado (FNV-1a em duas metades): reconhece a mudança sem guardar outra cópia dos links. */
+export function marcaDoTexto(t: string) {
+  let a = 0x811c9dc5, b = 0x1000193;
+  for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x85ebca6b); }
+  return `${t.length}-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
 }

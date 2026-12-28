@@ -84,11 +84,21 @@ export function resumoDaEquipe(vagas: ReadonlyArray<{ id: string; encerrada: boo
   return { total: abertas.length, confirmados, aguardando, semNinguem: abertas.length - confirmados - aguardando };
 }
 
-/** Frase do topo (proposta C, 27/12/2026): "Faltam 4 de 6 pessoas", ou "Equipe completa: 6 pessoas". Conta as vagas abertas sem titular. */
+/**
+ * Frase do topo (proposta C): "2 de 10 vagas preenchidas · faltam 8". Fala de vagas da festa, e não de pessoas: "Faltam 8 de 10
+ * pessoas" foi lido por Felipe como gente do cadastro (28/12/2026).
+ */
 export function fraseDoTopo(r: Pick<ResumoDaEquipe, 'total' | 'confirmados'>) {
-  const pessoas = r.total === 1 ? 'pessoa' : 'pessoas', faltam = r.total - r.confirmados;
-  if (faltam <= 0) return `Equipe completa: ${r.total} ${pessoas}`;
-  return `${faltam === 1 ? 'Falta' : 'Faltam'} ${faltam} de ${r.total} ${pessoas}`;
+  const faltam = r.total - r.confirmados;
+  if (faltam <= 0) return `Equipe completa: ${r.total} ${r.total === 1 ? 'vaga preenchida' : 'vagas preenchidas'}`;
+  return `${r.confirmados} de ${r.total} ${r.total === 1 ? 'vaga preenchida' : 'vagas preenchidas'} · ${faltam === 1 ? 'falta' : 'faltam'} ${faltam}`;
+}
+
+/** De onde vem o número de vagas: quantas pessoas a regra do pacote pede. Só com a regra lida e pedindo alguém. */
+export function origemDasVagas(s: { ok: true; convidados: number | null; funcoes: ReadonlyArray<{ exigidas: number; soNaFesta?: boolean }> } | { ok: false } | null | undefined) {
+  if (!s?.ok || s.convidados === null) return null;
+  const n = s.funcoes.reduce((t, x) => t + (x.soNaFesta ? 0 : x.exigidas), 0);
+  return n > 0 ? `A regra do pacote pede ${n} ${n === 1 ? 'pessoa' : 'pessoas'} para ${s.convidados} ${s.convidados === 1 ? 'convidado' : 'convidados'}.` : null;
 }
 
 /** O que vem depois da frase, só quando existe: quem ainda não respondeu e, nesse caso, quantas vagas continuam sem ninguém chamado. */
