@@ -59,6 +59,7 @@ test('holdouts: a caixa de teste dá o mesmo resultado do caminho real da fila, 
     '../configuracao.ts': { ambienteAtendimento: () => 'staging' },
     '../motivo-falha.ts': motivo,
     '../service.ts': { acessoAtendimento: async (_s: unknown, work: (tx: unknown, e: string, p: string) => unknown) => work({}, fixture.EMPRESA, 'ADMINISTRATIVO'), tem082: async () => true, configuracao: async () => fixture.CONFIG },
+    './configuracao-inicial.ts': { configuracaoInicial: async () => { throw new Error('com configuração salva, não se lê a inicial'); } },
     './entendimento.ts': ent,
     './tipos.ts': tipos,
   }).modulo as typeof import('./teste.ts');
