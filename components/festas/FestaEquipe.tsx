@@ -768,7 +768,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     // Bloqueio pelo turno escolhido (r12, P2 do Astra): titular ou convidada de manhã ainda pode ser chamada para a tarde.
     const cand = candidatosDaChamada(l.funcao, prestadores, convites?.ultimaFesta ?? null, bloqueadosDaLinha(l, convites?.vagas, t?.ancoraId, comoChamar === 'combinado'));
     const ids = new Set(l.vagas.map(v => v.id));
-    const reservas = new Set((convites?.vagas ?? []).filter(c => ids.has(c.vagaId)).flatMap(c => c.reservas.filter(r => r.ativo).map(r => r.prestadorId)));
+    // Selo "reserva sem convite": só quem está na lista de reservas e ainda não foi convidada nesta vaga (teste de 28/12/2026: quem já tinha convite ou aceite aparecia com o selo).
+    const reservas = new Set((convites?.vagas ?? []).filter(c => ids.has(c.vagaId)).flatMap(c => c.reservas.filter(r => r.ativo && !r.jaConvidado).map(r => r.prestadorId)));
     // Vaga que vai no chamar_pessoas para as pessoas marcadas: o valor mostrado é o dela (r14, P2 do Astra).
     const alvoId = t ? ancoraQueCabe(t, convites?.vagas, marcados) : null, alvo = dados.vagas.find(v => v.id === alvoId) ?? ancora;
     return { l, t, ancora, alvo, cand, conflitos: conflitosPorPessoa(avisosLote, [...cand.ultima, ...cand.daFuncao, ...cand.outras], comoChamar === 'combinado' ? marcados[0] : null), reservas };
@@ -851,7 +852,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           return <label key={c.id} className={styles.candidato}>
             <input type="checkbox" checked={marcado} disabled={!marcado && (marcados.length >= LIMITE_PESSOAS || (comoChamar === 'combinado' && marcados.length >= 1))}
               onChange={() => setMarcados(xs => (marcado ? xs.filter(x => x !== c.id) : [...xs, c.id]))} />{c.nome}
-            {lote.reservas.has(c.id) && <span className={styles.badge}>chamada sem convite</span>}
+            {lote.reservas.has(c.id) && <span className={styles.badge}>reserva sem convite</span>}
             {!numeroWhatsApp(c.telefone) && <span className={styles.muted}>(sem telefone: copie a mensagem)</span>}
             {conflito && <span className={styles.conflitoNome}>Conflito: {conflito.join(' ')}</span>}
           </label>;
