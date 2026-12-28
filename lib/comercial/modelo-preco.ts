@@ -67,6 +67,8 @@ export type CategoriaPreco = "GERAL" | "PADRAO" | "NOBRE";
 export type GradePreco = { categoria: CategoriaPreco; faixas: FaixaFixa[] };
 /** Mesmo teto da importação da tabela (revisao-schema): o que foi importado precisa poder ser editado. */
 export const MAXIMO_FAIXAS = 60;
+/** Mesmo teto do pacote na API: a cobertura é conferida quantidade a quantidade. */
+export const MAXIMO_CONVIDADOS = 10000;
 
 /** Mesmas categorias, faixas e valores, em qualquer ordem e escrita ("8890.00" e "8890"). */
 export function gradesIguais(a: GradePreco[], b: GradePreco[]) {
@@ -100,6 +102,7 @@ export function trechosQuePerdemPreco(antes: FaixaFixa[], depois: FaixaFixa[], l
  * mantém a própria grade. Os horários têm que ser os mesmos da tabela atual, para nenhum preço sumir ou se misturar.
  */
 export function validarGrades(grades: GradePreco[], atuais: GradePreco[], limites: { minimo: number; maximo: number }): GradePreco[] {
+  if (!(limites.maximo <= MAXIMO_CONVIDADOS)) throw new ModeloPrecoError("O máximo de convidados do pacote pode ser até 10.000.");
   const nomes = grades.map((g) => g.categoria).sort().join();
   if (new Set(grades.map((g) => g.categoria)).size !== grades.length || nomes !== atuais.map((g) => g.categoria).sort().join()) {
     throw new ModeloPrecoError("Os horários deste pacote mudaram desde que a tela foi aberta. Abra o pacote de novo.");
@@ -108,10 +111,10 @@ export function validarGrades(grades: GradePreco[], atuais: GradePreco[], limite
     const nome = grade.categoria === "NOBRE" ? "Horário nobre: " : grade.categoria === "PADRAO" ? "Horário promocional: " : "";
     if (grade.faixas.length > MAXIMO_FAIXAS) throw new ModeloPrecoError(`${nome}informe no máximo ${MAXIMO_FAIXAS} faixas de convidados.`);
     const anterior = atuais.find((g) => g.categoria === grade.categoria)!;
-    // Faixa importada sem fim ("a partir de 50") continua sem fim; para conferir, vale até o máximo do pacote.
+    // Faixa importada sem fim ("a partir de 50") só existe em pacote sem máximo. A tela exige o máximo, e a publicação
+    // (047/092) recusa faixa sem fim em pacote com máximo: ao salvar, ela passa a terminar no máximo do pacote.
     const aberta = anterior.faixas.some((f) => f.convidadosMax == null) ? grade.faixas.find((f) => f.convidadosMax == null) : undefined;
-    const faixas = validarFaixas(grade.faixas.map((f) => f === aberta ? { ...f, convidadosMax: limites.maximo } : f), limites)
-      .map((f) => aberta && f.convidadosMin === aberta.convidadosMin ? { ...f, convidadosMax: null } : f);
+    const faixas = validarFaixas(grade.faixas.map((f) => f === aberta ? { ...f, convidadosMax: limites.maximo } : f), limites);
     const perdidos = trechosQuePerdemPreco(anterior.faixas, faixas, limites);
     if (faixas.length === 0 || perdidos.length > 0) {
       throw new ModeloPrecoError(`${nome}${nome ? "falta" : "Falta"} o preço de ${perdidos.join(", ") || "todas as quantidades de"} convidados.`);
@@ -240,11 +243,12 @@ export function pontosDeFaixas(faixas: FaixaFixa[], limites: { minimo: number; m
 }
 
 export function normalizarValorInformado(texto: string) {
-  const limpo = texto.trim().replace(/\s/g, "").replace(/^R\$/i, "");
+  // Só os espaços de fora saem: "8 99,00" não pode virar R$ 899,00.
+  const limpo = texto.trim().replace(/^R\$\s*/i, "");
   // Milhar pela metade ("8.99,00") volta como veio e é recusado: tirar o ponto viraria R$ 899,00 sem aviso.
   if (limpo.includes(",") && limpo.includes(".")) return /^-?\d{1,3}(\.\d{3})+,\d*$/.test(limpo) ? limpo.replace(/\./g, "").replace(",", ".") : limpo;
   if (limpo.includes(",")) return limpo.replace(",", ".");
   // "8.990" digitado sem centavos é oito mil novecentos e noventa: preço nunca tem três casas decimais.
-  if (/^-?\d{1,3}(\.\d{3})+$/.test(limpo)) return limpo.replace(/\./g, "");
+  if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(limpo)) return limpo.replace(/\./g, "");
   return limpo;
 }

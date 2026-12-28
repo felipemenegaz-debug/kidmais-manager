@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { gradesIguais, MAXIMO_FAIXAS, normalizarValorInformado, trechosQuePerdemPreco, validarGrades, type GradePreco } from "./modelo-preco.ts";
 import { classificar } from "./pacote-precos.ts";
-import { blocosDaTela, centavosDigitados, erroDasGrades, gradesDaTela, gradesMudaram, gradesParaTela, precoAnterior, reajustarGrades } from "./precos-faixa-tela.ts";
+import { blocosDaTela, centavosDigitados, erroDasGrades, gradesDaTela, gradesMudaram, gradesParaTela, precoAnterior, reajustarGrades, valorDoReajuste } from "./precos-faixa-tela.ts";
 
 const faixas = (base: number) => [
   { convidadosMin: 50, convidadosMax: 50, valor: base.toFixed(2) },
@@ -52,23 +52,27 @@ test("reajuste por % ou R$, por horário, com arredondamento; nunca zera", () =>
   assert.deepEqual(nobre(reajustarGrades(tela(), { tipo: "R$", valor: -100, horario: "TODOS", arredondamento: "nenhum" })), ["8.790,00", "9.490,00", "10.190,00"]);
   const quebrada = [{ categoria: "GERAL" as const, faixas: [{ min: "50", max: "70", valor: "8.001,00" }] }];
   assert.equal(reajustarGrades(quebrada, { tipo: "%", valor: 0.5, horario: "TODOS", arredondamento: "nenhum" })![0].faixas[0].valor, "8.041,01", "meio centavo sobe");
+  const dez = [{ categoria: "GERAL" as const, faixas: [{ min: "50", max: "70", valor: "10.000,00" }] }];
+  assert.equal(reajustarGrades(dez, { tipo: "%", valor: valorDoReajuste("0,125", "%")!, horario: "TODOS", arredondamento: "nenhum" })![0].faixas[0].valor, "10.012,50");
+  assert.deepEqual(["0.125", "2,5", "-5", "2.500", "5%", "5 0", ""].map((t) => valorDoReajuste(t, "%")), [0.125, 2.5, -5, 2.5, null, null, null]);
+  assert.deepEqual(["200", "-200,50", "1.000", "1 00", "x"].map((t) => valorDoReajuste(t, "R$")), [200, -200.5, 1000, null, null]);
   assert.equal(reajustarGrades(tela(), { tipo: "%", valor: -100, horario: "TODOS", arredondamento: "final90" }), null);
 });
 
 test("milhar pela metade é recusado, nunca vira outro preço", () => {
-  for (const ruim of ["8.99,00", "89.90,00", "1.2345,00", "8,990.00"]) {
+  for (const ruim of ["8.99,00", "89.90,00", "1.2345,00", "8,990.00", "8 99,00", "8 990", "0.990"]) {
     assert.equal(centavosDigitados(ruim), null, ruim);
     assert.throws(() => validarGrades([{ categoria: "GERAL", faixas: [{ convidadosMin: 50, convidadosMax: 70, valor: ruim }] }],
       [{ categoria: "GERAL", faixas: [{ convidadosMin: 50, convidadosMax: 70, valor: "1.00" }] }], limites), /duas casas/, ruim);
   }
-  for (const [bom, centavos] of [["8.990", 899000], ["8.990,00", 899000], ["8990.00", 899000], ["1.234.567,8", 123456780]] as const) assert.equal(centavosDigitados(bom), centavos, bom);
+  for (const [bom, centavos] of [["8.990", 899000], ["8.990,00", 899000], ["8990.00", 899000], [" R$ 8.990,00 ", 899000], ["1.234.567,8", 123456780]] as const) assert.equal(centavosDigitados(bom), centavos, bom);
 });
 
-test("faixa importada sem fim se edita e continua sem fim; faixa nova precisa de fim", () => {
+test("faixa importada sem fim se edita e passa a terminar no máximo do pacote; faixa nova precisa de fim", () => {
   const aberta: GradePreco[] = [{ categoria: "GERAL", faixas: [{ convidadosMin: 50, convidadosMax: null, valor: "8000.00" }] }];
   const nova = gradesParaTela(aberta).map((g) => ({ ...g, faixas: g.faixas.map((f) => ({ ...f, valor: "8.500" })) }));
   assert.equal(erroDasGrades(nova, gradesParaTela(aberta), limites), null);
-  assert.deepEqual(validarGrades(gradesDaTela(nova), aberta, limites), [{ categoria: "GERAL", faixas: [{ convidadosMin: 50, convidadosMax: null, valor: "8500.00" }] }]);
+  assert.deepEqual(validarGrades(gradesDaTela(nova), aberta, limites), [{ categoria: "GERAL", faixas: [{ convidadosMin: 50, convidadosMax: 70, valor: "8500.00" }] }]);
   const semFim = tela().map((g) => ({ ...g, faixas: g.faixas.map((f, l) => l === 2 ? { ...f, max: "" } : f) }));
   assert.match(erroDasGrades(semFim, tela(), limites)!, /até quantos convidados/);
 });
@@ -91,6 +95,12 @@ test("pacote com preço só de um horário se edita por grade, nunca por preço 
   }
   assert.equal(classificar([linha("NOBRE"), linha("PADRAO")], limites).editavel, true);
   assert.equal(classificar([linha("GERAL")], limites).editavel, true);
+});
+
+test("máximo de convidados absurdo é recusado sem percorrer as quantidades", () => {
+  const inicio = Date.now();
+  assert.match(erroDasGrades(comPreco("9.790"), tela(), { minimo: 50, maximo: 1_000_000_000 })!, /até 10\.000/);
+  assert.ok(Date.now() - inicio < 1000);
 });
 
 test("comparação das grades lidas ignora ordem e escrita, não valor", () => {

@@ -64,6 +64,15 @@ export function precoAnterior(original: GradeForm | undefined, faixa: FaixaForm)
   return antes ? centavosDigitados(antes.valor) : null;
 }
 
+/** Reajuste digitado. Em %, ponto e vírgula são decimais (até 4 casas); em R$, a mesma grafia dos preços. null = inválido. */
+export function valorDoReajuste(texto: string, tipo: "%" | "R$"): number | null {
+  const limpo = texto.trim();
+  if (tipo === "%") return /^-?\d{1,3}([.,]\d{1,4})?$/.test(limpo) ? Number(limpo.replace(",", ".")) : null;
+  const negativo = limpo.startsWith("-");
+  const centavos = centavosDigitados(negativo ? limpo.slice(1) : limpo);
+  return centavos == null ? null : (negativo ? -centavos : centavos) / 100;
+}
+
 export type Arredondamento = "nenhum" | "10" | "final90";
 
 function arredondar(centavos: number, modo: Arredondamento) {
@@ -84,8 +93,9 @@ export function reajustarGrades(
       const atual = centavosDigitados(f.valor);
       if (atual == null) return f;
       // Tudo em inteiros até a última divisão, para meio centavo não se perder (8.001,00 + 0,5% = 8.041,01).
-      const passo = Math.round(reajuste.valor * 100);
-      const bruto = reajuste.tipo === "%" ? atual * (10000 + passo) / 10000 : atual + passo;
+      const bruto = reajuste.tipo === "%"
+        ? atual * (1_000_000 + Math.round(reajuste.valor * 10_000)) / 1_000_000
+        : atual + Math.round(reajuste.valor * 100);
       const novo = bruto > 0 ? arredondar(bruto, reajuste.arredondamento) : 0;
       if (novo <= 0) invalido = true;
       return { ...f, valor: textoPreco(novo) };

@@ -282,6 +282,31 @@ test("importar com nobre e promocional e editar na tela: só o horário mudado m
   assert.deepEqual(await cotar(final, revisado, "PADRAO"), [8590, 9290, 9290, 9290, 9990, 9990]);
   assert.deepEqual(await cotar(final, revisado, "NOBRE"), [8890, 9790, 9790, 9790, 10290, 10290]);
   assert.deepEqual(await cotar(final, p, "PADRAO"), [8490, 9190, 9190, 9190, 9890, 9890]);
+
+  // Faixa sem fim só é publicada em pacote sem máximo. Salvar na tela define o máximo, e a faixa passa a terminar nele.
+  const aberto = await pacote(C, `P92F${sufixo}`.toUpperCase());
+  await tx.query("UPDATE pacotes SET convidados_maximos = NULL WHERE id = $1::uuid", [aberto]);
+  const importar = (precos: Parameters<typeof substituirPrecosPacoteNaTabela>[3]) => emTransacao(() => publicarTabelaSucessora(tx, C, ctx(C), async (t) => {
+    await substituirPrecosPacoteNaTabela(tx, t, aberto, precos);
+    return {};
+  }));
+  await importar({ tipo: "FAIXAS", grades: [{ categoria: "GERAL", faixas: [{ min: 50, max: null, valor: 8000 }] }] });
+  const sem = [{ categoria: "GERAL" as const, faixas: [{ convidadosMin: 50, convidadosMax: null, valor: "8000.00" }] }];
+  const semNova = [{ ...sem[0], faixas: [{ ...sem[0].faixas[0], valor: "8.500" }] }];
+  await emTransacao(async () => {
+    await tx.query("UPDATE pacotes SET convidados_maximos = 100 WHERE id = $1::uuid", [aberto]);
+    return gravarFaixasPacote(tx, C, aberto, { grades: semNova, anteriores: sem }, limites, ctx(C));
+  });
+  assert.deepEqual(await cotar(await corrente(C), aberto, "NOBRE"), [8500, 8500, 8500, 8500, 8500, 8500]);
+  const escopo = await tx.query<{ cobertura_continua: boolean; valor: string; maximo: number | null }>(
+    `SELECT e.cobertura_continua, pp.valor::text AS valor, pp.convidados_max AS maximo FROM tabela_preco_escopos e
+       JOIN precos_pacote pp ON pp.tabela_preco_id = e.tabela_preco_id AND pp.pacote_id = e.pacote_id
+      WHERE e.tabela_preco_id = $1::uuid AND e.pacote_id = $2::uuid`, [await corrente(C), aberto]);
+  assert.deepEqual(escopo.rows.map((r) => [r.cobertura_continua, Number(r.valor), r.maximo]), [[true, 8500, 100]]);
+
+  // Uma importação troca o modelo de cobrança com a tela aberta: a resposta manda abrir o pacote de novo.
+  await importar({ tipo: "POR_CONVIDADO", minimo: 50, maximo: 100, valor: 190 });
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, aberto, { grades: sem, anteriores: semNova }, limites, ctx(C))), /mudaram depois que você abriu a tela/);
 });
 
 test("rollback da 092 recusado enquanto houver pontos", async () => {

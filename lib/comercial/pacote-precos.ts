@@ -52,16 +52,19 @@ function gradesDaLeitura(leitura: LeituraFaixas): GradePreco[] {
   return (leitura.grades ?? []).map((g) => ({ categoria: g.categoria as CategoriaPreco, faixas: g.faixas }));
 }
 
-/** Grades por horário só trocam grades por horário; preço único não entra em pacote com preços por horário. */
-function podeGravar(precos: PrecosInformados, leitura: LeituraFaixas) {
-  return !Array.isArray(precos) && "grades" in precos ? Boolean(leitura.porFaixa) : leitura.editavel;
+/**
+ * Grades por horário só trocam as grades que a tela leu (mesmo modelo, faixas e valores); preço único não entra em
+ * pacote com preços por horário. Chamar com a tabela corrente travada.
+ */
+function exigirGravavel(precos: PrecosInformados, leitura: LeituraFaixas) {
+  if (!Array.isArray(precos) && "grades" in precos) {
+    if (!leitura.porFaixa || !gradesIguais(precos.anteriores, gradesDaLeitura(leitura))) recusar("PRECO_MUDOU", PRECO_MUDOU, 409);
+  } else if (!leitura.editavel) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
 }
 
 function prontosDe(precos: PrecosInformados, limites: { minimo: number; maximo: number }, leitura?: LeituraFaixas): Prontos {
   if (!Array.isArray(precos) && "grades" in precos) {
-    const atuais = leitura ? gradesDaLeitura(leitura) : [];
-    if (!gradesIguais(precos.anteriores, atuais)) recusar("PRECO_MUDOU", PRECO_MUDOU, 409);
-    return { tipo: "GRADES", grades: validarGrades(precos.grades, atuais, limites) };
+    return { tipo: "GRADES", grades: validarGrades(precos.grades, leitura ? gradesDaLeitura(leitura) : [], limites) };
   }
   if (Array.isArray(precos)) return { tipo: "FAIXAS", faixas: validarFaixas(precos, limites) };
   return { tipo: "PONTOS", pontos: validarPontos(precos.pontos, limites), conversao: Boolean(precos.conversao) };
@@ -602,7 +605,7 @@ export async function gravarFaixasPacote(
   const leitura = origemId
     ? classificar(await linhasDaTabela(tx, empresaId, pacoteId, origemId), limites)
     : { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null } satisfies LeituraFaixas;
-  if (!podeGravar(precos, leitura)) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
+  exigirGravavel(precos, leitura);
   const prontos = prontosDe(precos, limites, leitura);
   if (iguais(prontos, leitura) || (vazio(prontos) && leitura.faixas.length === 0 && leitura.pontos.length === 0)) {
     return { aplicado: true, aviso: null };
@@ -683,7 +686,7 @@ export async function aplicarPrecoDaRevisao(
     return { aplicado: true, aviso: null as string | null };
   }
   const leitura = classificar(linhas, limites);
-  if (!podeGravar(precos, leitura)) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
+  exigirGravavel(precos, leitura);
   const prontos = prontosDe(precos, limites, leitura);
   if (vazio(prontos)) recusar("PRECO_INCOMPLETO", PRECO_NAO_PRESERVADO, 409);
   if (!origemTabelaId) {
