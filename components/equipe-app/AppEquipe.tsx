@@ -120,21 +120,22 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   // Troca de tela leva o foco e a rolagem ao título (leitor de tela e teclado).
   // Guarda só o id: depois da releitura, o detalhe mostra o dado novo ou fecha, se o convite deixou de valer.
   // Convite respondido nesta tela (B2b): a releitura tira ele da lista, mas o resultado fica à vista até a pessoa voltar.
-  const [respondido, setRespondido] = useState<ConviteDoApp | null>(null);
+  // Guardados por convite: a resposta atrasada de outro convite não toma o lugar do que está aberto.
+  const [respondidos, setRespondidos] = useState<ConviteDoApp[]>([]);
   // Resposta a caminho (rede lenta): uma releitura que termine antes dela também não fecha o detalhe.
   // A chegada de uma resposta antiga (de outro convite) não apaga a guarda do convite aberto agora.
   const [enviandoDe, setEnviandoDe] = useState<ConviteDoApp | null>(null);
   const daLista = tela.t === 'dentro' && abertoId ? [...tela.d.convites, ...tela.d.espera, ...tela.d.agenda].find(x => x.id === abertoId) ?? null : null;
-  const guardado = [respondido, enviandoDe].find(x => x && x.id === abertoId) ?? null;
+  const guardado = [...respondidos, enviandoDe].find(x => x && x.id === abertoId) ?? null;
   const aberto = daLista ?? (tela.t === 'dentro' ? guardado : null);
   // Voltar do aparelho fecha o detalhe, e não o aplicativo.
   // O detalhe ocupa uma posição do histórico; fechado por outro caminho (menu, releitura, 401), ela sai junto.
   const detalheId = aberto?.id;
   useEffect(() => { if (!detalheId && noDetalhe(window.history.state)) window.history.back(); }, [detalheId]);
   useEffect(() => { const f = (ev: PopStateEvent) => { if (noDetalhe(ev.state)) window.history.back(); else setAbertoId(null); }; window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
-  const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setRespondido(null); setEnviandoDe(null); setAbertoId(c.id); };
+  const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setRespondidos([]); setEnviandoDe(null); setAbertoId(c.id); };
   /** Respondeu: guarda o convite como estava na tela e relê, para a lista, a agenda e a contagem do menu mudarem. */
-  const aoResponder = (c: ConviteDoApp) => { setRespondido(c); void abrir('reler'); };
+  const aoResponder = (c: ConviteDoApp) => { setRespondidos(xs => [...xs.filter(x => x.id !== c.id), c]); void abrir('reler'); };
   const chave = tela.t + (codigo ?? '') + aba + (aberto?.id ?? ''), primeira = useRef(true);
   useEffect(() => {
     if (primeira.current) { primeira.current = false; return; }
@@ -174,7 +175,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
       <button type="button" className={e.botao} onClick={() => sairDoLink()}>Continuar</button></section></main></>;
   } else if (tela.t === 'pronto') conteudo = <Pronto nome={tela.d.primeiroNome} segredo={linkUsado} aoComecar={() => { setAba('convites'); setAbertoId(null); setLinkUsado(null); setTela({ t: 'dentro', d: tela.d }); trocarSegredo(null); }} />;
   else { const acao = <Atualizar lendo={atualizando} lidoAs={lidoAs} aoTocar={() => void atualizarAgora()} />, n = tela.d.convites.length, k = tela.d.convites.filter(c => c.cheia).length; conteudo = <>
-    {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} respondido={respondido?.id === aberto.id}
+    {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} respondido={respondidos.some(x => x.id === aberto.id)}
       naEspera={tela.d.espera.some(x => x.id === aberto.id)} resposta={'prazo' in aberto && <ResponderConvite key={aberto.id} ofertaId={aberto.id} aoResponder={() => aoResponder(aberto)} aoPerderAcesso={perdeuAcesso}
         aoEnviar={(sim: boolean) => setEnviandoDe(x => sim ? aberto : x?.id === aberto.id ? null : x)} />} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} acao={acao} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} acao={acao} />

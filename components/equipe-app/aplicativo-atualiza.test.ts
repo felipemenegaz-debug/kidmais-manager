@@ -267,3 +267,18 @@ test('dois envios sobrepostos: a resposta atrasada do primeiro convite não tira
   (resposta().props.aoEnviar as (s: boolean) => void)(false); a = await m.pintar();
   assert.ok(!elementos(a).find(n => n.type === m.Detalhe), 'acabou o envio de c2 sem resposta: o detalhe fecha');
 });
+
+test('resposta atrasada do primeiro convite depois de o segundo já ter resultado: o detalhe do segundo continua', async (t) => {
+  const m = await montar(t as never, dados([convite('c1'), convite('c2')])); let a = await m.pintar();
+  const abrir = (id: string) => (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(convite(id));
+  const detalhe = () => elementos(a).find(n => n.type === m.Detalhe)!;
+  abrir('c1'); a = await m.pintar(); const r1 = detalhe().props.resposta as Elemento; (r1.props.aoEnviar as (s: boolean) => void)(true);
+  (detalhe().props.voltar as () => void)(); a = await m.pintar();
+  abrir('c2'); a = await m.pintar(); const r2 = detalhe().props.resposta as Elemento;
+  m.e.proxima = dados([convite('c1')]); (r2.props.aoResponder as () => void)(); await m.assentar(); a = await m.pintar();
+  assert.equal(detalhe().props.respondido, true, 'c2 respondido');
+  m.e.proxima = dados([]); (r1.props.aoResponder as () => void)(); (r1.props.aoEnviar as (s: boolean) => void)(false); await m.assentar(); a = await m.pintar();
+  const d = elementos(a).find(n => n.type === m.Detalhe);
+  assert.ok(d, 'a resposta atrasada de c1 não fecha o detalhe de c2'); assert.equal((d!.props.f as { id: string }).id, 'c2'); assert.equal(d!.props.respondido, true);
+  a = await m.passar(60_000); assert.ok(elementos(a).find(n => n.type === m.Detalhe), 'nem a releitura do minuto');
+});
