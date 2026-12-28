@@ -233,12 +233,12 @@ test('aceitou com as vagas cheias: o convite passa para a espera e o detalhe con
 test('menu com um convite cheio e outro livre: conta os dois e avisa que um leva à lista de espera, em qualquer aba', async (t) => {
   const m = await montar(t as never, dados([{ ...convite('c1'), cheia: true }, convite('c2')])); let a = await m.pintar();
   const menu = (x: unknown) => texto(elementos(x).find(n => n.type === 'nav'));
-  assert.match(menu(a), /Convites2, 2 para responder, 1 leva à lista de espera1 com espera/);
+  assert.match(menu(a), /Convites2, 2 para responder, 1 leva à lista de espera1 leva à espera/);
   (elementos(a).find(n => n.type === 'button' && texto(n).startsWith('Agenda'))!.props.onClick as () => void)(); a = await m.pintar();
   assert.ok(elementos(a).find(n => n.type === m.Convites) === undefined, 'a aba Agenda está aberta');
-  assert.match(menu(a), /Convites2, 2 para responder, 1 leva à lista de espera1 com espera/);
+  assert.match(menu(a), /Convites2, 2 para responder, 1 leva à lista de espera1 leva à espera/);
   m.e.proxima = dados([convite('c2')]); a = await m.passar(60_000);
-  assert.match(menu(a), /Convites1, 1 para responder(?!,)/); assert.doesNotMatch(menu(a), /com espera/, 'sem convite cheio, sem aviso');
+  assert.match(menu(a), /Convites1, 1 para responder(?!,)/); assert.doesNotMatch(menu(a), /à espera/, 'sem convite cheio, sem aviso');
 });
 
 test('resposta a caminho (rede lenta): a releitura que termina antes dela não fecha o detalhe; sem resposta dada, fecha', async (t) => {

@@ -36,7 +36,7 @@ export function Convites({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: Convite
         <button type="button" className={e.secundario} aria-label={`Ver detalhes da lista de espera: ${c.funcao}, ${c.buffet}, ${quando(c.inicio, c.fim)}`} onClick={() => abrir(c)}>Ver detalhes</button>
       </section>)}
       {!n && !fila.length && <section className={e.card}><h2>Tudo em dia</h2><p>Quando um buffet chamar você, o convite aparece aqui.</p></section>}
-      {proxima && <section className={e.card}><h2>Próxima festa</h2><Festa f={proxima} /><button type="button" className={e.secundario} onClick={() => abrir(proxima)}>Ver detalhes</button></section>}
+      {proxima && <section className={e.card}><h2>Próxima festa</h2><Festa f={proxima} /><button type="button" className={e.secundario} aria-label={`Ver detalhes da próxima festa: ${proxima.funcao}, ${proxima.buffet}, ${quando(proxima.inicio, proxima.fim)}`} onClick={() => abrir(proxima)}>Ver detalhes</button></section>}
     </main></>;
 }
 
@@ -48,7 +48,7 @@ function Festa({ f }: { f: EscalaDoApp }) {
 export function Agenda({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: EscalaDoApp) => void; acao: ReactNode }) {
   return <><Topo titulo="Sua agenda" sub={d.agenda.length ? 'As festas em que você está na equipe.' : 'Nenhuma festa marcada por enquanto.'} acao={acao} />
     <main className={e.corpo}>
-      {d.agenda.map(f => <section key={f.id} className={e.card}><Festa f={f} /><button type="button" className={e.secundario} onClick={() => abrir(f)}>Ver detalhes</button></section>)}
+      {d.agenda.map(f => <section key={f.id} className={e.card}><Festa f={f} /><button type="button" className={e.secundario} aria-label={`Ver detalhes: ${f.funcao}, ${f.buffet}, ${quando(f.inicio, f.fim)}`} onClick={() => abrir(f)}>Ver detalhes</button></section>)}
       {!d.agenda.length && <section className={e.card}><h2>Agenda livre</h2><p>Quando você entrar na equipe de uma festa, ela aparece aqui com o horário, o lugar e o valor.</p></section>}
     </main></>;
 }

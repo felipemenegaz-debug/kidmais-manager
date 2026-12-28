@@ -144,6 +144,14 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   // com outra) esvazia a lista: o aviso é da conta que respondeu.
   const [falhas, setFalhas] = useState<{ id: string; texto: string }[]>([]);
   const aoFalharFora = (c: ConviteDoApp, f: FalhaFora) => setFalhas(xs => [...xs.filter(x => x.id !== c.id), { id: c.id, texto: textoDaFalha(c, f) }]);
+  // "Entendi": o aviso sai e o foco vai ao "Entendi" do próximo aviso ou, sem outro, ao título da tela (não cai no começo da página).
+  const focarDepoisDeDispensar = useRef(false);
+  const dispensarFalha = (id: string) => { focarDepoisDeDispensar.current = true; setFalhas(xs => xs.filter(x => x.id !== id)); };
+  useEffect(() => {
+    if (!focarDepoisDeDispensar.current) return;
+    focarDepoisDeDispensar.current = false;
+    (raiz.current?.querySelector<HTMLElement>("[data-falha-fora] button") ?? raiz.current?.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true });
+  }, [falhas]);
   const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setRespondidos([]); setEnviandoDe(null); setFalhas(xs => xs.filter(x => x.id !== c.id)); setAbertoId(c.id); };
   /** Respondeu: guarda o convite como estava na tela e relê, para a lista, a agenda e a contagem do menu mudarem. */
   const aoResponder = (c: ConviteDoApp) => { setFalhas(xs => xs.filter(x => x.id !== c.id)); setRespondidos(xs => [...xs.filter(x => x.id !== c.id), c]); void abrir('reler'); };
@@ -193,9 +201,9 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
         : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} voltas={voltas} />
         : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; setFalhas([]); trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }}
           aoExcluir={() => { vez.current++; setFalhas([]); trocarSegredo(null); setAba('convites'); setTela({ t: 'excluida' }); }} />}
-    <div className={e.rodape}><div role="alert" className={e.falhas}>{falhas.filter(f => naLista.has(f.id)).map(f => <div key={f.id} className={e.falhaFora}><p>{f.texto}</p>
-      <button type="button" className={e.discreto} onClick={() => setFalhas(xs => xs.filter(x => x.id !== f.id))}>Entendi</button></div>)}</div><div role="status">{aviso && <p className={e.semLeitura}>{aviso.motivo} {aba === 'historico' && !aberto ? 'O que aparece aqui pode ter mudado.' : aviso.hora}</p>}</div>
-    <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.filter(([id]) => id !== 'historico' || tela.d.comHistorico).map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); setLidoAs(''); }}><Icone nome={icone} />{nome}{id === 'convites' && n > 0 && <span className={e.contagem}><span aria-hidden="true">{n}</span><span className={e.soLeitor}>, {n} para responder{k > 0 && (k === 1 ? ', 1 leva à lista de espera' : `, ${k} levam à lista de espera`)}</span></span>}{id === 'convites' && k > 0 && <span className={e.menuNota} aria-hidden="true">{k} com espera</span>}</button>)}</nav></div>
+    <div className={e.rodape}><div role="alert" className={e.falhas}>{falhas.filter(f => naLista.has(f.id)).map(f => <div key={f.id} className={e.falhaFora} data-falha-fora=""><p>{f.texto}</p>
+      <button type="button" className={e.discreto} onClick={() => dispensarFalha(f.id)}>Entendi</button></div>)}</div><div role="status">{aviso && <p className={e.semLeitura}>{aviso.motivo} {aba === 'historico' && !aberto ? 'O que aparece aqui pode ter mudado.' : aviso.hora}</p>}</div>
+    <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.filter(([id]) => id !== 'historico' || tela.d.comHistorico).map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); setLidoAs(''); }}><Icone nome={icone} />{nome}{id === 'convites' && n > 0 && <span className={e.contagem}><span aria-hidden="true">{n}</span><span className={e.soLeitor}>, {n} para responder{k > 0 && (k === 1 ? ', 1 leva à lista de espera' : `, ${k} levam à lista de espera`)}</span></span>}{id === 'convites' && k > 0 && <span className={e.menuNota} aria-hidden="true">{k === 1 ? "1 leva à espera" : `${k} levam à espera`}</span>}</button>)}</nav></div>
     <p className={e.soLeitor} role="status">{n > 0 ? `${n === 1 ? '1 convite' : n + ' convites'} para responder.` : ''}</p>
   </>; }
   return <div className={e.app}><div className={e.coluna} ref={raiz}>{conteudo}</div></div>;
