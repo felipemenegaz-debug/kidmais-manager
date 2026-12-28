@@ -124,6 +124,8 @@ type Form =
 const PRAZO_MS = 20000;
 export const MSG_REPETIDO_SEM_LINK = 'O convite já estava criado. Toque em Gerar link novo para montar a mensagem.';
 export const MSG_REPETIDO_LINK_TROCADO = 'O link já tinha sido trocado. Toque em Gerar link novo para montar a mensagem.';
+/** O link guardado nesta tela foi trocado em outro lugar (ou pode ter sido): não há mensagem pronta para copiar. */
+export const MSG_LINK_TROCADO_FORA = 'O link foi trocado em outra aba ou por outra pessoa. Para mandar por aqui, use Gerar link novo.';
 export const MSG_CONVITE_VENCEU = 'O convite venceu antes do comando: nenhum link novo foi gerado. Convide de novo para mandar outro prazo.';
 export const MSG_SEM_COPIAR = 'Não foi possível copiar: selecione o texto acima.';
 export const MSG_AGUARDE_RECARGA = 'Aguarde a equipe recarregar.';
@@ -256,6 +258,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const linkPronto = linkNovo && linkNovo.ofertaId !== trocando ? linkNovo : null;
   /** Emissão de cada link que esta tela recebeu; uma leitura com emissão maior diz que ele foi trocado em outro lugar. */
   const emissoesMinhas = useRef<Record<string, number>>({});
+  /** Convites cujo link desta tela foi trocado em outro lugar, até sair um novo daqui. */
+  const [trocadosFora, setTrocadosFora] = useState<string[]>([]);
   const [copiado, setCopiado] = useState('');
   /** Rodada 2 (P3-9): marca do "Copiar" que falhou; a explicação aparece no cartão da vaga, ao lado do texto. */
   const [semCopiar, setSemCopiar] = useState('');
@@ -305,7 +309,12 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     // Convite respondido, vencido, revogado ou na espera: o link que esta tela guardava não vale mais, mesmo que alguém o reabra depois.
     // O mesmo vale para o link trocado em outra aba ou por outra pessoa, com o convite ainda aguardando.
     const lidos = ((c.data as Convites).chamadas ?? []).flatMap(x => x.convites), individuais = ((c.data as Convites).vagas ?? []).flatMap(x => (x.convite ? [{ ofertaId: x.convite.id, emissoes: x.convite.emissoes }] : []));
-    const acabou = new Set([...lidos.filter(o => o.estado !== 'ABERTA').map(o => o.ofertaId), ...linksSuperados(emissoesMinhas.current, [...lidos, ...individuais])]);
+    const superados = linksSuperados(emissoesMinhas.current, [...lidos, ...individuais]);
+    if (superados.length) {
+      for (const o of superados) delete emissoesMinhas.current[o];
+      setTrocadosFora(xs => [...new Set([...xs, ...superados])]); setAviso(MSG_LINK_TROCADO_FORA);
+    }
+    const acabou = new Set([...lidos.filter(o => o.estado !== 'ABERTA').map(o => o.ofertaId), ...superados]);
     if (acabou.size) { setFilas(fs => apagarLinkNasFilas(fs, o => acabou.has(o))); setLinkNovo(l => (l && acabou.has(l.ofertaId) ? null : l)); }
   }, []);
   const carregar = useCallback(async () => aplicar(await buscarEquipe()), [buscarEquipe, aplicar]);
@@ -348,8 +357,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   useEffect(() => { if (aviso && !recarregando) trazerParaVista(avisoRef.current); }, [aviso, recarregando]);
   // Mensagem pronta: uma vez por link novo, quando o bloco já existe no cartão da vaga.
   useEffect(() => {
-    if (!linkNovo || recarregando || linkMostrado.current === linkNovo.segredo || !mensagemRef.current) return;
-    linkMostrado.current = linkNovo.segredo; mostrarMensagem(mensagemRef.current);
+    if (!linkNovo || recarregando || linkMostrado.current === marcaDoTexto(linkNovo.segredo) || !mensagemRef.current) return;
+    linkMostrado.current = marcaDoTexto(linkNovo.segredo); mostrarMensagem(mensagemRef.current);
   }, [linkNovo, convites, recarregando]);
 
   /** Aplica a regra única do envio; o efeito ENVIAR dispara o POST. Devolve o efeito para quem chamou. */
@@ -453,7 +462,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       }
       else if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string') {
         // Oferta nova nasce na emissão 1; "Gerar link novo" soma 1 à que a tela tinha lido.
-        const lida = e.corpo.acao === 'gerar_link' ? (convites?.chamadas ?? []).flatMap(x => x.convites).find(o => o.ofertaId === d.ofertaId)?.emissoes ?? convites?.vagas.find(x => x.convite?.id === d.ofertaId)?.convite?.emissoes : 0;
+        const jaLida = (convites?.chamadas ?? []).flatMap(x => x.convites).find(o => o.ofertaId === d.ofertaId)?.emissoes ?? convites?.vagas.find(x => x.convite?.id === d.ofertaId)?.convite?.emissoes;
+        const lida = jaLida ?? (e.corpo.acao === 'gerar_link' ? undefined : 0);
+        setTrocadosFora(xs => xs.filter(o => o !== d.ofertaId));
         if (lida === undefined) delete emissoesMinhas.current[d.ofertaId]; else emissoesMinhas.current[d.ofertaId] = lida + 1;
         setLinkNovo({ vagaId: d.vagaId, ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') });
         const novo = { ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') };
@@ -687,7 +698,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const sug = dados.sugestao ?? null;
   const podeCriarSugestao = !!sug && sug.ok && sug.aplicavel && sug.faltam > 0 && operar;
   /** Festa sem nenhuma vaga e sem o que criar pela regra: o motivo aparece logo, e não dentro de "Mais". */
-  const motivoNoTopo = !!sug && !dados.vagas.length && !podeCriarSugestao;
+  const motivoNoTopo = !!sug && dados.vagas.every(v => v.encerrada) && !podeCriarSugestao;
   /** O que a regra pede e ainda não existe pede ação: fica à vista. A comparação completa está em "Mais". */
   const criarSugestao = podeCriarSugestao && sug && <section className={styles.card} aria-label="Vagas que a regra do pacote pede">
     <p>A regra do pacote pede {sug.faltam === 1 ? 'mais 1 vaga' : `mais ${sug.faltam} vagas`} nesta festa.</p>
@@ -1093,7 +1104,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       return <div key={p.ofertaId} className={styles.pessoaConvite}>
         <p className={styles.muted}>{turnos.length > 1 ? `${turnoTexto(p.inicio, p.fim)} · ` : ''}responder até {quando(p.prazo)} · {p.linkAbertoEm ? 'abriu o link' : 'ainda não abriu o link'}</p>
         {ativa && <>
-          {!porMandar.has(p.ofertaId) && trocando !== p.ofertaId && (!link || abertas.includes(p.ofertaId)) && <div className={styles.actions}><a className={styles.button} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, mensagemDeLembrete(msg))} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Lembrar pelo WhatsApp: ${p.nome}`}>Lembrar</a></div>}
+          {trocadosFora.includes(p.ofertaId) && <p className={styles.warning}>{MSG_LINK_TROCADO_FORA}</p>}
+          {!porMandar.has(p.ofertaId) && !trocadosFora.includes(p.ofertaId) && trocando !== p.ofertaId && (!link || abertas.includes(p.ofertaId)) && <div className={styles.actions}><a className={styles.button} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, mensagemDeLembrete(msg))} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Lembrar pelo WhatsApp: ${p.nome}`}>Lembrar</a></div>}
           <details className={styles.maisDaPessoa}><summary aria-label={`Mais sobre o convite de ${p.nome}`}>Mais</summary>
             <p className={styles.muted}>Gerar link novo faz o link anterior parar de funcionar. O convite e o prazo continuam os mesmos.</p>
             <div className={styles.actions}><button type="button" disabled={travadoB2} onClick={() => comandoRapido(p.ancoraId, { acao: 'gerar_link', ofertaId: p.ofertaId }, 'Link novo gerado: o anterior deixou de valer. Copie a mensagem ou abra no WhatsApp.')} aria-label={`Gerar link novo: ${p.nome}`}>Gerar link novo</button></div>
@@ -1156,10 +1168,13 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         const semLink = fila.itens.filter(it => !it.segredo && it.ofertaId !== trocando), gerando = fila.itens.find(it => it.ofertaId === trocando);
         const feitos = comLink.filter(it => abertas.includes(it.ofertaId)).length;
         // Primeiro nome repetido vai com o nome completo; se ainda repetir, só uma por pessoa (r12, P2 do Astra).
-        const doGrupo = nomesDoGrupo(comLink, id => prestadores.find(x => x.id === id)?.nome);
+        // Com a lista inteira da chamada: quem está sem link agora continua no grupo, e "Ana" sozinha não diria de qual Ana é o link.
+        const todos = filas.find(x => x.chamadaId === fila.chamadaId)?.itens ?? fila.itens;
+        const doGrupo = nomesDoGrupo(todos, id => prestadores.find(x => x.id === id)?.nome);
+        const nomeNoGrupo = (ofertaId: string) => doGrupo.nomes[todos.findIndex(x => x.ofertaId === ofertaId)] ?? '';
         const grupo = comLink.length > 1 && paraGrupo.includes(fila.chamadaId) && !doGrupo.ambiguo;
         const textoGrupo = mensagemDoGrupo({ buffet: convites?.buffet ?? '', funcao: fila.funcao, inicio: fila.inicio, fim: fila.fim, prazo: fila.prazo, lugares: l.chamadas.find(c => c.chamadaId === fila.chamadaId)?.livres ?? fila.lugares,
-          pessoas: comLink.map((it, i) => ({ nome: doGrupo.nomes[i], link: it.link })) });
+          pessoas: comLink.map(it => ({ nome: nomeNoGrupo(it.ofertaId), link: it.link })) });
         const textos = comLink.map(it => ({ it, texto: mensagemPronta({ nome: nomeNaSaudacao(it.nome, tipoDoProfissional(it.prestadorId)), buffet: convites?.buffet ?? '', funcao: fila.funcao,
           inicio: fila.inicio, fim: fila.fim, prazo: fila.prazo, link: it.link }) }));
         const todas = textos.map(x => x.texto).join('\n\n');

@@ -1704,3 +1704,61 @@ test('proposta C (Astra r4): resposta perdida e repetição sem segredo: Bia fic
     assert.equal(lembrarDe(m.render(), 'Ana Souza'), true);
   }), { prazoMinutos: '1440' });
 });
+
+test('proposta C (Astra r5): reabrir a espera traz uma oferta nova, e a mensagem continua depois da releitura', async () => {
+  await comJanela(() => comArea(async copiados => {
+    // O servidor revoga a oferta da espera e insere outra (id novo, emissão 1): convites-chamada.ts, reabrirEspera.
+    let reaberta = false;
+    const chamadas = () => [reaberta ? chamadaC([conviteC(2, 'Bia Lima', 'REVOGADA'), conviteC(2, 'Bia Lima', 'ABERTA', { ofertaId: 'nova' })])
+      : { ...chamadaC([conviteC(2, 'Bia Lima', 'ESPERA')]), espera: [{ ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia Lima', desde: '2027-06-01T10:00', podeReabrir: true }] }];
+    const m = montar(() => ({ ...convitesB2(), chamadas: chamadas() }), [async () => { reaberta = true; return ok({ vagaId: G(2), ofertaId: 'nova', ofertaAnterior: 'of2', segredo: 'R'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })(); }], equipeB2, prestadoresB2);
+    await pronto(m);
+    await acionar(elementos(linhaDe(m.render(), 'Bia Lima')!).find(e => e.type === 'button' && /^Reabrir convite/.test(texto(e)))!);
+    await acionar(elementos(linhaDe(m.render(), 'Bia Lima')!).find(e => e.type === 'button' && texto(e) === 'Copiar mensagem')!);
+    assert.deepEqual(copiados.map(links), [['R']]);
+    assert.doesNotMatch(texto(m.render()), /trocado em outra aba/);
+  }));
+});
+
+test('proposta C (Astra r5): sem fila local, link trocado fora avisa na linha, troca a instrução de copiar e esconde Lembrar', async () => {
+  await comJanela(async () => {
+    let emissoes = 1;
+    const m = montar(() => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(2, 'Bia Lima', 'ABERTA', { emissoes })])] }),
+      [async () => { emissoes = 3; return ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })(); },
+        async () => { emissoes = 4; return ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'M'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })(); }], equipeB2, prestadoresB2);
+    await pronto(m);
+    await clicar(m, 'Gerar link novo: Bia Lima'); for (let i = 0; i < 6; i++) await tique();
+    assert.match(texto(linhaDe(m.render(), 'Bia Lima')), /trocado em outra aba ou por outra pessoa/);
+    assert.doesNotMatch(texto(m.render()), /Copie a mensagem|#t=/);
+    assert.equal(lembrarDe(m.render(), 'Bia Lima'), false);
+    await clicar(m, 'Gerar link novo: Bia Lima'); for (let i = 0; i < 6; i++) await tique();
+    assert.deepEqual(links(texto(linhaDe(m.render(), 'Bia Lima'))), ['M']);
+    assert.doesNotMatch(texto(m.render()), /trocado em outra aba/);
+  });
+});
+
+test('proposta C (Astra r5): duas Anas no grupo: com o link de uma pendente, a outra continua com o nome completo', async () => {
+  await comJanela(() => comArea(async copiados => {
+    const pessoas = [['p1', 'Ana Souza', 'A'], ['p2', 'Ana Lima', 'B'], ['p3', 'Caio Reis', 'C']] as const;
+    const cad = pessoas.map(([id, nome]) => ({ ...prestadoresB2[0], id, nome }));
+    const m = montar(() => ({ ...convitesB2(), chamadas: [chamadaC(pessoas.map(([, nome], i) => conviteC(i + 1, nome, 'ABERTA')))] }),
+      [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z', convites: pessoas.map(([id, nome, s], i) => ({ ofertaId: 'of' + (i + 1), prestadorId: id, nome: nome.split(' ')[0], segredo: s.repeat(43) })) }),
+        async () => { throw new Error('rede'); }], equipeB2, [...cad, { ...prestadoresB2[0], id: 'p9', nome: 'Zeca Dias' }]);
+    await pronto(m);
+    const a = await clicar(m, 'Chamar pessoas: Garçom');
+    (elementos(a).find(e => e.type === 'input' && e.props.type === 'checkbox')!.props.onChange as () => void)(); await tique();
+    await salvar(m);
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await clicar(m, 'Gerar link novo: Ana Lima'); for (let i = 0; i < 6; i++) await tique();
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    assert.match(copiados[0], /\nAna Souza: \S+\nCaio: /); assert.deepEqual(copiados.map(links), [['A', 'C']]);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r5): todas as vagas encerradas e sem sugestão possível: o motivo aparece fora de "Mais"', async () => {
+  const eq = { ...equipeB2, vagas: equipeB2.vagas.map(v => ({ ...v, titular: null, encerrada: true, encerradaMotivo: 'sobrou' })),
+    sugestao: { ok: false, aplicavel: false, regraId: null, regraRevisao: null, convidados: null, motivo: 'SEM_PACOTE', mensagem: 'Pacote não identificado.' } };
+  const a = await pronto(montar(convitesB2, [], eq as unknown as typeof equipe, prestadoresB2));
+  const mais = elementos(a).find(e => e.type === 'details' && 'data-mais' in e.props);
+  assert.match(texto(a), /Pacote não identificado\./); assert.doesNotMatch(texto(mais), /Pacote não identificado/);
+});
