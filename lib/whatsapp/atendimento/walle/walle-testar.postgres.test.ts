@@ -17,6 +17,7 @@ import * as entendimento from "./entendimento.ts";
 import * as fontes from "./fontes-postgres.ts";
 import * as linkDisponibilidade from "./link-disponibilidade.ts";
 import * as resolver from "./resolver.ts";
+import * as configuracaoInicial from "./configuracao-inicial.ts";
 import * as tipos from "./tipos.ts";
 
 /**
@@ -29,6 +30,7 @@ import * as tipos from "./tipos.ts";
  *     nenhuma conversa, mensagem, contato, oportunidade ou aviso criado;
  *  T2 a transação de leitura do modo sem efeito recusa escrita (o banco garante, não só o código);
  *  T3 as respostas vêm das fontes da empresa, com o rótulo da fonte; PARAR bloqueia antes do Wall-e;
+ *  T5 sem configuração salva, o Wall-e se apresenta com o nome da própria empresa;
  *  T4 quem não tem acesso ao Atendimento (outra empresa sem vínculo) é recusado antes de qualquer leitura.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
@@ -104,7 +106,7 @@ test("Testar o Wall-e: mesma porta, fontes reais, zero escrita no banco", { time
     const portaTeste = porta.criarPortaWallE(entender, { semEfeito: true, direitoModelo: porta.direitoModeloAtendimento });
     const comDireito = await multiempresa.direitoAtendimentoWhatsApp(ex, A.empresa).catch(() => false);
     const teste = carregarComponente("lib/whatsapp/atendimento/walle/teste.ts", {
-      "../core.ts": core, "../configuracao.ts": { ambienteAtendimento: () => "staging" }, "../motivo-falha.ts": motivoFalha, "../service.ts": servico, "./entendimento.ts": entendimento, "./tipos.ts": tipos,
+      "../core.ts": core, "../configuracao.ts": { ambienteAtendimento: () => "staging" }, "../motivo-falha.ts": motivoFalha, "../service.ts": servico, "./configuracao-inicial.ts": configuracaoInicial, "./entendimento.ts": entendimento, "./tipos.ts": tipos,
     }).modulo as typeof import("./teste.ts");
 
     // Assinatura de TODAS as tabelas do schema public (conteúdo inteiro, não só contagem).
@@ -167,6 +169,11 @@ test("Testar o Wall-e: mesma porta, fontes reais, zero escrita no banco", { time
     assert.equal(Number((await c.query("SELECT count(*) AS n FROM empresas WHERE nome LIKE '%(escrita proibida)'")).rows[0].n), 0, "T2: nada gravado");
     // E o que foi lido sai (a transação desfeita não perde a leitura).
     assert.equal(await porta.lerSemEfeito(async (tx) => Number((await tx.query("SELECT 1 AS um")).rows[0].um)), 1);
+
+    // T5 — sem configuração salva, apresenta-se com o nome do cadastro da própria empresa (nunca um nome fixo de outra).
+    await c.query("DELETE FROM whatsapp_atendimento_config WHERE empresa_id = $1", [A.empresa]);
+    const r9 = await teste.testarWallE(A.sessao, "Oi, boa tarde", portaTeste);
+    assert.match(r9.respostas.map((r) => r.texto).join(" "), /agente inteligente do Buffet sintético Testar\./, `T5: ${JSON.stringify(r9)}`);
 
     // T4 — sem vínculo com a empresa: recusado antes de ler configuração ou chamar a porta.
     const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Sem vínculo', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("s")}@example.test`, SENHA]);

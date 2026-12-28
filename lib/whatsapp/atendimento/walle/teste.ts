@@ -5,6 +5,7 @@ import { motivoSeguro } from '../motivo-falha.ts';
 import { registrar } from '../../../log/registro.ts';
 import { acessoAtendimento, configuracao, tem082 } from '../service.ts';
 import type { PortaWallE } from '../worker.ts';
+import { configuracaoInicial } from './configuracao-inicial.ts';
 import { registroDaPausa, registroDoBloqueio } from './entendimento.ts';
 import { NOME_MOTIVO, type Fonte, type ResultadoWallE } from './tipos.ts';
 
@@ -26,7 +27,6 @@ export type RespostaTeste = { texto: string | null; anexo: { titulo: string; tip
 export type ResultadoTeste = { desfecho: DesfechoTeste; entendidoPor: 'MODELO' | 'REGRAS' | null; respostas: RespostaTeste[]; motivos: string[]; mensagem?: string; reclamacaoParaEquipe?: boolean };
 
 export const LIMITE_TEXTO_TESTE = 1000;
-const CONFIG_PADRAO: ConfiguracaoAtendimento = { ativo: false, nome: 'Kidmais', perguntas: [], limites: { respostasPor24h: 20 } };
 
 const dataBr = (iso: string) => /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso;
 /** De onde veio cada parte, em linguagem da tela (sem ids internos). */
@@ -85,7 +85,7 @@ export async function testarWallE(sessao: SessaoParaTenant, texto: string, porta
   // Mesma autorização da sugestão ao atendente; só leitura da configuração salva.
   const { empresa, config } = await acessoAtendimento(sessao, async (tx, empresaId) => {
     if (!(await tem082(tx))) throw new Error('ATENDIMENTO_RECURSO_082_INDISPONIVEL');
-    return { empresa: empresaId, config: (await configuracao(tx, empresaId)) ?? CONFIG_PADRAO };
+    return { empresa: empresaId, config: (await configuracao(tx, empresaId)) ?? (await configuracaoInicial(tx, empresaId)) };
   });
   return { ...(await testarNaPorta(texto, porta, empresa, config, agora)), mensagem: texto };
 }

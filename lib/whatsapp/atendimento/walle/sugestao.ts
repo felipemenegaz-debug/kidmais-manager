@@ -2,6 +2,7 @@ import type { SessaoParaTenant } from '../../../saas/provar-tenant.ts';
 import { hojeOperacao } from '../core.ts';
 import { ambienteAtendimento } from '../configuracao.ts';
 import { acessoAtendimento, configuracao, tem082 } from '../service.ts';
+import { configuracaoInicial } from './configuracao-inicial.ts';
 import { lerContexto } from './contexto.ts';
 import { entenderPorRegras } from './entendimento.ts';
 import { catalogosWallE, fontesPostgres } from './fontes-postgres.ts';
@@ -22,7 +23,7 @@ export async function sugerirResposta(sessao: SessaoParaTenant, conversaId: stri
     if (!conversa) throw new Error('ATENDIMENTO_NAO_ENCONTRADO');
     const ultima = (await tx.query<{ texto: string }>("SELECT texto FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND ambiente=$3 AND direcao='ENTRADA' AND texto IS NOT NULL ORDER BY criada_em DESC,id DESC LIMIT 1", [conversaId, empresa, ambiente])).rows[0];
     if (!ultima) return { texto: '', materiais: [], motivos: [] as string[] };
-    const config = (await configuracao(tx, empresa)) ?? { ativo: false, nome: 'Kidmais', perguntas: [], limites: { respostasPor24h: 20 } };
+    const config = (await configuracao(tx, empresa)) ?? (await configuracaoInicial(tx, empresa));
     const hoje = hojeOperacao();
     const catalogos = await catalogosWallE(tx, empresa, config, hoje);
     const contexto = lerContexto(conversa.contexto);
