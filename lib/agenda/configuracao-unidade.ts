@@ -599,7 +599,7 @@ async function copiarRegras(tx: DbExecutor, empresaId: string, origemId: string 
 async function garantirCategoriaDosDias(tx: DbExecutor, horarioId: string, dias: number[], corte: string) {
   const r = await tx.query<{ dia: number }>(
     `INSERT INTO regras_categoria_horario (dia_semana, configuracao_agenda_id, categoria_horario, vigencia_inicio, ativo, observacoes)
-     SELECT d, $1::uuid, 'PADRAO', $3::date, true, 'Padrão da configuração da agenda (093)'
+     SELECT DISTINCT d, $1::uuid, 'PADRAO', $3::date, true, 'Padrão da configuração da agenda (093)'
        FROM unnest($2::smallint[]) AS d
       WHERE NOT EXISTS (SELECT 1 FROM regras_categoria_horario r WHERE r.configuracao_agenda_id = $1::uuid AND r.dia_semana = d AND r.ativo
                            AND (r.vigencia_fim IS NULL OR r.vigencia_fim >= $3::date))
@@ -886,7 +886,10 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
   }
   // Modo livre: o horário técnico guarda preço, disponibilidade e descontos por dia; no fixo ele fica inativo.
   if (input.modo === "LIVRE") {
-    await garantirHorarioLivre(tx, ctx.empresaId, input.estabelecimentoId, gravados.length ? gravados : antes.horarios.map((h) => h.id), corte);
+    const livreId = await garantirHorarioLivre(tx, ctx.empresaId, input.estabelecimentoId, gravados.length ? gravados : antes.horarios.map((h) => h.id), corte);
+    // Horário técnico reaproveitado: também conserta dia sem categoria (o recém-criado já nasce com os sete).
+    const diasCriados = await garantirCategoriaDosDias(tx, livreId, TODOS_OS_DIAS, corte);
+    if (diasCriados.length > 0) categoriasCriadas.push({ horarioId: livreId, dias: diasCriados });
   } else {
     await tx.query(
       `UPDATE configuracao_agenda SET ativo = false

@@ -75,29 +75,57 @@ test.after(async () => {
   if (client) await encerrarDescartavel(client);
 });
 
-test("horário criado só na sexta tem categoria só na sexta", async () => {
-  await emTransacao(async () => salvarAgendaEscopo(tx, entrada(await ler(), [5]), ctx(), "ASSISTENTE"));
-  assert.deepEqual(await categorias(), ["5:PADRAO"]);
-});
+// Um cenário só, em ordem: cada etapa parte da agenda deixada pela anterior.
+test("categoria de preço dos dias de um horário existente", async (t) => {
+  await t.test("horário criado só na sexta tem categoria só na sexta", async () => {
+    await emTransacao(async () => salvarAgendaEscopo(tx, entrada(await ler(), [5]), ctx(), "ASSISTENTE"));
+    assert.deepEqual(await categorias(), ["5:PADRAO"]);
+  });
 
-test("dias acrescentados ganham categoria; a que já existia (nobre na sexta) não muda", async () => {
-  await alterarRegra(5, "categoria_horario = 'NOBRE'");
-  await salvar(entrada(await ler(), [1, 2, 3, 4, 5]));
-  assert.deepEqual(await categorias(), ["1:PADRAO", "2:PADRAO", "3:PADRAO", "4:PADRAO", "5:NOBRE"]);
-  assert.deepEqual(await auditorias(), [[[1, 2, 3, 4]]]);
-});
+  await t.test("dias acrescentados ganham categoria; a que já existia (nobre na sexta) não muda", async () => {
+    await alterarRegra(5, "categoria_horario = 'NOBRE'");
+    await salvar(entrada(await ler(), [1, 2, 3, 4, 5]));
+    assert.deepEqual(await categorias(), ["1:PADRAO", "2:PADRAO", "3:PADRAO", "4:PADRAO", "5:NOBRE"]);
+    assert.deepEqual(await auditorias(), [[[1, 2, 3, 4]]]);
+  });
 
-test("salvar a mesma agenda não cria regra nem auditoria", async () => {
-  await salvar(entrada(await ler(), [1, 2, 3, 4, 5]));
-  assert.equal((await categorias()).length, 5);
-  assert.equal((await auditorias()).length, 1);
-});
+  await t.test("salvar a mesma agenda não cria regra nem auditoria", async () => {
+    await salvar(entrada(await ler(), [1, 2, 3, 4, 5]));
+    assert.equal((await categorias()).length, 5);
+    assert.equal((await auditorias()).length, 1);
+  });
 
-test("salvar conserta o horário que já estava sem categoria, inclusive com regra desativada ou vencida, e audita", async () => {
-  await alterarRegra(4, "ativo = false"); // mesma data de início da regra nova: reativa em vez de colidir
-  await alterarRegra(3, "vigencia_inicio = CURRENT_DATE - 10, vigencia_fim = CURRENT_DATE - 1");
-  assert.deepEqual(await categorias(), ["1:PADRAO", "2:PADRAO", "5:NOBRE"]);
-  await salvar(entrada(await ler(), [1, 2, 3, 4, 5]));
-  assert.deepEqual(await categorias(), ["1:PADRAO", "2:PADRAO", "3:PADRAO", "4:PADRAO", "5:NOBRE"]);
-  assert.deepEqual((await auditorias()).at(-1), [[3, 4]]);
+  await t.test("salvar conserta o horário que já estava sem categoria, inclusive com regra desativada ou vencida, e audita", async () => {
+    await alterarRegra(4, "ativo = false"); // mesma data de início da regra nova: reativa em vez de colidir
+    await alterarRegra(3, "vigencia_inicio = CURRENT_DATE - 10, vigencia_fim = CURRENT_DATE - 1");
+    assert.deepEqual(await categorias(), ["1:PADRAO", "2:PADRAO", "5:NOBRE"]);
+    await salvar(entrada(await ler(), [1, 2, 3, 4, 5]));
+    assert.deepEqual(await categorias(), ["1:PADRAO", "2:PADRAO", "3:PADRAO", "4:PADRAO", "5:NOBRE"]);
+    assert.deepEqual((await auditorias()).at(-1), [[3, 4]]);
+  });
+
+  await t.test("dia repetido na entrada cria uma regra só e é auditado uma vez", async () => {
+    await salvar(entrada(await ler(), [5, 6, 6]));
+    assert.deepEqual((await categorias()).filter((c) => c.startsWith("6:")), ["6:PADRAO"]);
+    assert.deepEqual((await auditorias()).at(-1), [[6]]);
+  });
+
+  await t.test("modo livre: salvar sem alterações conserta o horário técnico que perdeu a categoria de um dia", async () => {
+    const livre = async (): Promise<SalvarAgenda> => ({ ...entrada(await ler(), [5]), modo: "LIVRE", horarios: [] });
+    const quintaLivre = async () => (await client.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM regras_categoria_horario r JOIN configuracao_agenda c ON c.id = r.configuracao_agenda_id
+        WHERE c.empresa_id = $1::uuid AND c.horario_livre AND r.ativo AND r.dia_semana = 4`, [A])).rows[0]!.n;
+    await salvar(await livre());
+    assert.equal(await quintaLivre(), 1);
+    assert.equal((await auditorias()).at(-1), null, "o horário técnico novo já nasce completo");
+    await client.query(
+      `UPDATE regras_categoria_horario SET ativo = false WHERE dia_semana = 4
+         AND configuracao_agenda_id IN (SELECT id FROM configuracao_agenda WHERE empresa_id = $1::uuid AND horario_livre)`, [A]);
+    const antes = (await auditorias()).length;
+    await salvar(await livre());
+    assert.equal(await quintaLivre(), 1);
+    assert.deepEqual((await auditorias()).slice(antes), [[[4]]]);
+    await salvar(await livre());
+    assert.equal((await auditorias()).length, antes + 1, "nada a consertar: sem auditoria nova");
+  });
 });
