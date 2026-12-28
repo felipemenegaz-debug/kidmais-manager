@@ -1499,8 +1499,8 @@ test('proposta C (Astra): função completa com convite sem resposta fica aberta
   }, { valor: '150,00' });
 });
 
-const filaAberta = async (respostas: Resposta[], estadoDaBia = () => 'ABERTA') => {
-  const vivos = () => ({ ...convitesB2(), chamadas: [chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', estadoDaBia()), conviteC(3, 'Caio Reis', 'ABERTA')])] });
+const filaAberta = async (respostas: Resposta[], estadoDaBia = () => 'ABERTA', daBia: () => object = () => ({}), daChamada: () => object = () => ({})) => {
+  const vivos = () => ({ ...convitesB2(), chamadas: [{ ...chamadaC([conviteC(1, 'Ana Souza', 'ABERTA'), conviteC(2, 'Bia Lima', estadoDaBia(), daBia()), conviteC(3, 'Caio Reis', 'ABERTA')]), ...daChamada() }] });
   const m = montar(vivos, [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z',
     convites: [{ ofertaId: 'of1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) },
       { ofertaId: 'of3', prestadorId: 'p3', nome: 'Caio', segredo: 'C'.repeat(43) }] }), ...respostas],
@@ -1641,4 +1641,66 @@ test('proposta C: o topo diz de onde vem o número de vagas, só com a regra lid
   assert.match(texto(p), /^A regra do pacote pede 2 pessoas para 50 convidados\. Ver a regra$/);
   assert.equal(await origem({ ...falta, sugestao: null }), undefined, 'sem regra');
   assert.equal(await origem({ ...falta, vagas: [{ ...v, id: 'v-a', titular }], sugestao }), undefined, 'equipe completa');
+});
+
+const reler = async (m: Awaited<ReturnType<typeof filaAberta>>) => { await clicar(m, 'Mais uma vaga de Garçom'); for (let i = 0; i < 6; i++) await tique(); };
+const maisUmaOk = () => ok({ vagaIds: ['x'] });
+const lembrarDe = (a: unknown, nome: string) => elementos(linhaDe(a, nome)!).some(e => e.type === 'a' && texto(e) === 'Lembrar');
+
+test('proposta C (Astra r4): link de Bia trocado em outra aba, com o convite ainda aguardando, sai das cópias; o gerado aqui fica', async () => {
+  await comJanela(() => comArea(async copiados => {
+    let emissoes = 1;
+    const m = await filaAberta([maisUmaOk(), ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' }), maisUmaOk()], undefined, () => ({ emissoes }));
+    emissoes = 2; await reler(m);
+    assert.match(texto(m.render()), /Sem link que valha: Bia\./);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    emissoes = 3; await depoisDoLink(m); await reler(m);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    assert.deepEqual(copiados.map(links), [['A', 'C'], ['A', 'N', 'C']]);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r4): enquanto o link novo não chega, o anterior não entra em nenhuma cópia; recusa do servidor o devolve', async () => {
+  for (const recusa of [false, true]) await comJanela(() => comArea(async copiados => {
+    let soltar!: () => void; const espera = new Promise<void>(r => { soltar = r; });
+    const m = await filaAberta([async () => { await espera; return recusa ? { status: 409, json: async () => ({ ok: false, codigo: 'CONFLITO', erro: 'Não foi possível.' }) }
+      : ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })(); }]);
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    await clicar(m, 'Gerar link novo: Bia Lima');
+    assert.match(texto(m.render()), /Gerando o link novo de Bia\./);
+    assert.equal(lembrarDe(m.render(), 'Bia Lima'), false);
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    soltar(); for (let i = 0; i < 8; i++) await tique();
+    assert.doesNotMatch(texto(m.render()), /Gerando o link novo/);
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    assert.deepEqual(copiados.map(links), [['A', 'B', 'C'], ['A', 'C'], ['A', recusa ? 'B' : 'N', 'C']]);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r4): a mensagem do grupo usa os lugares livres de agora, depois de acrescentar e de preencher', async () => {
+  await comJanela(() => comArea(async copiados => {
+    let livres = 1;
+    const m = await filaAberta([maisUmaOk(), maisUmaOk()], undefined, undefined, () => ({ livres }));
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    livres = 2; await reler(m); await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    livres = 0; await reler(m); await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    assert.match(copiados[0], /precisa de 1 pessoa /); assert.match(copiados[1], /precisa de 2 pessoas /); assert.match(copiados[2], /já foram preenchidas/);
+  }), { prazoMinutos: '1440' });
+});
+
+test('proposta C (Astra r4): resposta perdida e repetição sem segredo: Bia fica fora das duas cópias e sem Lembrar', async () => {
+  await comJanela(() => comArea(async copiados => {
+    const m = await filaAberta([async () => { throw new Error('rede'); }, ok({ vagaId: G(2), ofertaId: 'of2', repetido: true })]);
+    await clicar(m, 'Gerar link novo: Bia Lima'); for (let i = 0; i < 6; i++) await tique();
+    assert.equal(lembrarDe(m.render(), 'Bia Lima'), false);
+    await clicar(m, 'Tentar de novo'); for (let i = 0; i < 6; i++) await tique();
+    await acionar(naFila(m.render(), /^Copiar todas$/));
+    await acionar(naFila(m.render(), /^Uma para o grupo$/));
+    await acionar(naFila(m.render(), /^Copiar mensagem$/));
+    assert.deepEqual(copiados.map(links), [['A', 'C'], ['A', 'C']]);
+    assert.equal(lembrarDe(m.render(), 'Bia Lima'), false);
+    assert.equal(lembrarDe(m.render(), 'Ana Souza'), true);
+  }), { prazoMinutos: '1440' });
 });

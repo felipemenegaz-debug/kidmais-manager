@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { vagaDaEscala, LIMITE_PESSOAS, MSG_SEM_TURNO_LIVRE, MSG_TURNO_A_REVISAR, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao,
-  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, resumoDasLinhas, semResposta, apagarLinkNasFilas, trocarLinkNasFilas, vagaParaCopiar,
+  LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, resumoDasLinhas, semResposta, apagarLinkNasFilas, linksSuperados, marcaDoTexto, trocarLinkNasFilas, vagaParaCopiar,
   type ChamadaDaTela, type ConviteDaChamada, type VagaDaLinha } from './chamada-tela.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
 
@@ -285,4 +285,18 @@ test('proposta C (Astra): convite individual de vaga já coberta não cobre a va
     .pessoas.find(p => p.nome === 'Pessoa 4')?.texto;
   assert.equal(com('2027-01-08T10:00', '2027-01-08T13:00:45.000Z', null), 'não respondeu no prazo');
   assert.equal(com('2027-01-08T11:00', '2027-01-08T13:00:00.000Z', '2027-01-08T12:00'), 'recusou');
+});
+
+test('link trocado em outro lugar: só emissão maior apaga; a marca do texto muda com o link e não o contém', () => {
+  const lidos = [{ ofertaId: 'a', emissoes: 2 }, { ofertaId: 'b', emissoes: 1 }, { ofertaId: 'c', emissoes: 1 }, { ofertaId: 'd', emissoes: 9 }];
+  assert.deepEqual(linksSuperados({ a: 1, b: 1, c: 2 }, lidos), ['a'], 'leitura antiga (c) e convite sem link aqui (d) não contam');
+  const x = 'Bia: https://x/#t=' + 'B'.repeat(43), y = 'Bia: https://x/#t=' + 'N'.repeat(43);
+  assert.equal(marcaDoTexto(x), marcaDoTexto(x)); assert.notEqual(marcaDoTexto(x), marcaDoTexto(y)); assert.doesNotMatch(marcaDoTexto(x), /B{5}/);
+});
+
+test('mensagem do grupo sem lugar livre: não promete vaga, diz que o aceite leva à espera', () => {
+  const m = { buffet: 'Buffet X', funcao: 'Garçom', inicio: '2027-01-08T15:00', fim: '2027-01-08T19:00', prazo: '2027-01-07T18:00:00Z', lugares: 0, pessoas: [{ nome: 'Ana', link: 'L1' }] };
+  assert.match(mensagemDoGrupo(m), /já foram preenchidas, mas há lista de espera\..*Quem aceitar entra na lista de espera\.\n\nAna: L1$/s);
+  assert.doesNotMatch(mensagemDoGrupo(m), /precisa de/);
+  assert.match(mensagemDoGrupo({ ...m, lugares: 2 }), /precisa de 2 pessoas/);
 });
