@@ -360,12 +360,27 @@ test('respostas a convite do app: cookie inventado não cria chave além do teto
     assert.ok(p.conviteDoApp(null, 'a')! > 0, 'sem origem: a sessão continua com 60/h');
 });
 
+// P3 de 28/12/2026: com o mapa cheio e a chave da própria origem vencida, a limpeza a apaga; ela volta a ser nova e o mapa
+// não pode passar do teto (antes chegava a 20.001).
+test('respostas a convite do app: a chave vencida da origem, apagada na limpeza, conta como nova e o mapa não passa de 20.000', () => {
+    let agora = 0;
+    const l = criarLimitador(() => agora) as unknown as ConviteApp;
+    assert.equal(l.conviteDoApp('177.10.20.30', null), null);
+    agora = 1_000;
+    for (let o = 0; o < 200 && l.tamanho() < 20_000; o++) for (let i = 0; i < 299 && l.tamanho() < 20_000; i++) l.conviteDoApp(`10.0.${o >> 8}.${o & 255}`, `o${o}-${i}`);
+    assert.equal(l.tamanho(), 20_000, 'o mapa chegou ao teto');
+    agora = 3_600_500;
+    assert.ok(l.conviteDoApp('177.10.20.30', 'nova')! > 0, 'sem espaço para a origem e a sessão: espera');
+    assert.ok(l.tamanho() <= 20_000, `o mapa ficou em ${l.tamanho()}`);
+});
+
 // r1 do Astra (P3): com o mapa cheio, a sessão nova é recusada sem gastar a cota da origem já registrada.
 test('respostas a convite do app: mapa cheio recusa a sessão nova sem gastar a cota da origem', () => {
     const l = criarLimitador(() => 0) as unknown as ConviteApp;
     for (let k = 1; k <= 5; k++) for (let i = 0; i < 59; i++) assert.equal(l.conviteDoApp('177.10.20.30', `s${k}`), null);
     for (let i = 0; i < 4; i++) assert.equal(l.conviteDoApp('177.10.20.30', 's6'), null);
-    for (let o = 0; l.tamanho() < 20_000; o++) for (let i = 0; i < 299 && l.tamanho() < 20_000; i++) l.conviteDoApp(`10.0.${o >> 8}.${o & 255}`, `o${o}-${i}`);
+    for (let o = 0; o < 200 && l.tamanho() < 20_000; o++) for (let i = 0; i < 299 && l.tamanho() < 20_000; i++) l.conviteDoApp(`10.0.${o >> 8}.${o & 255}`, `o${o}-${i}`);
+    assert.equal(l.tamanho(), 20_000, 'o mapa chegou ao teto');
     assert.ok(l.conviteDoApp('177.10.20.30', 'nova')! > 0, 'sem espaço para a sessão nova: espera');
     assert.equal(l.conviteDoApp('177.10.20.30', 's1'), null, 'a recusa não gastou a 300ª resposta da origem');
     assert.ok(l.conviteDoApp('177.10.20.30', 's2')! > 0, 'e a origem continua com 300/h');
@@ -374,7 +389,12 @@ test('respostas a convite do app: mapa cheio recusa a sessão nova sem gastar a 
 test('rota de convite do app: admissão LEITURA antes de ler o corpo, "ver" sem outro limite, respostas no limite próprio e nunca IDENTIDADE', () => {
     const fonte = readFileSync('app/equipe-app/api/convite/route.ts', 'utf8').replace(/\r\n/g, '\n');
     assert.doesNotMatch(fonte, /IDENTIDADE'\)/);
-    assert.match(fonte, /verificarOrigem\(request\);\n    const admissao = await limitarPublico\(request, 'LEITURA'\);\n    if \(admissao\) return admissao;\n    const corpo = await lerCorpo\(request\);\n    const limite = \(corpo as \{ acao\?: unknown \} \| null\)\?\.acao === 'ver' \? null : limitarRespostaDoApp\(request\);\n    if \(limite\) return limite;/);
+    // Ordem, não o texto exato: a admissão LEITURA vem antes de ler o corpo, e o limite próprio das respostas vem depois dele.
+    const pos = (trecho: string) => { const i = fonte.indexOf(trecho); assert.ok(i >= 0, `falta: ${trecho}`); return i; };
+    assert.ok(pos('verificarOrigem(request)') < pos("limitarPublico(request, 'LEITURA')"), 'origem conferida antes da admissão');
+    assert.ok(pos("limitarPublico(request, 'LEITURA')") < pos('lerCorpo(request)'), 'admissão antes de ler o corpo');
+    assert.ok(pos('lerCorpo(request)') < pos('limitarRespostaDoApp(request)'), 'limite das respostas depois do corpo');
+    assert.match(fonte, /=== 'ver' \? null : limitarRespostaDoApp\(request\)/, '"ver" não passa pelo limite das respostas');
     const entrada = readFileSync('app/equipe-app/api/entrada/route.ts', 'utf8');
     assert.match(entrada, /=== 'ver' \? null : await limitarPublico\(request, 'IDENTIDADE'\)/, 'o cadastro e a entrada continuam no IDENTIDADE (CPF)');
 });
