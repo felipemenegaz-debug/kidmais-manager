@@ -86,6 +86,7 @@ function carregarTeste(sql: string[], porta: { responder: (e: unknown) => Promis
       tem082: async (t: typeof tx) => { await t.query('SELECT 082'); return opcoes.tem082 ?? true; },
       configuracao: async (t: typeof tx) => { await t.query('SELECT configuracao'); return config; },
     },
+    './configuracao-inicial.ts': { configuracaoInicial: async () => { throw new Error('com configuração salva, não se lê a inicial'); } },
     './entendimento.ts': ent,
     './tipos.ts': tipos,
   }).modulo as typeof import('./teste.ts');
