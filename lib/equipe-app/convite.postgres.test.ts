@@ -654,11 +654,10 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       const status = async (corpo: R, token: string) => (await POST(pedido(corpo, token), {})).status;
       const contar = async (n: number, corpo: () => R, token: string) => { const r: Record<number, number> = {}; for (let k = 0; k < n; k += 1) { const s = await status(corpo(), token); r[s] = (r[s] ?? 0) + 1; } return r; };
       assert.deepEqual(await contar(250, () => ({ acao: "ver", ofertaId: oBia.ofertaId }), tokenBia), { 200: 250 }, "abrir o convite 250 vezes não esbarra no limite de identidade (200/h sem origem)");
-      const fora = await contar(60, () => ({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }), tokenBia);
-      assert.equal(fora[429], undefined, "60 respostas da mesma sessão passam pelo limite");
+      assert.deepEqual(await contar(60, () => ({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }), tokenBia), { 404: 60 }, "60 respostas da mesma sessão passam pelo limite e chegam ao serviço");
       assert.equal(await status({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }, tokenBia), 429, "a 61ª da mesma sessão espera");
       assert.equal(await status({ acao: "ver", ofertaId: oBia.ofertaId }, tokenBia), 200, "abrir segue livre com a sessão no limite");
-      assert.notEqual(await status({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }, tokenAna), 429, "outra sessão na mesma rede segue");
+      assert.equal(await status({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }, tokenAna), 404, "outra sessão na mesma rede segue até o serviço");
       const identidade: Array<Response | null> = []; for (let k = 0; k < 201; k += 1) identidade.push(await lim.limitarPublico(pedido({}, tokenAna), "IDENTIDADE"));
       assert.deepEqual([identidade.slice(0, 200).every((x) => x === null), identidade[200]?.status], [true, 429], "o limite de identidade (cadastro e entrada) continua inteiro, e continua valendo");
     }

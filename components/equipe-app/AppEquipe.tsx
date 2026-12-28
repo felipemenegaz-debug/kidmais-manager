@@ -140,12 +140,13 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   useEffect(() => { if (!detalheId && noDetalhe(window.history.state)) window.history.back(); }, [detalheId]);
   useEffect(() => { const f = (ev: PopStateEvent) => { if (noDetalhe(ev.state)) window.history.back(); else setAbertoId(null); }; window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
   // Respostas que falharam depois de a pessoa sair do convite (rede, limite de pedidos): ficam avisadas em qualquer tela até ela tocar
-  // "Entendi" ou abrir o convite de novo. O aviso não troca a tela nem tira o foco.
+  // "Entendi", abrir o convite de novo ou ele sair da lista. O aviso não troca a tela nem tira o foco. Sair da conta (ou entrar
+  // com outra) esvazia a lista: o aviso é da conta que respondeu.
   const [falhas, setFalhas] = useState<{ id: string; texto: string }[]>([]);
   const aoFalharFora = (c: ConviteDoApp, f: FalhaFora) => setFalhas(xs => [...xs.filter(x => x.id !== c.id), { id: c.id, texto: textoDaFalha(c, f) }]);
   const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setRespondidos([]); setEnviandoDe(null); setFalhas(xs => xs.filter(x => x.id !== c.id)); setAbertoId(c.id); };
   /** Respondeu: guarda o convite como estava na tela e relê, para a lista, a agenda e a contagem do menu mudarem. */
-  const aoResponder = (c: ConviteDoApp) => { setRespondidos(xs => [...xs.filter(x => x.id !== c.id), c]); void abrir('reler'); };
+  const aoResponder = (c: ConviteDoApp) => { setFalhas(xs => xs.filter(x => x.id !== c.id)); setRespondidos(xs => [...xs.filter(x => x.id !== c.id), c]); void abrir('reler'); };
   const chave = tela.t + (codigo ?? '') + aba + (aberto?.id ?? ''), primeira = useRef(true);
   useEffect(() => {
     if (primeira.current) { primeira.current = false; return; }
@@ -160,7 +161,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     if (ok) setLidoAs(horaDe(new Date()));
   }
   const perdeuAcesso = useCallback(() => { void abrir('reler'); }, [abrir]);
-  function entrou() { setLinkUsado(segredo ?? null); vez.current++; setTela({ t: 'carregando' }); void abrir('pronto'); }
+  function entrou() { setFalhas([]); setLinkUsado(segredo ?? null); vez.current++; setTela({ t: 'carregando' }); void abrir('pronto'); }
   function sairDoLink() { if (segredo) trocarSegredo(null); else void abrir(); }
   async function sairDaConta() {
     const r = await postarPublico('/equipe-app/api/sair', {});
@@ -184,15 +185,15 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
       <p>{s.situacao === 'OUTRO_CADASTRO' ? `Sua conta já está ligada a outro cadastro em ${s.buffet}. Fale com o buffet para acertar.` : s.situacao === 'CONTA_PARCIAL' ? MSG_LIGAR_PARCIAL : s.mensagem}</p>
       <button type="button" className={e.botao} onClick={() => sairDoLink()}>Continuar</button></section></main></>;
   } else if (tela.t === 'pronto') conteudo = <Pronto nome={tela.d.primeiroNome} segredo={linkUsado} aoComecar={() => { setAba('convites'); setAbertoId(null); setLinkUsado(null); setTela({ t: 'dentro', d: tela.d }); trocarSegredo(null); }} />;
-  else { const acao = <Atualizar lendo={atualizando} lidoAs={lidoAs} aoTocar={() => void atualizarAgora()} />, n = tela.d.convites.length, k = tela.d.convites.filter(c => c.cheia).length; conteudo = <>
+  else { const acao = <Atualizar lendo={atualizando} lidoAs={lidoAs} aoTocar={() => void atualizarAgora()} />, n = tela.d.convites.length, k = tela.d.convites.filter(c => c.cheia).length, naLista = new Set([...tela.d.convites, ...tela.d.espera].map(c => c.id)); conteudo = <>
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} respondido={respondidos.some(x => x.id === aberto.id)}
       naEspera={tela.d.espera.some(x => x.id === aberto.id)} resposta={'prazo' in aberto && <ResponderConvite key={aberto.id} ofertaId={aberto.id} aoResponder={() => aoResponder(aberto)} aoPerderAcesso={perdeuAcesso}
         aoEnviar={(sim: boolean) => setEnviandoDe(x => sim ? aberto : x?.id === aberto.id ? null : x)} aoFalharFora={(f: FalhaFora) => aoFalharFora(aberto, f)} />} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} acao={acao} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} acao={acao} />
         : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} voltas={voltas} />
-        : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }}
-          aoExcluir={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'excluida' }); }} />}
-    <div className={e.rodape}><div role="alert">{falhas.map(f => <div key={f.id} className={e.falhaFora}><p>{f.texto}</p>
+        : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; setFalhas([]); trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }}
+          aoExcluir={() => { vez.current++; setFalhas([]); trocarSegredo(null); setAba('convites'); setTela({ t: 'excluida' }); }} />}
+    <div className={e.rodape}><div role="alert" className={e.falhas}>{falhas.filter(f => naLista.has(f.id)).map(f => <div key={f.id} className={e.falhaFora}><p>{f.texto}</p>
       <button type="button" className={e.discreto} onClick={() => setFalhas(xs => xs.filter(x => x.id !== f.id))}>Entendi</button></div>)}</div><div role="status">{aviso && <p className={e.semLeitura}>{aviso.motivo} {aba === 'historico' && !aberto ? 'O que aparece aqui pode ter mudado.' : aviso.hora}</p>}</div>
     <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.filter(([id]) => id !== 'historico' || tela.d.comHistorico).map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); setLidoAs(''); }}><Icone nome={icone} />{nome}{id === 'convites' && n > 0 && <span className={e.contagem}><span aria-hidden="true">{n}</span><span className={e.soLeitor}>, {n} para responder{k > 0 && (k === 1 ? ', 1 leva à lista de espera' : `, ${k} levam à lista de espera`)}</span></span>}{id === 'convites' && k > 0 && <span className={e.menuNota} aria-hidden="true">{k} com espera</span>}</button>)}</nav></div>
     <p className={e.soLeitor} role="status">{n > 0 ? `${n === 1 ? '1 convite' : n + ' convites'} para responder.` : ''}</p>

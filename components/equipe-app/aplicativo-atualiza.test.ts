@@ -288,7 +288,7 @@ test('resposta que falhou depois de sair do convite: aviso com o nome dele, sem 
   const m = await montar(t as never, dados([convite('c1'), { ...convite('c2'), funcao: 'Recepção' }])); let a = await m.pintar();
   const abrir = async (id: string) => { const c = (elementos(a).find(n => n.type === m.Convites)!.props.d as { convites: { id: string }[] }).convites.find(x => x.id === id);
     (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(c); a = await m.pintar(); return elementos(a).find(n => n.type === m.Detalhe)!; };
-  const alerta = () => elementos(a).find(n => n.type === 'div' && n.props.role === 'alert' && n.props.className === undefined)!;
+  const alerta = () => elementos(a).find(n => n.type === 'div' && n.props.role === 'alert' && n.props.className === 'falhas')!;
   let d = await abrir('c1'); const falhar = (d.props.resposta as Elemento).props.aoFalharFora as (f: unknown) => void;
   (d.props.voltar as () => void)(); a = await m.pintar(); d = await abrir('c2');
   falhar({ acao: 'recusar', mensagem: 'Muitas tentativas em pouco tempo. Aguarde um pouco e tente novamente.' }); a = await m.pintar();
@@ -299,5 +299,19 @@ test('resposta que falhou depois de sair do convite: aviso com o nome dele, sem 
   falhar({ acao: 'aceitar', mensagem: 'Falha de conexão. Tente novamente.' }); a = await m.pintar();
   assert.match(texto(alerta()), /^Não deu para enviar seu aceite do convite Monitor/);
   (d.props.voltar as () => void)(); a = await m.pintar(); assert.match(texto(alerta()), /seu aceite/, 'continua na lista');
-  await abrir('c1'); assert.equal(texto(alerta()), '', 'abrir o convite de novo tira o aviso');
+  d = await abrir('c1'); assert.equal(texto(alerta()), '', 'abrir o convite de novo tira o aviso');
+  // r1 da Fable (P3): respondeu de novo e deu certo; o convite saiu da lista; a conta saiu do aparelho.
+  falhar({ acao: 'recusar', mensagem: 'x' }); a = await m.pintar(); assert.match(texto(alerta()), /sua recusa/);
+  ((d.props.resposta as Elemento).props.aoResponder as () => void)(); await m.assentar(); a = await m.pintar();
+  assert.equal(texto(alerta()), '', 'a resposta repetida deu certo: o aviso sai');
+  (d.props.voltar as () => void)(); a = await m.pintar();
+  falhar({ acao: 'recusar', mensagem: 'x' }); a = await m.pintar(); assert.match(texto(alerta()), /sua recusa/);
+  m.e.proxima = dados([{ ...convite('c2'), funcao: 'Recepção' }]); a = await m.passar(60_000);
+  assert.equal(texto(alerta()), '', 'o convite saiu da lista: o aviso não manda abrir o que não está lá');
+  m.e.proxima = dados([convite('c1'), { ...convite('c2'), funcao: 'Recepção' }]); a = await m.passar(60_000);
+  falhar({ acao: 'aceitar', mensagem: 'x' }); a = await m.pintar(); assert.match(texto(alerta()), /seu aceite/);
+  (achar(elementos(a).find(n => n.type === 'nav'), 'button', /Perfil/).props.onClick as () => void)(); a = await m.pintar();
+  (elementos(a).find(n => n.type === m.Perfil)!.props.aoSair as () => void)(); a = await m.pintar();
+  const guardados = (m.c.estado() as unknown[]).filter(Array.isArray).flat() as Array<{ texto?: unknown }>;
+  assert.ok(!guardados.some(x => typeof x?.texto === 'string' && x.texto.includes('seu aceite')), 'saiu da conta: o aviso não fica guardado para a próxima pessoa');
 });

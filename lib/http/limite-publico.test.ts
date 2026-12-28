@@ -360,6 +360,17 @@ test('respostas a convite do app: cookie inventado não cria chave além do teto
     assert.ok(p.conviteDoApp(null, 'a')! > 0, 'sem origem: a sessão continua com 60/h');
 });
 
+// r1 do Astra (P3): com o mapa cheio, a sessão nova é recusada sem gastar a cota da origem já registrada.
+test('respostas a convite do app: mapa cheio recusa a sessão nova sem gastar a cota da origem', () => {
+    const l = criarLimitador(() => 0) as unknown as ConviteApp;
+    for (let k = 1; k <= 5; k++) for (let i = 0; i < 59; i++) assert.equal(l.conviteDoApp('177.10.20.30', `s${k}`), null);
+    for (let i = 0; i < 4; i++) assert.equal(l.conviteDoApp('177.10.20.30', 's6'), null);
+    for (let o = 0; l.tamanho() < 20_000; o++) for (let i = 0; i < 299 && l.tamanho() < 20_000; i++) l.conviteDoApp(`10.0.${o >> 8}.${o & 255}`, `o${o}-${i}`);
+    assert.ok(l.conviteDoApp('177.10.20.30', 'nova')! > 0, 'sem espaço para a sessão nova: espera');
+    assert.equal(l.conviteDoApp('177.10.20.30', 's1'), null, 'a recusa não gastou a 300ª resposta da origem');
+    assert.ok(l.conviteDoApp('177.10.20.30', 's2')! > 0, 'e a origem continua com 300/h');
+});
+
 test('rota de convite do app: admissão LEITURA antes de ler o corpo, "ver" sem outro limite, respostas no limite próprio e nunca IDENTIDADE', () => {
     const fonte = readFileSync('app/equipe-app/api/convite/route.ts', 'utf8').replace(/\r\n/g, '\n');
     assert.doesNotMatch(fonte, /IDENTIDADE'\)/);

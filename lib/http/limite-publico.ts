@@ -168,14 +168,14 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       const daSessao = chaveSessao ? convites.get(chaveSessao) : undefined;
       if (daSessao && !vencido(daSessao, t) && daSessao.usados >= CONVITE_APP.porSessao.limite)
         return Math.max(1, Math.ceil((daSessao.inicio + daSessao.janelaMs - t) / 1000));
-      const contarConvite = (chave: string, regra: Regra) => {
-        if (!convites.has(chave) && semEspaco(convites, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(regra.janelaMs / 1000);
-        return contar(convites, chave, regra, t);
-      };
-      const daOrigem = origem ? contarConvite(`ip:${origem}`, CONVITE_APP.porOrigem)
-        : contarConvite('sem-origem', { ...CONVITE_APP.porOrigem, limite: CONVITE_APP.porOrigem.limite * SEM_ORIGEM_FATOR });
+      const chaveOrigem = origem ? `ip:${origem}` : 'sem-origem';
+      const regraOrigem = origem ? CONVITE_APP.porOrigem : { ...CONVITE_APP.porOrigem, limite: CONVITE_APP.porOrigem.limite * SEM_ORIGEM_FATOR };
+      // Mapa cheio: confere o espaço para todas as chaves novas antes de contar, para a recusa não gastar a cota da origem.
+      const novas = [chaveOrigem, chaveSessao].filter((k) => k !== null && !convites.has(k)).length;
+      if (novas > 0 && semEspaco(convites, MAXIMO_CHAVES - novas + 1, (b) => vencido(b, t))) return Math.ceil(CONVITE_APP.porSessao.janelaMs / 1000);
+      const daOrigem = contar(convites, chaveOrigem, regraOrigem, t);
       if (daOrigem !== null) return daOrigem;
-      return chaveSessao ? contarConvite(chaveSessao, CONVITE_APP.porSessao) : null;
+      return chaveSessao ? contar(convites, chaveSessao, CONVITE_APP.porSessao, t) : null;
     },
     tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size + convites.size,
   };

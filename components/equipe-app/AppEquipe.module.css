@@ -63,6 +63,7 @@
 .app :focus-visible { outline:2px solid var(--te); outline-offset:3px; }
 .rodape { position:sticky; bottom:0; margin-top:auto; background:var(--card); border-top:1px solid rgba(255,255,255,.08); }
 /* Resposta a convite que falhou depois de a pessoa sair da tela dele (teste de staging de 28/12/2026). */
+.falhas { max-height:40vh; overflow-y:auto; }
 .falhaFora { display:flex; flex-direction:column; gap:4px; padding:10px 16px 4px; background:#3A2422; color:#FFC2A3; font-size:13px; line-height:1.35; }
 .falhaFora p { margin:0; }
 .falhaFora .discreto { min-height:44px; color:#FFC2A3; text-decoration:underline; }
