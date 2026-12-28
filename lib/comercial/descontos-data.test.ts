@@ -47,6 +47,10 @@ test("agenda pública: a promoção não soma nem aparece quando só a data espe
   const d = publico([dia, especial]);
   assert.deepEqual([d?.selo, d?.promocao, d?.origens], ["-20%", null, ["Data especial"]]);
   assert.equal(publico([dia])?.selo, "-25%");
+  // Pacote com 20% na data e outro só com a promoção de 10%: o maior (20%) não vem da promoção, então ela não é citada.
+  const misto = descontoDoDia({ essencial: [dia, especial], completa: [] },
+    { data: DATA, periodos: [{ configuracaoId: H, status: "DISPONIVEL", horarios: [] }] } as never, promocoes);
+  assert.deepEqual([misto?.promocao, misto?.origens], [null, ["Data especial"]]);
 });
 
 test("cotação e cartão do pacote usam a mesma exceção da promoção", () => {

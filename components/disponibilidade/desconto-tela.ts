@@ -80,7 +80,8 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
   if (!(maximo > 0)) return null;
   const ate = achados.some((a) => a.pontos !== maximo);
   const pct = textoPercentual(maximo);
-  const promocaoNoDia = achados.some((a) => a.somaPromocao) ? promocao : null;
+  // Só é origem do número mostrado se entrou nele (o maior pode ser o desconto de uma data, que não soma promoção).
+  const promocaoNoDia = achados.some((a) => a.pontos === maximo && a.somaPromocao) ? promocao : null;
   const titulos = [...new Set(achados.filter((a) => a.pontos === maximo).map((a) => a.titulo).filter((t): t is string => !!t))];
   return {
     pontos: maximo,

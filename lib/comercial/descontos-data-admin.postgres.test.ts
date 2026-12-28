@@ -5,7 +5,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import { catalogoNativo, cenario, executor, poolNaTransacao, representante } from "../../scripts/integracao-importados-test-support.ts";
 import { conectarDescartavel, encerrarDescartavel } from "./postgres-descartavel.ts";
-import { diaSemanaIso } from "./descontos-dia.ts";
+import { diaSemanaIso, regraDoDia } from "./descontos-dia.ts";
 import { lerDescontoDiaAdmin } from "./descontos-dia-admin.ts";
 import { descontosPublicosDaEmpresa } from "./descontos-dia-publico.ts";
 import { lerDescontosDataAdmin, salvarDescontoDataAdmin } from "./descontos-data-admin.ts";
@@ -74,6 +74,22 @@ test("desconto de uma data: total cobrado, sem somar dia nem promoção; troca, 
     for (const d of [-1, 1, 7]) assert.equal((await cotar(somaDias(data, d))).pacote.desconto.percentual, 25, `dia ${d}: sem mudança`);
     const pub = (await descontosPublicosDaEmpresa(tx, A.empresa))![codigo]!.filter((x) => x.especial);
     assert.deepEqual(pub.map((x) => [x.dia, x.percentual, x.vigenciaInicio, x.vigenciaFim, x.configuracaoId]), [[diaSemanaIso(data), 20, data, data, nativo.turno]]);
+    // Empate (revisão r1, P1): outra regra do mesmo horário, prioridade 1 e início no mesmo dia. A da data vence nas três leituras.
+    await a.query("SAVEPOINT empate");
+    await a.query(`INSERT INTO regras_desconto_pacote (pacote_id, dia_semana, configuracao_agenda_id, percentual, base_calculo, codigo, titulo, prioridade, vigencia_inicio, ativo)
+      VALUES ($1::uuid, $2, $3::uuid, 15, 'PACOTE', 'AAA_EMPATE', 'Empate', 1, $4::date, true)`, [A.pacote, diaSemanaIso(data), nativo.turno, data]);
+    assert.equal((await cotar(data)).pacote.desconto.percentual, 20);
+    assert.equal((await cartao())!.percentual, 20);
+    const regras = (await descontosPublicosDaEmpresa(tx, A.empresa))![codigo]!;
+    for (const lista of [regras, [...regras].reverse()]) assert.equal(regraDoDia(lista, data, nativo.turno)?.percentual, 20);
+    await a.query("ROLLBACK TO SAVEPOINT empate");
+    // Horário que não funciona na data (revisão r1, P2): dia da semana incompatível e desativação programada.
+    await a.query("SAVEPOINT horario");
+    await a.query("UPDATE configuracao_agenda SET dias_semana = $2::smallint[] WHERE id = $1::uuid", [nativo.turno, [diaSemanaIso(somaDias(data, 1))]]);
+    await recusa(() => salvar(gA, { ...corpo, percentual: 30 }), "HORARIO_FORA_DA_DATA", 400);
+    await a.query("UPDATE configuracao_agenda SET dias_semana = NULL, desativado_a_partir_de = $2::date WHERE id = $1::uuid", [nativo.turno, data]);
+    await recusa(() => salvar(gA, { ...corpo, percentual: 30 }), "HORARIO_FORA_DA_DATA", 400);
+    await a.query("ROLLBACK TO SAVEPOINT horario");
     const promos = await lerPromocoesAdmin(tx, gA);
     assert.equal(promos.instalada && promos.maiorDescontoDia, 15, "a prévia da promoção não usa o desconto da data");
     const tela = await lerDescontoDiaAdmin(tx, gA);

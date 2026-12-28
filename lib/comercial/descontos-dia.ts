@@ -161,7 +161,8 @@ export function regraDoDia(regras: readonly RegraDescontoDiaPublica[], dataIso: 
     && (r.vigenciaFim === null || r.vigenciaFim >= dataIso));
   candidatas.sort((a, b) => {
     const especifica = (r: RegraDescontoDiaPublica) => (configuracaoId && r.configuracaoId === configuracaoId ? 0 : 1);
-    return especifica(a) - especifica(b) || a.prioridade - b.prioridade || (a.vigenciaInicio < b.vigenciaInicio ? 1 : a.vigenciaInicio > b.vigenciaInicio ? -1 : 0);
+    // Desconto de uma data vence qualquer outra regra do mesmo horário, mesmo com prioridade igual (como na cotação).
+    return especifica(a) - especifica(b) || (a.especial ? 0 : 1) - (b.especial ? 0 : 1) || a.prioridade - b.prioridade || (a.vigenciaInicio < b.vigenciaInicio ? 1 : a.vigenciaInicio > b.vigenciaInicio ? -1 : 0);
   });
   return candidatas[0] ?? null;
 }

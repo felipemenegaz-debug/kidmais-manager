@@ -2,6 +2,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import { exigirGestaoNoTenant } from "../saas/provar-tenant.ts";
 import { listarConfiguracoesAgendaAtivas } from "../disponibilidade/repositories/disponibilidade.repository.ts";
+import { horarioValeNaData } from "../disponibilidade/services/availability.service.ts";
 import { escopoEUnidadesDaEmpresa } from "../disponibilidade/escopo.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
 import { dataDeCalendario } from "./descontos-dia-admin.ts";
@@ -121,8 +122,9 @@ export async function salvarDescontoDataAdmin(tx: DbExecutor, tenant: TenantComp
   if (!pacote) return erro("PACOTE_INVALIDO", "Este pacote não está mais à venda. Atualize a página.", 400);
   // O horário precisa ser um dos que a agenda da empresa (e da unidade vista) usa: id de outra empresa não passa.
   const { escopo } = await escopoEUnidadesDaEmpresa(tx, empresaId, pedido.unidadeId);
-  if (!(await listarConfiguracoesAgendaAtivas(tx, escopo)).some((c) => c.id === pedido.configuracaoId))
-    erro("HORARIO_INVALIDO", "Este horário não está mais na sua agenda. Atualize a página.", 400);
+  const horario = (await listarConfiguracoesAgendaAtivas(tx, escopo)).find((c) => c.id === pedido.configuracaoId);
+  if (!horario) return erro("HORARIO_INVALIDO", "Este horário não está mais na sua agenda. Atualize a página.", 400);
+  if (!horarioValeNaData(horario, pedido.data)) erro("HORARIO_FORA_DA_DATA", "Este horário não funciona nesta data. Escolha outro horário.", 400);
 
   const dia = diaSemanaIso(pedido.data);
   const titulo = pedido.titulo ?? `${pedido.percentual}% de desconto nesta data`;

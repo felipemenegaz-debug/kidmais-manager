@@ -954,7 +954,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                   </div>
                 )}
 
-                {!semPacotes && config.descontosEmpresa && periodoEmFoco && selecionada >= hojeIso && (
+                {!semPacotes && config.descontosEmpresa && periodoEmFoco && periodosDaData.some((p) => p.configuracaoId === idHorario) && selecionada >= hojeIso && (
                   <DescontoDaData aoMudar={() => carregar()} alvo={{
                     data: selecionada, pacote, pacoteNome: opcoesPacote.find((p) => p.id === pacote)?.nome ?? "pacote escolhido",
                     configuracaoId: idHorario, horarioNome: rotuloPeriodo(periodoEmFoco), unidadeId,
