@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { pacotesComPrecoAConfirmar } from "@/lib/comercial/pacote-precos";
 import { definirSaloesPacote, escoposDaEmpresa, saloesDaEmpresa } from "@/lib/agenda/configuracao-unidade";
+import { MAXIMO_FAIXAS } from "@/lib/comercial/modelo-preco";
 import { listarConfiguracoesAgendaAtivas } from "@/lib/disponibilidade/repositories/disponibilidade.repository";
 import { z } from "zod";
 import { DURACAO_MAXIMA_MINUTOS, DURACAO_MINIMA_MINUTOS } from "@/lib/disponibilidade/services/horario.utils";
@@ -48,6 +49,10 @@ const ponto = z.object({
   convidados: z.number().int().positive().max(10000),
   valor: z.string().trim().min(1).max(20),
 }).strict();
+const gradesDePreco = z.array(z.object({
+  categoria: z.enum(["GERAL", "PADRAO", "NOBRE"]),
+  faixas: z.array(faixa).min(1).max(MAXIMO_FAIXAS),
+}).strict()).min(1).max(3);
 const salvar = z.object({
   acao: z.literal("salvar"),
   empresaId: uuid,
@@ -66,10 +71,9 @@ const salvar = z.object({
   pontos: z.array(ponto).max(40).optional(),
   conversao: z.boolean().optional(),
   /** Preço por faixa em cada horário (nobre, promocional), editado na tela; substitui faixas. */
-  grades: z.array(z.object({
-    categoria: z.enum(["GERAL", "PADRAO", "NOBRE"]),
-    faixas: z.array(faixa).min(1).max(40),
-  }).strict()).min(1).max(3).optional(),
+  grades: gradesDePreco.optional(),
+  /** As grades lidas ao abrir a tela: se o preço mudou desde então, nada é salvo. */
+  gradesAnteriores: gradesDePreco.optional(),
   categorias: z.array(z.object({
     categoriaId: uuid,
     escolhas: z.number(),
@@ -185,8 +189,8 @@ export const POST = rota("/api/admin/configuracoes/pacotes", async function POST
           motivo: motivoOu(input.motivo, MOTIVOS_PACOTE.duplicado),
         });
       }
-      const { pontos, conversao, grades, ...resto } = input;
-      return salvarPacoteComercial(tx, { ...resto, faixas: grades ? { grades } : pontos ? { pontos, conversao } : resto.faixas }, ctx);
+      const { pontos, conversao, grades, gradesAnteriores, ...resto } = input;
+      return salvarPacoteComercial(tx, { ...resto, faixas: grades ? { grades, anteriores: gradesAnteriores ?? [] } : pontos ? { pontos, conversao } : resto.faixas }, ctx);
     });
     return jsonNoStore({ ok: true, data }, { status: 201 });
   } catch (error) {

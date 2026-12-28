@@ -249,13 +249,15 @@ test("importar com nobre e promocional e editar na tela: só o horário mudado m
   assert.equal(leitura.editavel, false, "preço único não entra: apagaria a diferença");
   const grades = leitura.grades!.map((g) => ({ categoria: g.categoria as "NOBRE" | "PADRAO", faixas: g.faixas }));
 
-  await emTransacao(() => gravarFaixasPacote(tx, C, p, { grades }, limites, ctx(C)));
+  await emTransacao(() => gravarFaixasPacote(tx, C, p, { grades, anteriores: grades }, limites, ctx(C)));
   assert.equal(await corrente(C), importada, "salvar sem mudar o preço não publica tabela");
 
   const mudadas = grades.map((g) => g.categoria === "NOBRE"
     ? { ...g, faixas: g.faixas.map((f) => f.convidadosMin === 51 ? { ...f, valor: "9.790" } : f) } : g);
-  await emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas }, limites, ctx(C)));
+  await emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas, anteriores: grades }, limites, ctx(C)));
   const editada = await corrente(C);
+  const atuais = async () => (await lerFaixasPacote(tx, C, p, limites)).grades!.map((g) => ({ categoria: g.categoria as "NOBRE" | "PADRAO", faixas: g.faixas }));
+  const lidas = await atuais();
   assert.notEqual(editada, importada);
   assert.deepEqual(await cotar(editada, p, "NOBRE"), [8890, 9790, 9790, 9790, 10290, 10290]);
   assert.deepEqual(await cotar(editada, p, "PADRAO"), [8490, 9190, 9190, 9190, 9890, 9890]);
@@ -264,14 +266,18 @@ test("importar com nobre e promocional e editar na tela: só o horário mudado m
 
   // Recusas sem gravar nada: preço único, horário faltando e faixa apagada.
   await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, [{ convidadosMin: 50, convidadosMax: 100, valor: "9000" }], limites, ctx(C))), /conforme o horário/);
-  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas.slice(0, 1) }, limites, ctx(C))), /horários deste pacote mudaram/);
-  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas.map((g) => ({ ...g, faixas: g.faixas.filter((f) => f.convidadosMin !== 51) })) }, limites, ctx(C))), /Falta o preço de 51 a 60 convidados/);
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas.slice(0, 1), anteriores: lidas }, limites, ctx(C))), /horários deste pacote mudaram/);
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas.map((g) => ({ ...g, faixas: g.faixas.filter((f) => f.convidadosMin !== 51) })), anteriores: lidas }, limites, ctx(C))), /falta o preço de 51 a 60 convidados/);
+  // Outra aba, aberta antes, muda só o promocional: enviaria também o nobre antigo e desfaria o reajuste.
+  const abaAntiga = grades.map((g) => g.categoria === "PADRAO" ? { ...g, faixas: g.faixas.map((f) => ({ ...f, valor: String(Number(f.valor) + 50) })) } : g);
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: abaAntiga, anteriores: grades }, limites, ctx(C))), /mudaram depois que você abriu a tela/);
+  await recusa(emTransacao(() => aplicarPrecoDaRevisao(tx, C, p, vizinho, { grades: abaAntiga, anteriores: grades }, limites, ctx(C))), /mudaram depois que você abriu a tela/);
   assert.equal(await corrente(C), editada);
 
   // Pacote já usado em festa: a revisão recebe o preço novo e o pacote original mantém o dele.
   const revisado = await pacote(C, `P92R${sufixo}`.toUpperCase());
   const daRevisao = mudadas.map((g) => g.categoria === "PADRAO" ? { ...g, faixas: g.faixas.map((f) => ({ ...f, valor: String(Number(f.valor) + 100) })) } : { ...g, faixas: g.faixas.map((f) => ({ ...f, valor: f.valor === "9.790" ? "9790.00" : f.valor })) });
-  await emTransacao(() => aplicarPrecoDaRevisao(tx, C, p, revisado, { grades: daRevisao }, limites, ctx(C)));
+  await emTransacao(() => aplicarPrecoDaRevisao(tx, C, p, revisado, { grades: daRevisao, anteriores: lidas }, limites, ctx(C)));
   const final = await corrente(C);
   assert.deepEqual(await cotar(final, revisado, "PADRAO"), [8590, 9290, 9290, 9290, 9990, 9990]);
   assert.deepEqual(await cotar(final, revisado, "NOBRE"), [8890, 9790, 9790, 9790, 10290, 10290]);

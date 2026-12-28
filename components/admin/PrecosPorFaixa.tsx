@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { normalizarValorInformado, type CategoriaPreco } from '@/lib/comercial/modelo-preco';
+import { MAXIMO_FAIXAS, normalizarValorInformado, type CategoriaPreco } from '@/lib/comercial/modelo-preco';
 import { blocosDaTela, centavosDigitados, gradesMudaram, NOME_HORARIO, precoAnterior, reajustarGrades, textoPreco, type Arredondamento, type FaixaForm, type GradeForm } from '@/lib/comercial/precos-faixa-tela';
 import styles from './precos-faixa.module.css';
 import ws from './workspace.module.css';
@@ -91,7 +91,9 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
             {editandoFaixas && <td><button type="button" aria-label={`Excluir a faixa ${textoFaixa(faixa)}`} disabled={linhas.length === 1} onClick={() => excluir(indices, linha)}>×</button></td>}
           </tr>)}</tbody>
         </table>
-        {editandoFaixas && <button type="button" onClick={() => adicionar(indices)}>+ Adicionar faixa</button>}
+        {editandoFaixas && (linhas.length < MAXIMO_FAIXAS
+          ? <button type="button" onClick={() => adicionar(indices)}>+ Adicionar faixa</button>
+          : <p className={ws.muted}>Este pacote já tem o máximo de {MAXIMO_FAIXAS} faixas.</p>)}
       </div>;
     })}
     <div className={styles.acoes}>

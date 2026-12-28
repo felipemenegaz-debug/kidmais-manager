@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
-import { faixasContiguas, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarGrades, validarPontos, type CategoriaPreco, type FaixaFixa, type GradePreco, type PontoPreco } from "./modelo-preco.ts";
+import { faixasContiguas, gradesIguais, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarGrades, validarPontos, type CategoriaPreco, type FaixaFixa, type GradePreco, type PontoPreco } from "./modelo-preco.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
 
 type Contexto = { empresaId: string; usuarioId: string; requestId: string; motivo?: string };
@@ -30,11 +30,16 @@ export type LeituraFaixas = {
 const AVISO_HORARIO = "Este pacote tem preços diferentes conforme o horário. Altere cada horário na tela Pacotes.";
 const AVISO_POR_CONVIDADO = "Este pacote cobra por convidado. A tela de faixas não altera esse cálculo.";
 const PRECO_BLOQUEADO = "Não consegui aplicar o preço novo sem mudar o que já foi contratado. Nada foi salvo.";
+const PRECO_MUDOU = "Os preços deste pacote mudaram depois que você abriu a tela. Abra o pacote de novo para ver os preços atuais. Nada foi salvo.";
 const PRECO_NAO_SALVO = "Não foi possível guardar os preços. Nada foi salvo.";
 const PRECO_NAO_PRESERVADO = "Não foi possível preservar o preço atual deste pacote. Nenhuma alteração foi salva.";
 
 /** Pontos (092) ou faixas fixas (modelo anterior, ainda gravado pela ação de pacotes da IA). */
-export type PrecosInformados = FaixaFixa[] | { pontos: PontoPreco[]; conversao?: boolean } | { grades: GradePreco[] };
+export type PrecosInformados = FaixaFixa[] | { pontos: PontoPreco[]; conversao?: boolean } | {
+  grades: GradePreco[];
+  /** O que a tela leu ao abrir: outra pessoa pode ter mudado um horário nesse meio-tempo, e a grade enviada o desfaria. */
+  anteriores: GradePreco[];
+};
 
 function pontosIguais(atuais: PontoPreco[], anteriores: PontoPreco[]) {
   return atuais.length === anteriores.length
@@ -54,7 +59,9 @@ function podeGravar(precos: PrecosInformados, leitura: LeituraFaixas) {
 
 function prontosDe(precos: PrecosInformados, limites: { minimo: number; maximo: number }, leitura?: LeituraFaixas): Prontos {
   if (!Array.isArray(precos) && "grades" in precos) {
-    return { tipo: "GRADES", grades: validarGrades(precos.grades, leitura ? gradesDaLeitura(leitura) : [], limites) };
+    const atuais = leitura ? gradesDaLeitura(leitura) : [];
+    if (!gradesIguais(precos.anteriores, atuais)) recusar("PRECO_MUDOU", PRECO_MUDOU, 409);
+    return { tipo: "GRADES", grades: validarGrades(precos.grades, atuais, limites) };
   }
   if (Array.isArray(precos)) return { tipo: "FAIXAS", faixas: validarFaixas(precos, limites) };
   return { tipo: "PONTOS", pontos: validarPontos(precos.pontos, limites), conversao: Boolean(precos.conversao) };
@@ -172,7 +179,9 @@ export function classificar(linhas: LinhaPreco[], limites?: Limites): LeituraFai
     grupos.set(linha.categoria_horario, `${grupo}|${chave}`);
   }
   const assinaturas = [...grupos.values()];
-  if (new Set(assinaturas).size > 1) return { ...naoEditavel(AVISO_HORARIO, linhas), porFaixa: true };
+  // Preço só de um horário (nobre ou promocional sozinho): o preço único gravaria GERAL e passaria a valer no outro.
+  const todoHorario = grupos.has("GERAL") || (grupos.has("PADRAO") && grupos.has("NOBRE"));
+  if (new Set(assinaturas).size > 1 || !todoHorario) return { ...naoEditavel(AVISO_HORARIO, linhas), porFaixa: true };
   const categoria = linhas[0]?.categoria_horario;
   const faixas = linhas
     .filter((linha) => linha.categoria_horario === categoria)

@@ -62,6 +62,9 @@ test('mudar um preço envia as grades dos dois horários; sem mudança, ou com o
     { categoria: 'PADRAO', faixas: [{ convidadosMin: 50, convidadosMax: 50, valor: '8490.00' }, { convidadosMin: 51, convidadosMax: 60, valor: '9190.00' }] },
   ]);
 
+  assert.deepEqual((t.envios[0].gradesAnteriores as { faixas: { valor: string }[] }[]).map((g) => g.faixas.map((f) => f.valor)),
+    [['8890.00', '9590.00'], ['8490.00', '9190.00']], 'vai também o que a tela leu, para o servidor recusar tela desatualizada');
+
   const outro = tela();
   const nome = elementos(outro.render()).find((e) => e.props.id === 'pacote-nome')!;
   (nome.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: 'Festa Nova' } });
@@ -76,7 +79,7 @@ test('faixa excluída não é enviada: a tela diz o que ficou sem preço', async
   (tabela.props.onChange as (g: Grade[]) => void)((tabela.props.grades as Grade[]).map((g) => ({ ...g, faixas: g.faixas.slice(0, 1) })));
   await t.salvar(t.render());
   assert.equal(t.envios.length, 0);
-  assert.match(texto(t.render()), /Falta o preço de 51 a 60 convidados/);
+  assert.match(texto(t.render()), /falta o preço de 51 a 60 convidados/);
 });
 
 test('a tabela põe nobre e promocional lado a lado e muda só a célula editada', () => {

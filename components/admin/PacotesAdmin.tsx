@@ -277,7 +277,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
 
   function precosParaEnvio(confirmados?: PontoPreco[]) {
     if (confirmados) return { faixas: null, pontos: confirmados, conversao: true };
-    if (grades) return { faixas: null, ...(gradesMudaram(grades, gradesOriginais) ? { grades: gradesDaTela(grades) } : {}) };
+    if (grades) return { faixas: null, ...(gradesMudaram(grades, gradesOriginais) ? { grades: gradesDaTela(grades), gradesAnteriores: gradesDaTela(gradesOriginais) } : {}) };
     if (!faixasEditaveis || conversao) return { faixas: null };
     return { faixas: null, pontos: pontosDaTela(pontos) };
   }

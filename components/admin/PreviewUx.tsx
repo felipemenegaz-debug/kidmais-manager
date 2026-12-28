@@ -54,18 +54,13 @@ const edicao = {
   faixas: {
     editavel: true,
     aviso: null,
-    faixas: [
-      { convidadosMin: 20, convidadosMax: 30, valor: '6490.00' },
-      { convidadosMin: 31, convidadosMax: 40, valor: '7390.00' },
-      { convidadosMin: 41, convidadosMax: 50, valor: '8190.00' },
-    ],
-    // 092: faixas antigas esperam a confirmação da conversão para quantidades cheias.
+    faixas: [],
+    // Preço por convidado espera a confirmação da conversão para quantidades cheias.
     aConfirmar: true,
+    porConvidado: { valor: '190.00' },
     proposta: [
-      { convidados: 20, valor: '6490.00' },
-      { convidados: 31, valor: '7390.00' },
-      { convidados: 41, valor: '8190.00' },
-      { convidados: 50, valor: '8190.00' },
+      { convidados: 20, valor: '3800.00' },
+      { convidados: 50, valor: '9500.00' },
     ],
   },
 };

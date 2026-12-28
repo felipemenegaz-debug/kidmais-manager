@@ -83,7 +83,9 @@ export function reajustarGrades(
     faixas: g.faixas.map((f) => {
       const atual = centavosDigitados(f.valor);
       if (atual == null) return f;
-      const bruto = reajuste.tipo === "%" ? atual * (1 + reajuste.valor / 100) : atual + reajuste.valor * 100;
+      // Tudo em inteiros até a última divisão, para meio centavo não se perder (8.001,00 + 0,5% = 8.041,01).
+      const passo = Math.round(reajuste.valor * 100);
+      const bruto = reajuste.tipo === "%" ? atual * (10000 + passo) / 10000 : atual + passo;
       const novo = bruto > 0 ? arredondar(bruto, reajuste.arredondamento) : 0;
       if (novo <= 0) invalido = true;
       return { ...f, valor: textoPreco(novo) };

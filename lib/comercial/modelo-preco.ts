@@ -65,6 +65,16 @@ export function validarFaixas(
 
 export type CategoriaPreco = "GERAL" | "PADRAO" | "NOBRE";
 export type GradePreco = { categoria: CategoriaPreco; faixas: FaixaFixa[] };
+/** Mesmo teto da importação da tabela (revisao-schema): o que foi importado precisa poder ser editado. */
+export const MAXIMO_FAIXAS = 60;
+
+/** Mesmas categorias, faixas e valores, em qualquer ordem e escrita ("8890.00" e "8890"). */
+export function gradesIguais(a: GradePreco[], b: GradePreco[]) {
+  const chave = (grades: GradePreco[]) => grades
+    .map((g) => `${g.categoria}|${g.faixas.map((f) => [f.convidadosMin, f.convidadosMax, Number(f.valor)]).sort((x, y) => Number(x[0]) - Number(y[0])).join(";")}`)
+    .sort().join("/");
+  return chave(a) === chave(b);
+}
 
 /**
  * Quantidades de convidados que tinham preço e ficariam sem (dentro dos limites do pacote), em trechos "61 a 70".
@@ -95,11 +105,16 @@ export function validarGrades(grades: GradePreco[], atuais: GradePreco[], limite
     throw new ModeloPrecoError("Os horários deste pacote mudaram desde que a tela foi aberta. Abra o pacote de novo.");
   }
   return grades.map((grade) => {
-    const faixas = validarFaixas(grade.faixas, limites);
+    const nome = grade.categoria === "NOBRE" ? "Horário nobre: " : grade.categoria === "PADRAO" ? "Horário promocional: " : "";
+    if (grade.faixas.length > MAXIMO_FAIXAS) throw new ModeloPrecoError(`${nome}informe no máximo ${MAXIMO_FAIXAS} faixas de convidados.`);
     const anterior = atuais.find((g) => g.categoria === grade.categoria)!;
+    // Faixa importada sem fim ("a partir de 50") continua sem fim; para conferir, vale até o máximo do pacote.
+    const aberta = anterior.faixas.some((f) => f.convidadosMax == null) ? grade.faixas.find((f) => f.convidadosMax == null) : undefined;
+    const faixas = validarFaixas(grade.faixas.map((f) => f === aberta ? { ...f, convidadosMax: limites.maximo } : f), limites)
+      .map((f) => aberta && f.convidadosMin === aberta.convidadosMin ? { ...f, convidadosMax: null } : f);
     const perdidos = trechosQuePerdemPreco(anterior.faixas, faixas, limites);
     if (faixas.length === 0 || perdidos.length > 0) {
-      throw new ModeloPrecoError(`Falta o preço de ${perdidos.join(", ") || "todas as quantidades de"} convidados.`);
+      throw new ModeloPrecoError(`${nome}${nome ? "falta" : "Falta"} o preço de ${perdidos.join(", ") || "todas as quantidades de"} convidados.`);
     }
     return { categoria: grade.categoria, faixas };
   });
@@ -226,7 +241,8 @@ export function pontosDeFaixas(faixas: FaixaFixa[], limites: { minimo: number; m
 
 export function normalizarValorInformado(texto: string) {
   const limpo = texto.trim().replace(/\s/g, "").replace(/^R\$/i, "");
-  if (limpo.includes(",") && limpo.includes(".")) return limpo.replace(/\./g, "").replace(",", ".");
+  // Milhar pela metade ("8.99,00") volta como veio e é recusado: tirar o ponto viraria R$ 899,00 sem aviso.
+  if (limpo.includes(",") && limpo.includes(".")) return /^-?\d{1,3}(\.\d{3})+,\d*$/.test(limpo) ? limpo.replace(/\./g, "").replace(",", ".") : limpo;
   if (limpo.includes(",")) return limpo.replace(",", ".");
   // "8.990" digitado sem centavos é oito mil novecentos e noventa: preço nunca tem três casas decimais.
   if (/^-?\d{1,3}(\.\d{3})+$/.test(limpo)) return limpo.replace(/\./g, "");
