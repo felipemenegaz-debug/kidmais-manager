@@ -672,6 +672,8 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/services/fechamento-intencao.postgres.test.ts": { descartavel: "145" },
   // 18/11/2026: D3/D4 desconto por dia da semana (regras_desconto_pacote existe desde a 006; 122 = estado de staging).
   "lib/comercial/descontos-dia-admin.postgres.test.ts": { descartavel: "122" },
+  // 28/12/2026: desconto de uma data na Agenda (mesma tabela da 006); no 154 para provar que a promoção não soma.
+  "lib/comercial/descontos-data-admin.postgres.test.ts": { descartavel: "154" },
   // Canal MCP (105): persistência OAuth, atomicidade (código, pedido, refresh), revogação entre conexões, trava FOR SHARE.
   "lib/integracoes/oauth/oauth.postgres.test.ts": { descartavel: "105", tambem: ["104"] },
   // Aplicador da 105 em staging (27/10/2026): staging de hoje (103, sem 104/105/106) e com a 104 da S-E.

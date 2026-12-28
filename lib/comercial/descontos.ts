@@ -59,8 +59,9 @@ export function descontoEfetivo(
 ): { ativo: boolean; percentual: number; origem: "empresa" | "personalizado" | "dia_util" | "promocao" | "nenhum"; titulo: string; comPromocao?: boolean } {
   const doDia = descontoSemPromocao(config, pacote, dataIso, horario, automatico, configuracaoId);
   // Fase 2 (154): a promoção de pacote soma ao desconto do dia, como a cotação do servidor (teto de 50%; só a maior).
-  const promocao = config.promocoes && pacote && dataIso ? promocaoDoDia(config.promocoes.lista, dataIso, config.promocoes.hoje) : null;
-  if (!promocao) return doDia;
+  // Desconto de uma data: já é o total do pacote, a promoção não soma.
+  const promocao = !doDia.especial && config.promocoes && pacote && dataIso ? promocaoDoDia(config.promocoes.lista, dataIso, config.promocoes.hoje) : null;
+  if (!promocao) return { ativo: doDia.ativo, percentual: doDia.percentual, origem: doDia.origem, titulo: doDia.titulo };
   const pontosDia = doDia.ativo ? doDia.percentual * 100 : 0;
   const pontos = somarDescontos(pontosDia, promocao.percentual);
   return {
@@ -79,15 +80,16 @@ function descontoSemPromocao(
   horario: "almoco" | "noite" | "",
   automatico: boolean,
   configuracaoId?: string | null,
-) {
+): { ativo: boolean; percentual: number; origem: "empresa" | "personalizado" | "dia_util" | "nenhum"; titulo: string; especial?: boolean } {
   if (config.descontosEmpresa) {
     const regra = pacote && dataIso ? regraDoDia(config.descontosEmpresa[pacote] ?? [], dataIso, configuracaoId) : null;
     const pontos = regra ? Math.max(0, Math.min(100, regra.percentual)) : 0;
     return {
       ativo: pontos > 0,
       percentual: pontos / 100,
-      origem: pontos > 0 ? ("empresa" as const) : ("nenhum" as const),
+      origem: pontos > 0 ? (regra!.especial ? ("personalizado" as const) : ("empresa" as const)) : ("nenhum" as const),
       titulo: pontos > 0 ? regra!.titulo || `${pontos}% de desconto nesta data` : "",
+      especial: regra?.especial === true,
     };
   }
 
@@ -144,7 +146,7 @@ export function avisoDescontoDoPacote(
     const regras = pacote ? config.descontosEmpresa[pacote] ?? [] : [];
     const titulo = avisoEconomize(regras, hojeIso);
     if (!titulo) return null;
-    const pcts = [...new Set(regras.filter((r) => r.percentual > 0 && aindaPodeValer(r, hojeIso)).map((r) => r.percentual))];
+    const pcts = [...new Set(regras.filter((r) => !r.especial && r.percentual > 0 && aindaPodeValer(r, hojeIso)).map((r) => r.percentual))];
     return { titulo, selo: pcts.length === 1 ? `-${pcts[0]}%` : "o percentual do dia" };
   }
   return automatico && pacoteTemDescontoDiaUtil(pacote)

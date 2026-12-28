@@ -337,7 +337,8 @@ test('Astra r1 da Kidmais na tela: linha do tempo, rascunho que não muda preço
   assert.match(rota, /\.\.\.\(descontosEmpresa \? \{ descontosEmpresa \} : \{\}\),\s*configuracaoComercial,/);
   const painel = codigo('components/admin/AdminDisponibilidade.tsx');
   assert.match(painel, /descontosEmpresa: admin\.descontosEmpresa/);
-  assert.match(painel, /config\.descontosEmpresa \? \(\s*<div className=\{styles\.actionGroup\}>\s*<h3>Desconto desta data<\/h3>/, 'sem formulário de desconto por data com regras da empresa');
+  assert.match(painel, /config\.descontosEmpresa && periodoEmFoco && selecionada >= hojeIso && \(\s*<DescontoDaData /, 'desconto da data em qualquer horário, só com as regras que a cotação cobra');
+  assert.doesNotMatch(painel, /tipo: "desconto"/, 'sem o formulário antigo, que não era cobrado');
   // Tela usa o rascunho puro e mostra o desligamento agendado.
   const tela2 = codigo('components/admin/DescontoDiaSemana.tsx');
   assert.match(tela2, /useState<Rascunho>\(\(\) => rascunhoDoEstado\(estado\)\)/);

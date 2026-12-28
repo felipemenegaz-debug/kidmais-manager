@@ -35,7 +35,7 @@
 .green { background: rgba(93,227,176,.08); color: var(--emerald-accent); }
 .blue { background: var(--input-bg); color: var(--lilac-accent); }
 .red { background: rgba(251,191,36,.08); color: #fda4af; }
-.week, .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.week, .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .week span { text-align: center; color: var(--muted); font-size: 10px; font-weight: 850; padding: 6px 0; }
 .day { min-height: 72px; border-radius: 12px; border: 1px solid transparent; display: flex; flex-direction: column; justify-content: space-between; padding: 9px; cursor: pointer; font: inherit; text-align: left; }
 .day span { font-size: 14px; font-weight: 850; }
@@ -60,7 +60,7 @@
 .message { margin: 14px 0 0; color: var(--emerald-accent); font-size: 12px; font-weight: 800; }
 
 @media (max-width: 820px) {
-  .header, .layout { grid-template-columns: 1fr; display: grid; }
+  .header, .layout { grid-template-columns: minmax(0, 1fr); display: grid; }
   .filters { grid-template-columns: 1fr; }
   .day { min-height: 58px; padding: 7px; }
 }
@@ -386,4 +386,26 @@
 .blockOpen:hover { border-color: color-mix(in srgb, var(--km-violet) 55%, transparent); color: var(--km-text); }
 @media (max-width: 820px) {
   .header .contentActions { justify-content: flex-start; }
+}
+
+/* Desconto desta data (28/12/2026). */
+.descontoData { margin-bottom: 18px; padding: 16px; border: 1px solid color-mix(in srgb, var(--km-violet) 45%, transparent); border-radius: 13px; background: color-mix(in srgb, var(--km-violet) 8%, transparent); }
+.descontoData h3 { margin: 0 0 12px; font-size: 14px; }
+.descontoData .motivo { margin-bottom: 0; }
+.descontoData .motivo input { width: 100%; min-width: 0; color: inherit; }
+.descontoData .discountField input { color: inherit; }
+.descontoData .helpText { font-size: 12px; }
+.descontoDataSalvar, .descontoDataRemover { width: 100%; min-height: 44px; margin-top: 12px; padding: 9px 12px; border-radius: 11px; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.descontoDataSalvar { border: 0; background: var(--km-violet); color: #fff; }
+.descontoDataRemover { margin-top: 8px; border: 1px solid var(--border); background: transparent; color: inherit; }
+.descontoDataSalvar:disabled, .descontoDataRemover:disabled { opacity: .55; cursor: not-allowed; }
+.descontoDataLink { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.descontoDataOk, .descontoDataErro { margin: 10px 0 0; font-size: 12px; line-height: 1.45; }
+.descontoDataOk { color: var(--emerald-accent); }
+.descontoDataErro { color: #f87171; }
+/* Celular: os sete dias cabem na tela, com o desconto abaixo do número. */
+@media (max-width: 820px) {
+  .day { padding: 6px 4px; }
+  .dayTop { flex-direction: column; align-items: flex-start; }
+  .dayTop em { padding: 3px 4px; }
 }

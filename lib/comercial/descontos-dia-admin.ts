@@ -3,7 +3,7 @@ import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import { exigirGestaoNoTenant } from "../saas/provar-tenant.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
-import { CODIGO_DESCONTO_DIA, CODIGOS_DA_TELA_DIA, diaSeguinte, rotuloDias, TETO_DESCONTO_DIA, tituloDescontoDia } from "./descontos-dia.ts";
+import { CODIGO_DESCONTO_DIA, CODIGOS_DA_TELA_DIA, diaSeguinte, PADRAO_CODIGO_DESCONTO_DATA, rotuloDias, TETO_DESCONTO_DIA, tituloDescontoDia } from "./descontos-dia.ts";
 
 /**
  * D3 do plano de descontos (18/11/2026): a Gestão do buffet configura UMA regra de desconto por dia da semana
@@ -202,8 +202,9 @@ async function outrasRegrasAtivas(tx: DbExecutor, empresaId: string, hoje: strin
        FROM public.regras_desconto_pacote r JOIN public.pacotes p ON p.id = r.pacote_id
       WHERE p.empresa_id = $1::uuid AND p.ativo AND p.vigente AND r.ativo
         AND (NOT (r.codigo = ANY($2::text[])) OR r.configuracao_agenda_id IS NOT NULL)
+        AND r.codigo !~ $4 -- desconto de uma data: tem seção própria na mesma página
         AND (r.vigencia_fim IS NULL OR r.vigencia_fim >= $3::date)`,
-    [empresaId, CODIGOS_DA_TELA_DIA, hoje])).rows[0]!.n);
+    [empresaId, CODIGOS_DA_TELA_DIA, hoje, PADRAO_CODIGO_DESCONTO_DATA])).rows[0]!.n);
 }
 
 export async function lerDescontoDiaAdmin(tx: DbExecutor, tenant: TenantComprovado): Promise<EstadoDescontoDia> {

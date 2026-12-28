@@ -22,6 +22,16 @@ export const CODIGO_DESCONTO_DIA_UTIL_KIDMAIS = "DIA_UTIL_15";
  */
 export const CODIGOS_DA_TELA_DIA: readonly string[] = [CODIGO_DESCONTO_DIA, CODIGO_DESCONTO_DIA_UTIL_KIDMAIS];
 
+/**
+ * Desconto de uma data (28/12/2026): regra de um dia só, por pacote e horário, gravada pela Agenda. É o desconto TOTAL do
+ * pacote naquela data: vence a regra do dia da semana e não soma com promoção. O sufixo (_2, _3…) aparece quando a data
+ * já teve outro desconto, porque uma linha gravada nunca muda de percentual.
+ */
+export const CODIGO_DESCONTO_DATA = "DATA_ESPECIAL";
+export const PADRAO_CODIGO_DESCONTO_DATA = "^DATA_ESPECIAL(_[0-9]+)?$";
+const REGEX_DESCONTO_DATA = new RegExp(PADRAO_CODIGO_DESCONTO_DATA);
+export const ehDescontoDeData = (codigo: string | null | undefined): boolean => !!codigo && REGEX_DESCONTO_DATA.test(codigo);
+
 export type OrigemDesconto = "empresa" | "personalizado" | "dia_util" | "promocao" | "nenhum";
 
 /**
@@ -57,6 +67,8 @@ export type RegraDescontoDiaPublica = {
   /** null = vale para todos os horários. */
   configuracaoId: string | null;
   prioridade: number;
+  /** Desconto de uma data (só presente nele): é o total do pacote, sem somar promoção, e não entra no aviso "Economize". */
+  especial?: true;
 };
 
 /** Descontos por dia da empresa, por código do pacote (o id que a tela pública usa em /b/<código>). */
@@ -171,7 +183,7 @@ export function aindaPodeValer(r: Pick<RegraDescontoDiaPublica, "dia" | "vigenci
 }
 
 export function avisoEconomize(regras: readonly RegraDescontoDiaPublica[], hojeIso: string): string | null {
-  const validas = regras.filter((r) => r.percentual > 0 && aindaPodeValer(r, hojeIso));
+  const validas = regras.filter((r) => !r.especial && r.percentual > 0 && aindaPodeValer(r, hojeIso));
   if (validas.length === 0) return null;
   const percentuais = [...new Set(validas.map((r) => r.percentual))];
   if (percentuais.length === 1) return `Economize ${percentuais[0]}% escolhendo ${rotuloDias(validas.map((r) => r.dia))}.`;
@@ -179,7 +191,7 @@ export function avisoEconomize(regras: readonly RegraDescontoDiaPublica[], hojeI
 }
 
 /** Converte a linha do banco (numeric/date em texto) para o formato público. */
-export function regraPublicaDaLinha(l: { dia_semana: number | string; percentual: number | string; titulo: string | null; vigencia_inicio: string; vigencia_fim: string | null; configuracao_agenda_id: string | null; prioridade: number | string }): RegraDescontoDiaPublica {
+export function regraPublicaDaLinha(l: { dia_semana: number | string; percentual: number | string; titulo: string | null; vigencia_inicio: string; vigencia_fim: string | null; configuracao_agenda_id: string | null; prioridade: number | string; regra_codigo?: string | null }): RegraDescontoDiaPublica {
   return {
     dia: Number(l.dia_semana),
     percentual: Number(l.percentual),
@@ -188,5 +200,6 @@ export function regraPublicaDaLinha(l: { dia_semana: number | string; percentual
     vigenciaFim: l.vigencia_fim,
     configuracaoId: l.configuracao_agenda_id,
     prioridade: Number(l.prioridade),
+    ...(ehDescontoDeData(l.regra_codigo) ? { especial: true as const } : {}),
   };
 }

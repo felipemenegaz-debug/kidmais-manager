@@ -7,6 +7,7 @@ import { rotuloDescontoPix } from '@/lib/fechamentos/marca-publica';
 import type { CamposDescontos, EstadoDescontos } from '@/lib/comercial/regras-pagamento-admin';
 import DescontoDiaSemana from './DescontoDiaSemana';
 import PromocoesPagamento from './PromocoesPagamento';
+import DescontosDeData from './DescontosDeData';
 import { rotuloDias } from '@/lib/comercial/descontos-dia';
 import styles from './descontos-pagamento.module.css';
 
@@ -139,8 +140,9 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPro
     {secaoDia}
     <SomaDescontos regras={previa} dia={dia} />
     {secaoPromo}
+    <DescontosDeData numero={6} />
     <section className={styles.cartao} aria-labelledby="desc-t4">
-      <h2 id="desc-t4">6. Histórico das formas de pagamento</h2>
+      <h2 id="desc-t4">7. Histórico das formas de pagamento</h2>
       {estado.historico.length === 0 ? <p className={styles.muted}>Nenhuma alteração feita por esta tela ainda.</p>
         : <ul className={styles.lista}>{estado.historico.map((h, i) => <li key={`${h.em}-${i}`}>
             <span>{dataHora(h.em)} · {h.por ?? 'Sistema'}</span>
