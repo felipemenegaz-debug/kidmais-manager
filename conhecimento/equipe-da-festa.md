@@ -3,11 +3,11 @@
 ## Como montar a equipe
 
 1. Em [Festas](/admin/festas), clique em **Ver detalhes** na festa e abra a seção **Equipe**.
-2. Se aparecer **Equipe sugerida**, clique em **Criar as vagas que faltam** e depois em **Criar as vagas**. Nada é criado sozinho.
+2. Se a regra do pacote pedir mais vagas, clique em **Criar as vagas que faltam** e depois em **Criar as vagas**. Nada é criado sozinho. A comparação completa fica em **Mais**, em **Equipe sugerida**.
 3. Para montar por conta própria, clique em **Acrescentar outra função**. Informe função, data e horário e salve.
 4. Precisa de mais gente na mesma função? Clique em **+1 vaga**.
 
-Cada função mostra quantas pessoas já confirmaram e quantas faltam.
+O topo mostra quantas vagas da festa já têm alguém e quantas pessoas a regra do pacote pede. Cada função mostra o nome de cada pessoa e a situação dela. Função completa e sem pendência fica recolhida: clique em **Ver detalhes** para abrir.
 
 ## Como chamar os profissionais
 
@@ -17,7 +17,7 @@ Cada função mostra quantas pessoas já confirmaram e quantas faltam.
 4. Escolha o **Prazo para responder**, de 1 hora a 7 dias, e confirme.
 5. Em **Mensagens para mandar**, clique em **Abrir no WhatsApp** ou **Copiar mensagem** e envie.
 
-**O convite não sai sozinho.** O iA.Fest prepara a mensagem e você manda do seu celular. Os links só aparecem nessa hora. Se perder um, use **Gerar link novo**: o anterior deixa de valer.
+**O convite não sai sozinho.** O iA.Fest prepara a mensagem e você manda do seu celular. Os links só aparecem nessa hora. Se perder um, abra **Mais** no nome da pessoa e use **Gerar link novo**: o anterior deixa de valer.
 
 O convite com link faz parte dos planos Profissional e Premium, com a assinatura confirmada. Nos outros casos, use **Nova vaga** para criar a vaga e **Escalar** para colocar a pessoa nela, sem link.
 
@@ -27,7 +27,7 @@ Ela abre o link, vê função, horário, local, valor e prazo, e toca em **Aceit
 
 Quem aceita primeiro fica com a vaga. Quem aceita depois de tudo preenchido entra na lista de espera. Se uma vaga abrir, clique em **Reabrir convite de** e o nome da primeira pessoa da espera, e envie a nova mensagem.
 
-Em **Sem resposta**, use **Lembrar** para preparar um lembrete. Você também envia essa mensagem. Passado o prazo, o convite não vale mais.
+No nome de quem ainda não respondeu, use **Lembrar** para preparar um lembrete. Você também envia essa mensagem. Passado o prazo, o convite não vale mais.
 
 ## Como trocar ou tirar um profissional
 

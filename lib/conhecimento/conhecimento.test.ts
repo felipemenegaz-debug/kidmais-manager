@@ -200,7 +200,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // 26/12/2026 (Felipe: "Aprovo os 4"): lote 1, com três artigos novos, e as seções Equipe e Fornecedores em Festas.
   // 26/12/2026 (Felipe: "Aprovo os 2"): o botão Em contratação abre Oportunidades; a aba antiga saiu do texto.
   festas: { versao: 6, sha256: "b69117ddd852a09089a5b0610ec4e99aec200d765806564fc634d1d265aac888", em: "2026-12-26" },
-  "equipe-da-festa": { versao: 1, sha256: "d9749d3076be0a52388b04ba38e5f909813e3fc196786928b17fd091ab50d326", em: "2026-12-26" },
+  // 28/12/2026 (Felipe: "Aprovo o artigo"): v2, com a tela mais simples da Equipe.
+  "equipe-da-festa": { versao: 2, sha256: "0c124d256730cd5d010457b2221c8874f8025c73bd14065d1a319db5b1be0217", em: "2026-12-28" },
   "profissionais-e-regras-de-equipe": { versao: 1, sha256: "96ea4fdd7a7f811c80e8aae4b5427af2add9518cda8c3290a7e178d96fc7b5c1", em: "2026-12-26" },
   fornecedores: { versao: 1, sha256: "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272", em: "2026-12-26" },
   // 26/12/2026 (Felipe: "Aprovo o artigo"): aplicativo do freelancer, só para staging enquanto ele estiver desligado em production.
