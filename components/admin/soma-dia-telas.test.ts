@@ -24,7 +24,7 @@ function telaDescontos(estado: Estado) {
   const envios: Record<string, unknown>[] = [];
   const tela = carregarComponente('components/admin/DescontosPagamentoConfiguracao.tsx', {
     '@/components/fechamento/calculos': calculos, '@/lib/comercial/regras-pagamento': regras, '@/lib/fechamentos/marca-publica': marcaPublica,
-    '@/lib/comercial/descontos-dia': descontosDia, './DescontoDiaSemana': { default: Filho }, './PromocoesPagamento': { default: Filho }, './descontos-pagamento.module.css': cssFalso,
+    '@/lib/comercial/descontos-dia': descontosDia, './DescontoDiaSemana': { default: Filho }, './PromocoesPagamento': { default: Filho }, './DescontosDeData': { default: Filho }, './descontos-pagamento.module.css': cssFalso,
     '@/components/admin/marketing/comum': { EstadoCarga: Filho, enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { envios.push(corpo); return estado; },
       useMarketing: () => ({ dados: estado, falha: null, carregando: false, recarregar: () => undefined, setDados: () => undefined }) },
   });

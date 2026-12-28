@@ -60,7 +60,7 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
   const listas: [string | null, DescontosEmpresaPublicos[string]][] = regras && Object.keys(regras).length ? Object.entries(regras) : promocao ? [[null, []]] : [];
   if (!livres.length || !listas.length) return null;
 
-  const achados: { pontos: number; titulo: string | null }[] = [];
+  const achados: { pontos: number; titulo: string | null; somaPromocao: boolean }[] = [];
   for (const periodo of livres) {
     const vende = vendeNoPeriodo(periodo);
     // Pacote que o período não vende (convidados, salão) não conta: nem o desconto dele, nem a falta dele. Se nenhuma
@@ -69,8 +69,10 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
     for (const [, lista] of doPeriodo.length ? doPeriodo : listas) {
       const regra = regraDoDia(lista, dia.data, periodo.configuracaoId);
       const doDia = regra ? Math.max(0, Math.min(100, regra.percentual)) : 0;
-      const pontos = promocao ? somarDescontos(doDia, promocao.percentual) : doDia;
-      achados.push({ pontos, titulo: doDia > 0 ? regra?.titulo ?? null : null });
+      // Desconto de uma data: já é o total do pacote, a promoção não soma.
+      const somaPromocao = promocao !== null && !regra?.especial;
+      const pontos = somaPromocao ? somarDescontos(doDia, promocao!.percentual) : doDia;
+      achados.push({ pontos, titulo: doDia > 0 ? regra?.titulo ?? null : null, somaPromocao });
     }
   }
 
@@ -78,6 +80,8 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
   if (!(maximo > 0)) return null;
   const ate = achados.some((a) => a.pontos !== maximo);
   const pct = textoPercentual(maximo);
+  // Só é origem do número mostrado se entrou nele (o maior pode ser o desconto de uma data, que não soma promoção).
+  const promocaoNoDia = achados.some((a) => a.pontos === maximo && a.somaPromocao) ? promocao : null;
   const titulos = [...new Set(achados.filter((a) => a.pontos === maximo).map((a) => a.titulo).filter((t): t is string => !!t))];
   return {
     pontos: maximo,
@@ -85,8 +89,8 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
     selo: ate ? `até ${pct}%` : `-${pct}%`,
     titulo: ate ? `Até ${pct}% de desconto no pacote nesta data` : `${pct}% de desconto no pacote nesta data`,
     regra: titulos.length === 1 ? titulos[0]! : null,
-    promocao,
-    origens: [...(titulos.length === 1 ? [titulos[0]!] : []), ...(promocao ? [descricaoPromocao(promocao)] : [])],
+    promocao: promocaoNoDia,
+    origens: [...(titulos.length === 1 ? [titulos[0]!] : []), ...(promocaoNoDia ? [descricaoPromocao(promocaoNoDia)] : [])],
   };
 }
 

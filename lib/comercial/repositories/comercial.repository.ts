@@ -1,3 +1,4 @@
+import { PADRAO_CODIGO_DESCONTO_DATA } from "../descontos-dia.ts";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { db } from "../../db/postgres.ts";
 import { recusarCatalogoPublicoSemTenant } from "../autorizacao-tenant.ts";
@@ -700,9 +701,10 @@ export async function listarDescontosPacoteAplicaveis(
        AND (vigencia_fim IS NULL OR vigencia_fim >= $2::date)
      ORDER BY
        CASE WHEN configuracao_agenda_id = $3::uuid THEN 0 ELSE 1 END,
+       CASE WHEN codigo ~ $4 THEN 0 ELSE 1 END, -- desconto de uma data vence qualquer outra regra do horário
        prioridade ASC,
        vigencia_inicio DESC`,
-    [input.pacoteId, input.data, input.configuracaoAgendaId],
+    [input.pacoteId, input.data, input.configuracaoAgendaId, PADRAO_CODIGO_DESCONTO_DATA],
   );
 
   return result.rows.map(mapRegraDesconto);
