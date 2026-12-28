@@ -1,0 +1,31 @@
+/* Preços por faixa e horário, editáveis (Felipe, 28/12/2026). Fundo dos campos, como nas quantidades cheias. */
+.caixa { border:1px solid var(--input-border); border-radius:12px; background:var(--input-bg); overflow-x:auto; margin:0 0 12px; container:precos-faixa / inline-size; }
+.caixa > button { margin:12px; }
+.tabela { width:100%; border-collapse:collapse; font-size:14px; }
+.tabela th, .tabela td { padding:8px 12px; text-align:left; vertical-align:top; }
+.tabela thead th { font-size:12px; font-weight:800; color:var(--secondary-text); }
+.tabela tbody tr { border-top:1px solid var(--border-navy); }
+.tabela tbody th { font-weight:600; white-space:nowrap; padding-top:18px; }
+.campo { display:flex; align-items:center; gap:8px; color:var(--secondary-text); }
+.campo input { margin:0 !important; padding:8px 12px !important; width:100%; min-width:92px; max-width:180px; min-height:44px; }
+.campo input[aria-invalid] { border-color:#fb7185 !important; background:rgba(251,113,133,.08) !important; }
+.antes, .atencao { display:block; margin-top:4px; font-size:12px; color:var(--emerald-accent); }
+.atencao { color:#fdba74; }
+.limites { display:flex; align-items:center; gap:6px; margin-top:-10px; }
+.limites input { margin:0 !important; padding:8px !important; width:64px !important; min-height:44px; }
+.acoes { display:flex; flex-wrap:wrap; gap:10px; }
+.reajuste { margin-top:16px; padding:12px 16px; border:1px dashed color-mix(in srgb, var(--lilac-accent) 35%, transparent); border-radius:12px; background:rgba(124,58,237,.06); }
+.reajuste summary { cursor:pointer; min-height:24px; color:var(--lilac-accent); font-size:14px; font-weight:800; }
+.reajuste + p { margin-top:10px; }
+.campos { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:0 12px; }
+/* Pela largura REAL do bloco: no painel ele divide a tela com a lista de pacotes. Os dois horários têm que caber juntos. */
+@container precos-faixa (max-width: 460px) {
+  .tabela { font-size:13px; }
+  .tabela th, .tabela td { padding:8px 3px; }
+  .tabela th:first-child { padding-left:6px; }
+  .campo > span { display:none; }
+  .campo input { min-width:66px; padding:8px 4px !important; font-size:12px; }
+  .tabela thead th { font-size:11px; }
+  .limites { flex-direction:column; align-items:flex-start; gap:2px; }
+  .limites input { width:56px !important; }
+}

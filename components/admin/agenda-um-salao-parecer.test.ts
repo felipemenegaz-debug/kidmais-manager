@@ -1,4 +1,5 @@
 import * as limitesEscolhas from '../../lib/comercial/limites-escolhas.ts';
+import * as precosFaixa from '../../lib/comercial/precos-faixa-tela.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -102,6 +103,7 @@ function telaPacote(adminFetch: (url: string, opcoes?: RequestInit) => Promise<R
     './DurationField': { DurationField: Vazio }, '@/lib/comercial/duracao': duracao, './AjudaCampo': { AjudaCampo: Vazio },
     './AdminPrimaryButton': { AdminPrimaryButton: Botao }, './ConfirmarPrecosPacote': { ConfirmarPrecosPacote: Vazio },
     './SaloesCombinados': { AVISO_COMBINADO: '' }, '@/lib/agenda/saloes-liberacao': liberacao,
+    './PrecosPorFaixa': { PrecosPorFaixa: Vazio }, '@/lib/comercial/precos-faixa-tela': precosFaixa,
     './PrecosPorQuantidade': { erroDosPontos: () => null, PrecosPorQuantidade: Vazio, pontosDaTela: () => [], valorDigitado: (v: unknown) => String(v) },
   });
 }

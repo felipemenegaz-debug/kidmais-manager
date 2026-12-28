@@ -15,7 +15,9 @@ import { ConfirmarPrecosPacote } from './ConfirmarPrecosPacote';
 import { AVISO_COMBINADO } from './SaloesCombinados';
 import { AVISO_SALAO_DO_PACOTE } from '@/lib/agenda/saloes-liberacao';
 import { erroDosPontos, PrecosPorQuantidade, pontosDaTela, valorDigitado, type PontoForm } from './PrecosPorQuantidade';
+import { PrecosPorFaixa } from './PrecosPorFaixa';
 import type { PontoPreco } from '@/lib/comercial/modelo-preco';
+import { erroDasGrades, gradesDaTela, gradesMudaram, gradesParaTela, type GradeForm } from '@/lib/comercial/precos-faixa-tela';
 
 type Pacote = {
   id: string;
@@ -34,7 +36,6 @@ type Horario = { id: string; nome: string; inicio: string; fim: string; dias?: n
 type Salao = { id: string; nome: string; unidade: string | null; combinado?: boolean; membros?: string[] };
 type Categoria = { id: string; nome: string };
 type ItemBuffet = { id: string; nome: string; categoria_id: string | null };
-type FaixaForm = { convidadosMin: string; convidadosMax: string; valor: string };
 type GradeLeitura = { categoria: string; porConvidado: boolean; faixas: { convidadosMin: number; convidadosMax: number | null; valor: string }[] };
 const NOME_GRADE: Record<string, string> = { PADRAO: 'Horário promocional', NOBRE: 'Horário nobre', GERAL: 'Todos os horários' };
 const textoFaixa = (min: number, max: number | null) => max == null ? `a partir de ${min}` : min === max ? String(min) : `${min} a ${max}`;
@@ -58,6 +59,8 @@ type Painel = {
     porConvidado?: { valor: string };
     aviso: string | null;
     grades?: GradeLeitura[];
+    /** Faixas de preço fixo por horário: editáveis na tabela da seção 3. */
+    porFaixa?: boolean;
   };
 };
 
@@ -120,6 +123,7 @@ export type VitrinePacotes = {
   precosAConfirmar?: string[];
 };
 
+const gradesDoPainel = (painel?: Painel | null) => painel?.faixas.porFaixa ? gradesParaTela(painel.faixas.grades ?? []) : null;
 const pontosDoPainel = (pontos?: PontoPreco[]): PontoForm[] => (pontos ?? []).map((p) => ({ convidados: String(p.convidados), valor: valorDigitado(p.valor) }));
 
 export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) {
@@ -141,11 +145,8 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
   const [buscaIncluir, setBuscaIncluir] = useState('');
   const [form, setForm] = useState(edicao ? camposPacote(edicao.pacote) : vazio);
   const [pares, setPares] = useState<ParDisponibilidade[]>(edicao?.disponibilidade ?? []);
-  const [faixas, setFaixas] = useState<FaixaForm[]>(edicao?.faixas.faixas.length ? edicao.faixas.faixas.map((faixa) => ({
-    convidadosMin: String(faixa.convidadosMin),
-    convidadosMax: faixa.convidadosMax == null ? '' : String(faixa.convidadosMax),
-    valor: Number(faixa.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-  })) : [{ convidadosMin: '', convidadosMax: '', valor: '' }]);
+  /** null = o pacote não cobra por faixas. */
+  const [grades, setGrades] = useState<GradeForm[] | null>(gradesDoPainel(edicao));
   const [faixasEditaveis, setFaixasEditaveis] = useState(edicao?.faixas.editavel ?? true);
   const [pontos, setPontos] = useState<PontoForm[]>(pontosDoPainel(edicao?.faixas.pontos));
   const [conversao, setConversao] = useState<{ faixas: Painel['faixas']['faixas']; proposta: PontoPreco[]; porConvidado?: { valor: string } } | null>(
@@ -223,7 +224,8 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
     setPainelOriginal(null);
     setForm(vazio);
     setPares([]);
-    setFaixas([{ convidadosMin: '', convidadosMax: '', valor: '' }]);
+    setGrades(null);
+    setGradesLeitura([]);
     setPontos([]);
     setSaloesEscolhidos([]);
     setConversao(null);
@@ -254,13 +256,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       setConfirmando(false);
       setAvisoFaixas(painel.faixas.aviso ?? '');
       setGradesLeitura(painel.faixas.grades ?? []);
-      setFaixas(painel.faixas.faixas.length
-        ? painel.faixas.faixas.map((faixa) => ({
-          convidadosMin: String(faixa.convidadosMin),
-          convidadosMax: faixa.convidadosMax == null ? '' : String(faixa.convidadosMax),
-          valor: Number(faixa.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-        }))
-        : [{ convidadosMin: '', convidadosMax: '', valor: '' }]);
+      setGrades(gradesDoPainel(painel));
       setInclusos((atual) => {
         const proximo = { ...atual };
         for (const categoria of categorias) {
@@ -277,8 +273,11 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
     }
   }
 
+  const gradesOriginais = gradesDoPainel(painelOriginal) ?? [];
+
   function precosParaEnvio(confirmados?: PontoPreco[]) {
     if (confirmados) return { faixas: null, pontos: confirmados, conversao: true };
+    if (grades) return { faixas: null, ...(gradesMudaram(grades, gradesOriginais) ? { grades: gradesDaTela(grades) } : {}) };
     if (!faixasEditaveis || conversao) return { faixas: null };
     return { faixas: null, pontos: pontosDaTela(pontos) };
   }
@@ -309,7 +308,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       const atual = [form, pares, pontos, categoriasParaEnvio, itensEscolhidos, saloesEscolhidos];
       const original = [camposPacote(painelOriginal.pacote), painelOriginal.disponibilidade,
         pontosDoPainel(painelOriginal.faixas.pontos), categoriasOriginais, painelOriginal.itens ?? [], painelOriginal.saloes ?? []];
-      if (JSON.stringify(atual) === JSON.stringify(original)) {
+      if (JSON.stringify(atual) === JSON.stringify(original) && !(grades && gradesMudaram(grades, gradesOriginais))) {
         setErro('');
         setAviso('O pacote já está atualizado.');
         return;
@@ -320,7 +319,10 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       const erroLimite = erroLimitesEscolhas(escolhasMin, escolhas);
       if (erroLimite) { setErro(categoria.nome + ': ' + erroLimite); return; }
     }
-    const erroPontos = !confirmados && faixasEditaveis && !conversao ? erroDosPontos(pontos, Number(form.minimo), Number(form.maximo)) : null;
+    const limites = { minimo: Number(form.minimo), maximo: Number(form.maximo) };
+    const erroPontos = confirmados ? null
+      : grades ? (gradesMudaram(grades, gradesOriginais) ? erroDasGrades(grades, gradesOriginais, limites) : null)
+        : faixasEditaveis && !conversao ? erroDosPontos(pontos, limites.minimo, limites.maximo) : null;
     if (erroPontos) {
       setErro(erroPontos);
       return;
@@ -508,26 +510,27 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
           </section>
           <section className={styles.card}>
             <h2>3. Preços</h2>
-            {(!faixasEditaveis || conversao) && <p className={styles.intro}>Defina quanto custa este pacote para cada quantidade de convidados.</p>}
-            {avisoFaixas && <p>{avisoFaixas}</p>}
-            {!faixasEditaveis && gradesLeitura.length > 0 && <div className={styles.grid}>
+            {grades && <PrecosPorFaixa key={selecionado} grades={grades} originais={gradesOriginais} onChange={setGrades} maximo={Number(form.maximo)} />}
+            {!grades && (!faixasEditaveis || conversao) && <p className={styles.intro}>Defina quanto custa este pacote para cada quantidade de convidados.</p>}
+            {!grades && avisoFaixas && <p>{avisoFaixas}</p>}
+            {!grades && !faixasEditaveis && gradesLeitura.length > 0 && <div className={styles.grid}>
               {gradesLeitura.map((g) => <div key={g.categoria}>
                 <h3>{NOME_GRADE[g.categoria] ?? g.categoria}</h3>
                 <table><tbody>{g.faixas.map((f) => <tr key={f.convidadosMin}><td>{g.porConvidado ? `por convidado (mín. ${f.convidadosMin})` : `${textoFaixa(f.convidadosMin, f.convidadosMax)} convidados`}</td><td>{reais(f.valor)}</td></tr>)}</tbody></table>
               </div>)}
-              <p>Para mudar estes preços, importe a tabela de novo em <a href="/admin/configuracoes/documentos?documento=tabela">Documentos</a>.</p>
+              {gradesLeitura.some((g) => g.porConvidado) && !painelOriginal?.pacote.convidadosMaximos
+                ? <p>Para mudar estes preços aqui, preencha os convidados mínimos e máximos na seção 1 e salve o pacote.</p>
+                : <p>Para mudar estes preços, importe a tabela de novo em <a href="/admin/configuracoes/documentos?documento=tabela">Documentos</a>.</p>}
             </div>}
-            {faixasEditaveis && conversao && <div className={styles.notice} data-precos-a-confirmar>
+            {!grades && faixasEditaveis && conversao && <div className={styles.notice} data-precos-a-confirmar>
               <div>
                 <h2>Preços a confirmar</h2>
-                <p>{conversao.porConvidado
-                  ? `Este pacote ainda cobra ${reais(conversao.porConvidado.valor)} por convidado. A proposta já vem preenchida com esse valor nas quantidades cheias; depois de confirmar, os preços ficam editáveis aqui. Até lá nada muda.`
-                  : <>Este pacote ainda cobra pelas faixas antigas ({faixas.map((f) => f.convidadosMax.trim() ? `${f.convidadosMin} a ${f.convidadosMax}` : `a partir de ${f.convidadosMin}`).join(', ')}). Agora o preço é informado só nas quantidades cheias. Revise a proposta e confirme; até lá nada muda.</>}</p>
+                <p>Este pacote ainda cobra {reais(conversao.porConvidado?.valor ?? '0')} por convidado. A proposta já vem preenchida com esse valor nas quantidades cheias; depois de confirmar, os preços ficam editáveis aqui. Até lá nada muda.</p>
               </div>
               {/* Parecer do Astra (25/10/2026, P3): o salão é escolhido aqui, antes da confirmação (que esconde o formulário). */}
               <AdminPrimaryButton type="button" onClick={() => { const erroDuracao = erroDuracaoObrigatoria(form.horas, form.minutos); if (erroDuracao) { setErro(erroDuracao); return; } if (salaoFaltando) { setErro(AVISO_SALAO_DO_PACOTE); return; } setErro(''); setConfirmando(true); }}>Revisar e confirmar</AdminPrimaryButton>
             </div>}
-            {faixasEditaveis && !conversao && <PrecosPorQuantidade pontos={pontos} onChange={setPontos} minimo={Number(form.minimo)} maximo={Number(form.maximo)} />}
+            {!grades && faixasEditaveis && !conversao && <PrecosPorQuantidade pontos={pontos} onChange={setPontos} minimo={Number(form.minimo)} maximo={Number(form.maximo)} />}
           </section>
           <section className={styles.card}>
             <div className={styles.actions}>

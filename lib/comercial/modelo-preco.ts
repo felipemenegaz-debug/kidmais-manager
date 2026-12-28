@@ -63,6 +63,48 @@ export function validarFaixas(
   return prontas;
 }
 
+export type CategoriaPreco = "GERAL" | "PADRAO" | "NOBRE";
+export type GradePreco = { categoria: CategoriaPreco; faixas: FaixaFixa[] };
+
+/**
+ * Quantidades de convidados que tinham preço e ficariam sem (dentro dos limites do pacote), em trechos "61 a 70".
+ * Buraco que já existia não impede editar o resto da tabela.
+ */
+export function trechosQuePerdemPreco(antes: FaixaFixa[], depois: FaixaFixa[], limites: { minimo: number; maximo: number }): string[] {
+  const cobre = (faixas: FaixaFixa[], n: number) => faixas.some((f) => f.convidadosMin <= n && (f.convidadosMax == null || f.convidadosMax >= n));
+  const trechos: string[] = [];
+  let inicio: number | null = null;
+  for (let n = limites.minimo; n <= limites.maximo + 1; n += 1) {
+    const perdeu = n <= limites.maximo && cobre(antes, n) && !cobre(depois, n);
+    if (perdeu && inicio == null) inicio = n;
+    if (!perdeu && inicio != null) {
+      trechos.push(inicio === n - 1 ? String(inicio) : `${inicio} a ${n - 1}`);
+      inicio = null;
+    }
+  }
+  return trechos;
+}
+
+/**
+ * Edição na tela dos preços por faixa e horário (Felipe, 28/12/2026): a cobrança continua por faixa e cada horário
+ * mantém a própria grade. Os horários têm que ser os mesmos da tabela atual, para nenhum preço sumir ou se misturar.
+ */
+export function validarGrades(grades: GradePreco[], atuais: GradePreco[], limites: { minimo: number; maximo: number }): GradePreco[] {
+  const nomes = grades.map((g) => g.categoria).sort().join();
+  if (new Set(grades.map((g) => g.categoria)).size !== grades.length || nomes !== atuais.map((g) => g.categoria).sort().join()) {
+    throw new ModeloPrecoError("Os horários deste pacote mudaram desde que a tela foi aberta. Abra o pacote de novo.");
+  }
+  return grades.map((grade) => {
+    const faixas = validarFaixas(grade.faixas, limites);
+    const anterior = atuais.find((g) => g.categoria === grade.categoria)!;
+    const perdidos = trechosQuePerdemPreco(anterior.faixas, faixas, limites);
+    if (faixas.length === 0 || perdidos.length > 0) {
+      throw new ModeloPrecoError(`Falta o preço de ${perdidos.join(", ") || "todas as quantidades de"} convidados.`);
+    }
+    return { categoria: grade.categoria, faixas };
+  });
+}
+
 export function faixasContiguas(faixas: FaixaFixa[], limites: { minimo: number; maximo: number }) {
   if (faixas.length === 0) return false;
   if (faixas[0]?.convidadosMin !== limites.minimo) return false;
@@ -186,5 +228,7 @@ export function normalizarValorInformado(texto: string) {
   const limpo = texto.trim().replace(/\s/g, "").replace(/^R\$/i, "");
   if (limpo.includes(",") && limpo.includes(".")) return limpo.replace(/\./g, "").replace(",", ".");
   if (limpo.includes(",")) return limpo.replace(",", ".");
+  // "8.990" digitado sem centavos é oito mil novecentos e noventa: preço nunca tem três casas decimais.
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(limpo)) return limpo.replace(/\./g, "");
   return limpo;
 }

@@ -65,6 +65,11 @@ const salvar = z.object({
   /** 092: preço por quantidades cheias; substitui faixas. conversao marca a confirmação das faixas antigas. */
   pontos: z.array(ponto).max(40).optional(),
   conversao: z.boolean().optional(),
+  /** Preço por faixa em cada horário (nobre, promocional), editado na tela; substitui faixas. */
+  grades: z.array(z.object({
+    categoria: z.enum(["GERAL", "PADRAO", "NOBRE"]),
+    faixas: z.array(faixa).min(1).max(40),
+  }).strict()).min(1).max(3).optional(),
   categorias: z.array(z.object({
     categoriaId: uuid,
     escolhas: z.number(),
@@ -180,8 +185,8 @@ export const POST = rota("/api/admin/configuracoes/pacotes", async function POST
           motivo: motivoOu(input.motivo, MOTIVOS_PACOTE.duplicado),
         });
       }
-      const { pontos, conversao, ...resto } = input;
-      return salvarPacoteComercial(tx, { ...resto, faixas: pontos ? { pontos, conversao } : resto.faixas }, ctx);
+      const { pontos, conversao, grades, ...resto } = input;
+      return salvarPacoteComercial(tx, { ...resto, faixas: grades ? { grades } : pontos ? { pontos, conversao } : resto.faixas }, ctx);
     });
     return jsonNoStore({ ok: true, data }, { status: 201 });
   } catch (error) {
