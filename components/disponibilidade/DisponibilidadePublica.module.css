@@ -383,6 +383,9 @@
   .day:not(:disabled):hover { transform: none; }
 }
 
+/* Foco posto pela página (não pelo Tab) depois de trocar de data ou de "Ver mais". */
+.selectionPanel:focus, .packageHead h3:focus { outline: none; }
+
 /* S-C: convidados primeiro (passo 1), dia "sem salão para N" e sugestões quando a data não tem encaixe. */
 .guestCard {
   margin: 0 0 18px;

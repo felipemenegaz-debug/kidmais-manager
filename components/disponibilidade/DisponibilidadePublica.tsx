@@ -13,7 +13,7 @@ import { horarioLegadoDoCodigo } from "@/components/fechamento/periodos";
 import { ATALHOS_CONVIDADOS, erroConvidadosEmpresa, erroConvidadosFechamento } from "@/lib/fechamentos/convidados";
 import { CONTATO_KIDMAIS } from "@/components/fechamento/data";
 import { convidadosDaUrl, datasProximas, diaVendavel, doMes, estadoDoDia, exemploDeAtendimento, fimDoMesSeguinte, linkContatoBuffet, minimoDoDia, resumoSemanal, whatsappComMensagem } from "./convidados-tela";
-import { buscaDaAgenda, diaComInicioPublico, escolhaDaUrl, horariosComPreco, type InicioDoPacote } from "./pacotes-da-data";
+import { buscaDaAgenda, diaComInicioPublico, escolhaDaUrl, horariosComPreco, juntarFatos, lotesDeHorarios, type InicioDoPacote } from "./pacotes-da-data";
 import PacotesDaData, { type OpcoesDaData } from "./PacotesDaData";
 import type { DisponibilidadeDataPublica } from "@/lib/disponibilidade/services/models";
 import type { FatosPacote } from "@/components/fechamento/pacotes-tela";
@@ -101,10 +101,11 @@ async function buscarOpcoesDaData(dia: DisponibilidadeDataPublica, empresa: stri
     if (!r.ok) throw new Error("Falha ao consultar os pacotes da data");
     return r.json();
   };
-  const horarios = horariosComPreco(dia);
-  const corpo = await ler(`/api/fechamentos/pacotes?convidados=${convidados}&data=${dia.data}&configuracoes=${horarios.join(",")}`);
-  if (!Array.isArray(corpo?.pacotes)) throw new Error("Resposta de pacotes inválida");
-  const fatos = Object.fromEntries(corpo.pacotes.map((p: { codigo: string }) => [p.codigo, p])) as FatosPacote;
+  const fatos = juntarFatos(await Promise.all(lotesDeHorarios(horariosComPreco(dia)).map(async (ids) => {
+    const corpo = await ler(`/api/fechamentos/pacotes?convidados=${convidados}&data=${dia.data}&configuracoes=${ids.join(",")}`);
+    if (!Array.isArray(corpo?.pacotes)) throw new Error("Resposta de pacotes inválida");
+    return corpo.pacotes as (FatosPacote[string] & { codigo: string })[];
+  })));
   const porDuracao: OpcoesDaData["porDuracao"] = {};
   if (dia.periodos.some((p) => p.codigo === "HORARIO_LIVRE" && p.status === "DISPONIVEL")) {
     const duracoes = [...new Set(Object.values(fatos).map((f) => f.duracaoMinutos).filter((d): d is number => d !== null))];
@@ -243,6 +244,8 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
     setAno(a);
     setMes(m - 1);
     selecionarData(data);
+    // O botão tocado some com o painel antigo: o foco vai para o painel da data nova.
+    requestAnimationFrame(() => painel.current?.focus({ preventScroll: true }));
   }
 
   const dataInfo = dataSelecionada ? porData[dataSelecionada] : undefined;
@@ -458,7 +461,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
           </div>
 
           <div className={styles.sideColumn}>
-          <aside className={styles.selectionPanel} ref={painel} aria-label="Pacotes e horários da data">
+          <aside className={styles.selectionPanel} ref={painel} tabIndex={-1} aria-label="Pacotes e horários da data">
             {!dataSelecionada ? (
               <div className={styles.emptySelection}>
                 <span>2</span>
@@ -527,7 +530,8 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                         Não foi possível carregar os pacotes desta data.{" "}
                         <button type="button" className={styles.retry} onClick={() => setTentativaOpcoes((n) => n + 1)}>Tentar novamente</button>
                       </div>
-                    ) : <p className={styles.loadingPackages} role="status">Carregando os pacotes desta data…</p>}
+                    ) : dataInfo || carregando ? <p className={styles.loadingPackages} role="status">Carregando os pacotes desta data…</p>
+                      : <p className={styles.loadingPackages} role="status">Não há informação para esta data. Escolha outra no calendário.</p>}
                   </>
                 )}
               </>

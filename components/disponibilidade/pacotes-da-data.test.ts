@@ -8,7 +8,7 @@ import type { DisponibilidadeDataPublica, PeriodoDisponibilidadePublica } from "
 import { PACOTES_FECHAMENTO_V1 } from "../fechamento/data.ts";
 import { idDaTelaDoCodigo, pacotesExibidos, type FatosPacote } from "../fechamento/pacotes-tela.ts";
 import {
-  ajustesDoInicio, buscaDaAgenda, diaComInicioPublico, escolhaDaUrl, horariosComPreco, inicioEscolhido, inicioPublico, iniciosDoPacote,
+  ajustesDoInicio, buscaDaAgenda, diaComInicioPublico, escolhaDaUrl, horariosComPreco, inicioEscolhido, inicioPublico, iniciosDoPacote, juntarFatos, lotesDeHorarios,
   pacotesDaData, pacotesVisiveis, proximaDataDoPacote,
 } from "./pacotes-da-data.ts";
 
@@ -158,6 +158,19 @@ test("endereço: ida e volta da escolha; data passada, impossível ou código es
   assert.deepEqual(["POCKET", "P_X", "x y"].map((c) => idDaTelaDoCodigo(false, c)), ["POCKET", "P_X", ""]);
 });
 
+test("dia com 13 horários: a consulta vai em lotes de até 12 e nenhum preço se perde", () => {
+  const ids = Array.from({ length: 13 }, (_, n) => `cfg-${n}`);
+  const lotes = lotesDeHorarios(ids);
+  assert.deepEqual(lotes.map((l) => l.length), [12, 1]);
+  assert.deepEqual(lotes.flat(), ids);
+  assert.deepEqual(lotesDeHorarios([]), []);
+  const juntos = juntarFatos(lotes.map((l) => [{ codigo: "P_A", ...fato("A", preco(1)), precosPorHorario: Object.fromEntries(l.map((c) => [c, preco(10)])) }]));
+  assert.deepEqual(Object.keys(juntos.P_A!.precosPorHorario!), ids);
+  assert.equal(juntos.P_A!.nome, "A");
+  // O mesmo teto da rota (que responde 400 acima dele).
+  assert.match(readFileSync("app/api/fechamentos/pacotes/route.ts", "utf8"), /MAX_HORARIOS_COM_PRECO = 12;/);
+});
+
 test("tela: preço, desconto, inícios e resumo, sem nome interno de horário nem Parcial", () => {
   const estilos = new Proxy({}, { get: (_alvo, nome) => (nome === "__esModule" ? false : String(nome)) });
   const Tela = carregarModulo("components/disponibilidade/PacotesDaData.tsx", { "components/disponibilidade/DisponibilidadePublica.module.css": estilos }, new Map()).default as ComponentType<Record<string, unknown>>;
@@ -189,6 +202,6 @@ test("o pacote atravessa os salões e o orçamento abre nos extras pelas mesmas 
   assert.match(agenda, /map\(diaComInicioPublico\)/);
   assert.match(readFileSync("components/saloes/ConhecaSaloes.tsx", "utf8"), /"convidados", "pacote"\] as const/);
   const orcamento = readFileSync("components/fechamento/FechamentoWizard.tsx", "utf8");
-  assert.match(orcamento, /if \(!falhaPacotes\) await continuar\(\);\s*setAbrindoNosExtras\(false\);/);
+  assert.match(orcamento, /else if \(!falhaPacotes\) await continuar\(\);\s*setAbrindoNosExtras\(false\);/);
   assert.match(orcamento, /interna \|\| inicioPublico\(periodo\.codigo, encontrado\.ajusteMinutos\)/);
 });

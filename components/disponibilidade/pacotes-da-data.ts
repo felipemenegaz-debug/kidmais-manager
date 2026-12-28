@@ -182,3 +182,17 @@ export function buscaDaAgenda({ convidados, data, pacote, inicio }: { convidados
   if (data && pacote && inicio) { p.set("pacote", pacote); p.set("inicio", inicio); }
   return `?${p}`;
 }
+
+/** Teto da rota de pacotes por consulta (`configuracoes`); buffet com mais horários no dia consulta em lotes. */
+export const HORARIOS_POR_CONSULTA = 12;
+
+export function lotesDeHorarios(ids: readonly string[]): string[][] {
+  return Array.from({ length: Math.ceil(ids.length / HORARIOS_POR_CONSULTA) }, (_, n) => ids.slice(n * HORARIOS_POR_CONSULTA, (n + 1) * HORARIOS_POR_CONSULTA));
+}
+
+/** Junta os lotes: os dados do pacote são os mesmos em todos; os preços por horário se somam. */
+export function juntarFatos(lotes: readonly (readonly (FatosPacote[string] & { codigo: string })[])[]): FatosPacote {
+  const fatos: FatosPacote = {};
+  for (const p of lotes.flat()) fatos[p.codigo] = { ...p, precosPorHorario: { ...fatos[p.codigo]?.precosPorHorario, ...p.precosPorHorario } };
+  return fatos;
+}

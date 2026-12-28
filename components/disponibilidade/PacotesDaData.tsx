@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { numeroParaMoeda } from "@/components/fechamento/calculos";
 import { PACOTES_FECHAMENTO_V1 } from "@/components/fechamento/data";
 import { origemDescontoCartao, pacotesExibidos, type FatosPacote } from "@/components/fechamento/pacotes-tela";
@@ -31,6 +31,7 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
   onContinuar: (pacote: string, inicio: InicioDoPacote) => void;
 }) {
   const [verTodos, setVerTodos] = useState(false);
+  const lista = useRef<HTMLUListElement>(null);
   const { atendem, naoAtendem, diaDoPacote } = useMemo(() => {
     const diaDoPacote = (codigo: string) => opcoes.porDuracao[opcoes.fatos[codigo]?.duracaoMinutos ?? 0] ?? dia;
     const exibidos = pacotesExibidos(kidmais, PACOTES_FECHAMENTO_V1, opcoes.fatos) ?? [];
@@ -41,6 +42,13 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
   const inicio = escolha ? inicioEscolhido(pacote && diaDoPacote(pacote.codigo), pacote, escolha) : null;
   const visiveis = pacotesVisiveis(atendem, verTodos, inicio ? pacote?.codigo : undefined);
   const escolher = (p: PacoteDaData, i: InicioDoPacote) => onEscolher({ pacote: p.codigo, inicio: i.inicio, configuracaoId: i.configuracaoId });
+  // O botão "Ver mais" some ao ser tocado: o foco segue para o primeiro pacote revelado.
+  const mostrarTodos = () => {
+    const jaVisiveis = new Set(visiveis.map((p) => p.codigo));
+    const posicao = atendem.findIndex((p) => !jaVisiveis.has(p.codigo));
+    setVerTodos(true);
+    requestAnimationFrame(() => lista.current?.children[posicao]?.querySelector("h3")?.focus());
+  };
 
   const cartao = (p: PacoteDaData) => {
     const selecionado = inicio && p.codigo === pacote?.codigo ? inicio : null;
@@ -50,7 +58,7 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
       <li key={p.codigo} className={`${styles.packageOption} ${selecionado ? styles.packageOptionSelected : ""}`}>
         <div className={styles.packageHead}>
           <div>
-            <h3>{p.nome}</h3>
+            <h3 tabIndex={-1}>{p.nome}</h3>
             {p.destaque ? <span className={styles.packageTag}>{p.destaque}</span> : null}
           </div>
           <div className={styles.packagePrice}>
@@ -120,7 +128,7 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
         </div>
       </div>
 
-      {atendem.length ? <ul className={styles.packageList}>{visiveis.map(cartao)}</ul> : (
+      {atendem.length ? <ul className={styles.packageList} ref={lista}>{visiveis.map(cartao)}</ul> : (
         <div className={styles.noFit}>
           <strong>Nenhum pacote com preço publicado nesta data. Escolha outra data ou fale com o buffet.</strong>
           {contato ? <a href={contato} target="_blank" rel="noreferrer">Falar com o buffet</a> : null}
@@ -128,7 +136,7 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
       )}
 
       {visiveis.length < atendem.length ? (
-        <button type="button" className={styles.moreButton} onClick={() => setVerTodos(true)}>
+        <button type="button" className={styles.moreButton} onClick={mostrarTodos}>
           {atendem.length - visiveis.length === 1 ? "Ver mais 1 pacote" : `Ver mais ${atendem.length - visiveis.length} pacotes`}
         </button>
       ) : null}

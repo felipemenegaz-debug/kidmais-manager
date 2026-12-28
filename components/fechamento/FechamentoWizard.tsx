@@ -1466,7 +1466,10 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   const aberturaIniciada = useRef(false);
   const abrirNosExtras = useEffectEvent(async () => {
     aberturaIniciada.current = true;
-    if (!falhaPacotes) await continuar();
+    if (form.pacote && fatosPacote && !pacote && !regrasKidmaisNaTela(marca.kidmais, form.pacote)) {
+      setForm((anterior) => ({ ...anterior, pacote: "" }));
+      setErro("O pacote escolhido na agenda não está mais disponível. Escolha outro.");
+    } else if (!falhaPacotes) await continuar();
     setAbrindoNosExtras(false);
   });
   useEffect(() => {
@@ -1477,8 +1480,13 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   }, [abrindoNosExtras, entradaResolvida, falhaPacotes, fatosPacote, cotacaoEstado]);
 
   // Volta para a agenda com a data, o pacote e o início já escolhidos.
-  const linkAgenda = () => paginaPublica("/disponibilidade", empresa, base, embutida)
-    + buscaDaAgenda({ convidados, data: form.dataFesta, pacote: codigoPacote, inicio: form.horarioInicio });
+  // Entrada recusada (formulário ainda vazio): convidados e data do próprio endereço.
+  const linkAgenda = () => {
+    const entrada = form.dataFesta ? null : new URLSearchParams(window.location.search);
+    return paginaPublica("/disponibilidade", empresa, base, embutida) + buscaDaAgenda(entrada
+      ? { convidados: convidadosDaUrl(entrada.get("convidados")) ?? 0, data: entrada.get("data") }
+      : { convidados, data: form.dataFesta, pacote: codigoPacote, inicio: form.horarioInicio });
+  };
 
   // S-C: validação do chip (sem pacote: o teto do pedido online e a forma do número).
   const validarConvidadosDoChip = (quantidade: number) =>

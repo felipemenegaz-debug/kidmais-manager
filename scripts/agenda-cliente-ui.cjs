@@ -37,7 +37,7 @@ const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
 
 async function principal() {
   const base = `http://localhost:${PORTA_WEB}`;
-  for (const nome of ['.env', '.env.local', '.env.development', '.env.development.local']) if (fs.existsSync(nome)) throw Error('E2E_RECUSA_ARQUIVO_ENV');
+  for (const nome of ['.env', '.env.local', '.env.development', '.env.development.local', '.env.production', '.env.production.local']) if (fs.existsSync(nome)) throw Error('E2E_RECUSA_ARQUIVO_ENV');
   await new Promise((resolve, reject) => {
     const prova = require('node:net').createServer();
     prova.once('error', () => reject(Error('E2E_PORTA_WEB_OCUPADA')));
@@ -192,6 +192,10 @@ async function principal() {
     const tituloPacotes = (page) => page.getByRole('heading', { name: 'Escolha o pacote e o horário' });
     const cartao = (page, nome) => page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: nome, exact: true }) });
     const reais = (texto) => Number(texto.replace(/[^\d,]/g, '').replace(',', '.'));
+    const naEtapaExtras = async (page) => {
+      await page.getByRole('heading', { name: 'Extras', exact: true }).waitFor();
+      await page.getByText('Etapa 2 de 4', { exact: true }).waitFor();
+    };
     async function abrirDia(page, prefixo, convidados, d) {
       await page.goto(`${base}${prefixo}/disponibilidade?convidados=${convidados}`);
       for (let i = 0; i < mesesAte(d); i++) await page.getByRole('button', { name: 'Próximo mês' }).click();
@@ -248,13 +252,10 @@ async function principal() {
       await page.waitForURL((u) => u.pathname === '/fechamento');
       const url = new URL(page.url());
       assert.deepEqual([url.searchParams.get('pacote'), url.searchParams.get('inicio'), url.searchParams.get('convidados')], ['ESSENCIAL', '18:30', '60']);
-      await page.getByRole('heading', { name: 'Escolha o pacote' }).waitFor({ state: 'detached' });
-      await page.getByText(/Etapa \d+ de \d+/).first().waitFor();
-      const etapa = await page.locator('h2').first().innerText();
-      assert.doesNotMatch(etapa, /pacote/i, 'não pergunta o pacote de novo');
+      await naEtapaExtras(page);
       await foto(page, `${nome}-3-extras`);
       await semRolagemLateral(page, `${nome} extras`);
-      resultados.push(`${nome}: Essencial 18:30 → orçamento abre em "${etapa}" (R$ ${precoNaTela})`);
+      resultados.push(`${nome}: Essencial 18:30 → orçamento abre nos extras (R$ ${precoNaTela})`);
 
       // Voltar do navegador: a mesma data, o mesmo pacote e o mesmo início.
       await page.goBack();
@@ -269,13 +270,15 @@ async function principal() {
       for (const [k, v] of [['inicio', '17:00'], ['fim', '21:00'], ['ajuste', '0']]) antigo.searchParams.set(k, v);
       await page.goto(antigo.href);
       await page.getByRole('heading', { name: 'Escolha o pacote', exact: true }).waitFor();
+      await page.getByRole('alert').filter({ hasText: 'Este pacote não está disponível comercialmente' }).first().waitFor();
       await foto(page, `${nome}-4-pacote-mudou`);
       antigo.searchParams.delete('pacote');
       await page.goto(antigo.href);
       await page.getByRole('heading', { name: 'Escolha o pacote', exact: true }).waitFor();
       antigo.searchParams.set('configuracaoId', h3); antigo.searchParams.set('codigoPeriodo', 'HORARIO_3'); antigo.searchParams.set('ajuste', '-60');
       await page.goto(antigo.href);
-      await page.getByRole('link', { name: 'Voltar para disponibilidade' }).waitFor();
+      const volta = new URL(await page.getByRole('link', { name: 'Voltar para disponibilidade' }).getAttribute('href'), base);
+      assert.deepEqual([volta.searchParams.get('convidados'), volta.searchParams.get('data')], ['60', Q], 'a volta não perde convidados nem data');
       resultados.push(`${nome}: pacote não vendido no horário ou endereço sem pacote → etapa Pacote; início a 60 minutos → volta à agenda`);
       await contexto.close();
     }
@@ -314,9 +317,8 @@ async function principal() {
       await foto(page, `${nome}-6-saloes`);
       await page.getByRole('button', { name: 'Continuar com Médio →' }).click();
       await page.waitForURL((u) => u.pathname === `${prefixo}/orcamento` && u.searchParams.get('salao') === medio && u.searchParams.get('pacote') === 'SD_COMPACTA');
-      await page.getByText(/Etapa \d+ de \d+/).first().waitFor();
-      assert.doesNotMatch(await page.locator('h2').first().innerText(), /pacote/i);
-      resultados.push(`${nome}: buffet com salões → Compacta mostra só o Médio e o orçamento abre em "${await page.locator('h2').first().innerText()}"`);
+      await naEtapaExtras(page);
+      resultados.push(`${nome}: buffet com salões → Compacta mostra só o Médio e o orçamento abre nos extras`);
       await contexto.close();
     }
     assert.deepEqual(errosDaTela, [], 'nenhum erro de JavaScript nas telas');

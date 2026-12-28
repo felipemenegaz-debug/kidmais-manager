@@ -126,32 +126,34 @@ test("S-C: /api/fechamentos/pacotes — comporta por pacote, sem filtrar; ausent
 });
 
 test("agenda do cliente: /api/fechamentos/pacotes devolve o preço de cada horário da data; pedido incompleto = 400", async () => {
-  const [H1, H2] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+  // H3 é horário de outro buffet: nenhuma regra desta empresa o usa.
+  const [H1, H2, H3] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
   const pedidos: unknown[][] = [];
   const preco = (base: number) => ({ base, liquido: base, percentual: 0, faturados: 60 });
+  const regras = (...ids: string[]) => ids.map((configuracaoId) => ({ dia: 4, horario: "", configuracaoId, estado: "DISPONIVEL", vigenciaInicio: "2020-01-01", vigenciaFim: null }));
   const r = pacotes({ "lib/comercial/oferta-intervalo": { ofertasDoIntervalo: async (_db: unknown, ...args: unknown[]) => {
     pedidos.push(args);
     const horario = args[6];
     return [
-      { codigo: "POCKET", disponibilidade: [], ...(horario ? { precoData: horario === H1 ? preco(3800) : null } : {}) },
-      { codigo: "P_LIVRE", disponibilidade: [], ...(horario ? { precoData: preco(horario === H1 ? 5000 : 7000) } : {}) },
+      { codigo: "POCKET", disponibilidade: regras(H1), ...(horario ? { precoData: preco(3800) } : {}) },
+      { codigo: "P_LIVRE", disponibilidade: regras(H1, H2), ...(horario ? { precoData: preco(horario === H1 ? 5000 : 7000) } : {}) },
     ];
   } } });
-  const resposta = await r.chamar(`?empresa=buffet-a&convidados=60&data=2027-01-21&configuracoes=${H1},${H2},${H1.toUpperCase()}`);
+  const resposta = await r.chamar(`?empresa=buffet-a&convidados=60&data=2027-01-21&configuracoes=${H1},${H2},${H3},${H1.toUpperCase()}`);
   const lista = resposta.body.pacotes as Array<Record<string, unknown>>;
   assert.deepEqual(lista.map((p) => [p.codigo, p.precosPorHorario]), [
-    ["POCKET", { [H1]: preco(3800), [H2]: null }],
-    ["P_LIVRE", { [H1]: preco(5000), [H2]: preco(7000) }],
-  ]);
+    ["POCKET", { [H1]: preco(3800), [H2]: null, [H3]: null }],
+    ["P_LIVRE", { [H1]: preco(5000), [H2]: preco(7000), [H3]: null }],
+  ], "horário fora das regras do pacote (ou de outro buffet) não tem preço");
   assert.equal(lista.some((p) => "precoData" in p), false, "precoData continua só para configuracaoId");
-  // Uma leitura das regras e uma por horário (repetido não conta), sempre na empresa do endereço e na mesma data.
+  // Uma leitura das regras e uma por horário (repetido e alheio não contam), sempre na empresa do endereço e na mesma data.
   assert.deepEqual(pedidos.map((a) => a[6] ?? null), [null, H1, H2]);
   assert.ok(pedidos.every((a) => a[0] === EMPRESA_A && a[1] === false && a[2] === "2027-01-21" && a[3] === "2027-01-21" && a[7] === 60));
   const sem = (await r.chamar("?empresa=buffet-a&convidados=60&data=2027-01-21")).body.pacotes as Array<Record<string, unknown>>;
   assert.equal(sem.some((p) => "precosPorHorario" in p), false, "sem o parâmetro, a resposta de antes");
   const antes = r.escopos();
   const muitos = Array.from({ length: 13 }, (_, i) => `11111111-1111-4111-8111-1111111111${String(i).padStart(2, "0")}`).join(",");
-  for (const ruim of [`?convidados=60&configuracoes=${H1}`, `?data=2027-01-21&configuracoes=${H1}`, "?convidados=60&data=2027-01-21&configuracoes=", "?convidados=60&data=2027-01-21&configuracoes=abc", `?convidados=60&data=2027-01-21&configuracoes=${muitos}`])
+  for (const ruim of [`?convidados=60&configuracoes=${H1}`, `?data=2027-01-21&configuracoes=${H1}`, `?convidados=60&data=2027-02-31&configuracoes=${H1}`, "?convidados=60&data=2027-01-21&configuracoes=", "?empresa=buffet-a&convidados=60&data=2027-01-21&configuracoes=abc", "?convidados=60&data=2027-01-21&configuracoes=abc", `?convidados=60&data=2027-01-21&configuracoes=${muitos}`])
     assert.equal((await r.chamar(ruim)).status, 400, ruim);
-  assert.equal(r.escopos(), antes, "recusa antes de qualquer consulta");
+  assert.equal(r.escopos(), antes, "recusa antes de resolver a empresa e de qualquer consulta de preço");
 });
