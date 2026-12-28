@@ -321,3 +321,49 @@ test('IPv6 conta pela rede /64 em todos os limites por origem; outra rede tem a 
         assert.equal(contar('2001:db8:1:3::1'), null, 'outra rede');
     }
 });
+
+// Teste de staging de 28/12/2026 (P2): respostas a convite pelo app do freelancer saíram do IDENTIDADE (20/h por IP), que a equipe
+// inteira num Wi-Fi dividia com o cadastro. Agora contam à parte: por sessão e por origem.
+type ConviteApp = { verificar(origem: string | null, grupo: 'IDENTIDADE'): number | null; conviteDoApp(origem: string | null, sessao: string | null): number | null; tamanho(): number };
+test('respostas a convite do app: 60/h por sessão e 300/h por origem, sem tocar no IDENTIDADE da mesma origem', () => {
+    let agora = 0;
+    const l = criarLimitador(() => agora) as unknown as ConviteApp;
+    const IP = '177.10.20.30';
+    for (let i = 0; i < 20; i++) assert.equal(l.verificar(IP, 'IDENTIDADE'), null);
+    assert.ok(l.verificar(IP, 'IDENTIDADE')! > 0, 'IDENTIDADE da origem esgotado');
+    assert.equal(l.conviteDoApp(IP, 'sessao-a'), null, 'com o IDENTIDADE esgotado, a resposta ao convite segue');
+    for (let i = 1; i < 60; i++) assert.equal(l.conviteDoApp(IP, 'sessao-a'), null);
+    assert.ok(l.conviteDoApp(IP, 'sessao-a')! > 0, '61ª resposta da mesma sessão: 429');
+    // Mesma rede, outras pessoas: a sessão esgotada não gastou a cota da origem.
+    for (let i = 0; i < 240; i++) assert.equal(l.conviteDoApp(IP, `sessao-${i % 8}-b`), null, `resposta ${i} de outra pessoa no mesmo Wi-Fi`);
+    for (let i = 0; i < 10; i++) assert.ok(l.conviteDoApp(IP, 'sessao-a')! > 0);
+    assert.ok(l.conviteDoApp(IP, 'sessao-nova')! > 0, 'origem no teto de 300: sessão nova também espera');
+    assert.equal(l.conviteDoApp('177.10.20.31', 'sessao-nova'), null, 'outra origem segue');
+    const m = criarLimitador(() => 0) as unknown as ConviteApp;
+    for (let i = 0; i < 300; i++) assert.equal(m.conviteDoApp(IP, `x${i}`), null);
+    assert.ok(m.conviteDoApp(IP, 'y')! > 0);
+    assert.equal(m.verificar(IP, 'IDENTIDADE'), null, '300 respostas a convite não gastam o IDENTIDADE (cadastro e CPF)');
+    agora = 3_600_000;
+    assert.equal(l.conviteDoApp(IP, 'sessao-a'), null, 'janela seguinte libera');
+});
+
+test('respostas a convite do app: cookie inventado não cria chave além do teto da origem; sem origem, teto comum 10×', () => {
+    const l = criarLimitador(() => 0) as unknown as ConviteApp;
+    for (let i = 0; i < 1000; i++) l.conviteDoApp('177.10.20.30', `inventada-${i}`);
+    assert.ok(l.tamanho() <= 301, `uma origem cria no máximo 300 chaves de sessão (${l.tamanho()})`);
+    assert.equal(l.conviteDoApp('177.10.20.30', null) !== null, true, 'sem cookie válido conta só na origem, já esgotada');
+    const s = criarLimitador(() => 0) as unknown as ConviteApp;
+    for (let i = 0; i < 3000; i++) assert.equal(s.conviteDoApp(null, `s${i % 50}`), null);
+    assert.ok(s.conviteDoApp(null, 'outra')! > 0, 'sem origem: 3.000/h no total');
+    const p = criarLimitador(() => 0) as unknown as ConviteApp;
+    for (let i = 0; i < 60; i++) assert.equal(p.conviteDoApp(null, 'a'), null);
+    assert.ok(p.conviteDoApp(null, 'a')! > 0, 'sem origem: a sessão continua com 60/h');
+});
+
+test('rota de convite do app: admissão LEITURA antes de ler o corpo, "ver" sem outro limite, respostas no limite próprio e nunca IDENTIDADE', () => {
+    const fonte = readFileSync('app/equipe-app/api/convite/route.ts', 'utf8').replace(/\r\n/g, '\n');
+    assert.doesNotMatch(fonte, /IDENTIDADE'\)/);
+    assert.match(fonte, /verificarOrigem\(request\);\n    const admissao = await limitarPublico\(request, 'LEITURA'\);\n    if \(admissao\) return admissao;\n    const corpo = await lerCorpo\(request\);\n    const limite = \(corpo as \{ acao\?: unknown \} \| null\)\?\.acao === 'ver' \? null : limitarRespostaDoApp\(request\);\n    if \(limite\) return limite;/);
+    const entrada = readFileSync('app/equipe-app/api/entrada/route.ts', 'utf8');
+    assert.match(entrada, /=== 'ver' \? null : await limitarPublico\(request, 'IDENTIDADE'\)/, 'o cadastro e a entrada continuam no IDENTIDADE (CPF)');
+});

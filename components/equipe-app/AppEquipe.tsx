@@ -10,7 +10,7 @@ import { prepararSemInternet, trocarCodigo, trocarSegredo, useCodigo, useSegredo
 import { ContaExcluida } from './ExcluirConta';
 import { Historico } from './Historico';
 import { Atualizar, Icone, Topo } from './pecas';
-import { ResponderConvite } from './ResponderConvite';
+import { ResponderConvite, type FalhaFora } from './ResponderConvite';
 import { Agenda, Convites, Detalhe, Perfil } from './Telas';
 
 /**
@@ -44,6 +44,12 @@ const horaDe = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', min
 function textoSemLeitura(motivo: 'conexao' | 'servidor', lida: Date | null) {
   const agora = new Date(), dia = lida && lida.toDateString() !== agora.toDateString() ? `de ${lida.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}, ` : 'das ';
   return { motivo: motivo === 'conexao' ? 'Sem conexão.' : 'Não deu para atualizar.', hora: lida ? `Estes dados são ${dia}${horaDe(lida)}.` : '' };
+}
+
+/** Aviso de uma resposta que falhou depois de a pessoa sair do convite: o que não foi, de qual convite, o motivo e o que fazer. */
+const RESPOSTA: Record<FalhaFora['acao'], string> = { aceitar: 'seu aceite', recusar: 'sua recusa', sair: 'sua saída da lista de espera' };
+function textoDaFalha(c: ConviteDoApp, f: FalhaFora) {
+  return `Não deu para enviar ${RESPOSTA[f.acao]} do convite ${c.funcao}, ${c.buffet}, ${c.inicio.slice(8, 10)}/${c.inicio.slice(5, 7)}. ${f.mensagem} Abra o convite e tente de novo.`;
 }
 
 const noDetalhe = (estado: unknown) => (estado as { detalheEquipe?: boolean } | null)?.detalheEquipe === true;
@@ -133,7 +139,11 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   const detalheId = aberto?.id;
   useEffect(() => { if (!detalheId && noDetalhe(window.history.state)) window.history.back(); }, [detalheId]);
   useEffect(() => { const f = (ev: PopStateEvent) => { if (noDetalhe(ev.state)) window.history.back(); else setAbertoId(null); }; window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
-  const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setRespondidos([]); setEnviandoDe(null); setAbertoId(c.id); };
+  // Respostas que falharam depois de a pessoa sair do convite (rede, limite de pedidos): ficam avisadas em qualquer tela até ela tocar
+  // "Entendi" ou abrir o convite de novo. O aviso não troca a tela nem tira o foco.
+  const [falhas, setFalhas] = useState<{ id: string; texto: string }[]>([]);
+  const aoFalharFora = (c: ConviteDoApp, f: FalhaFora) => setFalhas(xs => [...xs.filter(x => x.id !== c.id), { id: c.id, texto: textoDaFalha(c, f) }]);
+  const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setRespondidos([]); setEnviandoDe(null); setFalhas(xs => xs.filter(x => x.id !== c.id)); setAbertoId(c.id); };
   /** Respondeu: guarda o convite como estava na tela e relê, para a lista, a agenda e a contagem do menu mudarem. */
   const aoResponder = (c: ConviteDoApp) => { setRespondidos(xs => [...xs.filter(x => x.id !== c.id), c]); void abrir('reler'); };
   const chave = tela.t + (codigo ?? '') + aba + (aberto?.id ?? ''), primeira = useRef(true);
@@ -177,12 +187,13 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   else { const acao = <Atualizar lendo={atualizando} lidoAs={lidoAs} aoTocar={() => void atualizarAgora()} />, n = tela.d.convites.length, k = tela.d.convites.filter(c => c.cheia).length; conteudo = <>
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} respondido={respondidos.some(x => x.id === aberto.id)}
       naEspera={tela.d.espera.some(x => x.id === aberto.id)} resposta={'prazo' in aberto && <ResponderConvite key={aberto.id} ofertaId={aberto.id} aoResponder={() => aoResponder(aberto)} aoPerderAcesso={perdeuAcesso}
-        aoEnviar={(sim: boolean) => setEnviandoDe(x => sim ? aberto : x?.id === aberto.id ? null : x)} />} />
+        aoEnviar={(sim: boolean) => setEnviandoDe(x => sim ? aberto : x?.id === aberto.id ? null : x)} aoFalharFora={(f: FalhaFora) => aoFalharFora(aberto, f)} />} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} acao={acao} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} acao={acao} />
         : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} voltas={voltas} />
         : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }}
           aoExcluir={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'excluida' }); }} />}
-    <div className={e.rodape}><div role="status">{aviso && <p className={e.semLeitura}>{aviso.motivo} {aba === 'historico' && !aberto ? 'O que aparece aqui pode ter mudado.' : aviso.hora}</p>}</div>
+    <div className={e.rodape}><div role="alert">{falhas.map(f => <div key={f.id} className={e.falhaFora}><p>{f.texto}</p>
+      <button type="button" className={e.discreto} onClick={() => setFalhas(xs => xs.filter(x => x.id !== f.id))}>Entendi</button></div>)}</div><div role="status">{aviso && <p className={e.semLeitura}>{aviso.motivo} {aba === 'historico' && !aberto ? 'O que aparece aqui pode ter mudado.' : aviso.hora}</p>}</div>
     <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.filter(([id]) => id !== 'historico' || tela.d.comHistorico).map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); setLidoAs(''); }}><Icone nome={icone} />{nome}{id === 'convites' && n > 0 && <span className={e.contagem}><span aria-hidden="true">{n}</span><span className={e.soLeitor}>, {n} para responder{k > 0 && (k === 1 ? ', 1 leva à lista de espera' : `, ${k} levam à lista de espera`)}</span></span>}{id === 'convites' && k > 0 && <span className={e.menuNota} aria-hidden="true">{k} com espera</span>}</button>)}</nav></div>
     <p className={e.soLeitor} role="status">{n > 0 ? `${n === 1 ? '1 convite' : n + ' convites'} para responder.` : ''}</p>
   </>; }

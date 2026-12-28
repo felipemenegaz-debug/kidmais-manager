@@ -642,6 +642,27 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     // O link da Bia, depois da recusa pelo app, mostra a recusa.
     assert.equal((await publico({ acao: "ver", segredo: oBia.segredo })).situacao, "RECUSADA");
 
+    // Teste de staging de 28/12/2026 (P2): a rota de convite gastava o limite de identidade (o do CPF) até ao só abrir o convite.
+    // Pela rota inteira, sem origem confiável: abrir não tem outro limite além da admissão; responder conta 60/h por sessão; e o
+    // limite de identidade da mesma origem fica intacto para o cadastro e a entrada.
+    {
+      process.env.ADMIN_AUTH_ORIGIN = "http://localhost:3999";
+      const { POST } = usar<{ POST(r: unknown, c?: unknown): Promise<Response> }>("app/equipe-app/api/convite/route.ts"), { NextRequest } = exigirCjs("next/server") as typeof import("next/server");
+      const { COOKIE_APP } = usar<{ COOKIE_APP: string }>("lib/equipe-app/segredo.ts"), lim = usar<{ limitarPublico(r: unknown, k: string): Promise<Response | null> }>("lib/http/limite-publico.ts");
+      const pedido = (corpo: R, token: string) => new NextRequest("http://localhost:3999/equipe-app/api/convite", { method: "POST", body: JSON.stringify(corpo),
+        headers: { origin: "http://localhost:3999", "content-type": "application/json", cookie: `${COOKIE_APP}=${token}` } });
+      const status = async (corpo: R, token: string) => (await POST(pedido(corpo, token), {})).status;
+      const contar = async (n: number, corpo: () => R, token: string) => { const r: Record<number, number> = {}; for (let k = 0; k < n; k += 1) { const s = await status(corpo(), token); r[s] = (r[s] ?? 0) + 1; } return r; };
+      assert.deepEqual(await contar(250, () => ({ acao: "ver", ofertaId: oBia.ofertaId }), tokenBia), { 200: 250 }, "abrir o convite 250 vezes não esbarra no limite de identidade (200/h sem origem)");
+      const fora = await contar(60, () => ({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }), tokenBia);
+      assert.equal(fora[429], undefined, "60 respostas da mesma sessão passam pelo limite");
+      assert.equal(await status({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }, tokenBia), 429, "a 61ª da mesma sessão espera");
+      assert.equal(await status({ acao: "ver", ofertaId: oBia.ofertaId }, tokenBia), 200, "abrir segue livre com a sessão no limite");
+      assert.notEqual(await status({ acao: "recusar", ofertaId: randomUUID(), termos: "0".repeat(64) }, tokenAna), 429, "outra sessão na mesma rede segue");
+      const identidade: Array<Response | null> = []; for (let k = 0; k < 201; k += 1) identidade.push(await lim.limitarPublico(pedido({}, tokenAna), "IDENTIDADE"));
+      assert.deepEqual([identidade.slice(0, 200).every((x) => x === null), identidade[200]?.status], [true, 429], "o limite de identidade (cadastro e entrada) continua inteiro, e continua valendo");
+    }
+
     // A Bia pelo app na chamada da noite: também não entra na espera. Na lista, o convite fica para responder sem a promessa de
     // espera (r2 a r6 do Astra, P3), mesmo com as vagas da noite cheias para os adultos.
     const listaDo = async (token: string) => (await naTela(c1, () => leitura.consultarApp(token))).dados;

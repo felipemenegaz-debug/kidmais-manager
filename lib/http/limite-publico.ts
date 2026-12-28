@@ -11,6 +11,7 @@ import { CAPACIDADE_EMPRESAS_CONFIRMADAS, idDaEmpresaPublica, type CarregarEmpre
  *   LEITURA → catálogo, pacotes, adicionais, agenda e cotação: 120 por minuto por origem.
  *   PEDIDO  → envio do fechamento: 10 por hora por origem e 60 por hora por endereço de empresa.
  *   IDENTIDADE → consulta de CPF, envio e recuperação de código: 20 por hora por origem (contra enumeração).
+ *   Respostas a convite pelo app do freelancer: limite próprio (CONVITE_APP), fora do IDENTIDADE (teste de staging de 28/12/2026).
  *
  * Janela fixa em memória, por instância (o web roda com 1 instância; com mais, cada uma conta a sua parte).
  * Sem escrita em banco por pedido. Origem = penúltimo X-Forwarded-For no Render, conferido (lib/acessos/http.ts).
@@ -41,6 +42,15 @@ export const INGESTAO = {
   porOrigem: { limite: 60, janelaMs: 60_000 },
   porOrigemECampanha: { limite: 20, janelaMs: 60_000 },
   porCampanha: { limite: 300, janelaMs: 60_000 },
+} satisfies Record<string, Regra>;
+/**
+ * Respostas a convite pelo app do freelancer (aceitar, recusar, sair da espera), por hora: 60 por sessão do app e 300 por origem
+ * (o Wi-Fi do buffet é um IP só para a equipe toda); sem origem confiável, um teto comum 10× maior. Abrir o convite ("ver") não conta
+ * aqui. Não é consulta de identidade: a sessão já existe e o servidor confere o convite contra ela, por isso fica fora do IDENTIDADE.
+ */
+export const CONVITE_APP = {
+  porSessao: { limite: 60, janelaMs: 3_600_000 },
+  porOrigem: { limite: 300, janelaMs: 3_600_000 },
 } satisfies Record<string, Regra>;
 /** Protocolos do botão de WhatsApp do site (162), por hora: 20 por origem e site; sem origem, 200 por site. */
 const PROTOCOLO: Regra = { limite: 20, janelaMs: 3_600_000 };
@@ -78,6 +88,7 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
   const ingestao = new Map<string, Balde>();
   const protocolos = new Map<string, Balde>();
   const cadastros = new Map<string, Balde>();
+  const convites = new Map<string, Balde>();
   /** Recusa uma chave NOVA quando o mapa está cheio mesmo depois de tirar os vencidos (fail-closed sob ataque). */
   function semEspaco<T>(mapa: Map<string, T>, maximo: number, venceu: (v: T) => boolean) {
     if (mapa.size < maximo) return false;
@@ -147,7 +158,26 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       if (!cadastros.has(chave) && semEspaco(cadastros, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(REGRAS.IDENTIDADE.janelaMs / 1000);
       return contar(cadastros, chave, { ...REGRAS.IDENTIDADE, limite: REGRAS.IDENTIDADE.limite * SEM_ORIGEM_FATOR }, t);
     },
-    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size,
+    /**
+     * Resposta a convite pelo app, em mapa próprio. `sessao` é o hash do cookie (formato já conferido), ou null. Ordem: a sessão
+     * esgotada para antes de gastar a cota da origem (uma pessoa não fecha o Wi-Fi dos outros); a chave da sessão só é criada depois
+     * de a origem aceitar, então cookies inventados não enchem o mapa além do teto da origem.
+     */
+    conviteDoApp(ip: string | null, sessao: string | null): number | null {
+      const t = agora(), origem = redeDaOrigem(ip), chaveSessao = sessao ? `sessao:${sessao}` : null;
+      const daSessao = chaveSessao ? convites.get(chaveSessao) : undefined;
+      if (daSessao && !vencido(daSessao, t) && daSessao.usados >= CONVITE_APP.porSessao.limite)
+        return Math.max(1, Math.ceil((daSessao.inicio + daSessao.janelaMs - t) / 1000));
+      const contarConvite = (chave: string, regra: Regra) => {
+        if (!convites.has(chave) && semEspaco(convites, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(regra.janelaMs / 1000);
+        return contar(convites, chave, regra, t);
+      };
+      const daOrigem = origem ? contarConvite(`ip:${origem}`, CONVITE_APP.porOrigem)
+        : contarConvite('sem-origem', { ...CONVITE_APP.porOrigem, limite: CONVITE_APP.porOrigem.limite * SEM_ORIGEM_FATOR });
+      if (daOrigem !== null) return daOrigem;
+      return chaveSessao ? contarConvite(chaveSessao, CONVITE_APP.porSessao) : null;
+    },
+    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size + convites.size,
   };
 }
 
@@ -202,6 +232,12 @@ export async function limitarConsultaSemOrigem(request: { headers: { get(nome: s
 /** Envio do pedido de cadastro do freelancer: por origem e por buffet (id obtido no servidor), sem gastar a cota de pedidos de festa do mesmo buffet. */
 export function limitarPedidoDeCadastro(request: { headers: { get(nome: string): string | null } }, empresaId: string) {
   const espera = limitador.cadastroDeEquipe(ipDaRequisicao(request), empresaId);
+  return espera === null ? null : respostaDoLimite(espera);
+}
+
+/** Resposta a convite pelo app do freelancer (aceitar, recusar, sair): por sessão e por origem, sem gastar o IDENTIDADE. `sessao` = hash do cookie ou null. */
+export function limitarRespostaDeConvite(request: { headers: { get(nome: string): string | null } }, sessao: string | null) {
+  const espera = limitador.conviteDoApp(ipDaRequisicao(request), sessao);
   return espera === null ? null : respostaDoLimite(espera);
 }
 

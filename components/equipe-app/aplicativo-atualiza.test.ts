@@ -282,3 +282,22 @@ test('resposta atrasada do primeiro convite depois de o segundo já ter resultad
   assert.ok(d, 'a resposta atrasada de c1 não fecha o detalhe de c2'); assert.equal((d!.props.f as { id: string }).id, 'c2'); assert.equal(d!.props.respondido, true);
   a = await m.passar(60_000); assert.ok(elementos(a).find(n => n.type === m.Detalhe), 'nem a releitura do minuto');
 });
+
+// Teste de staging de 28/12/2026 (P2): a recusa enviada em segundo plano falhou e ninguém soube. Avisa com o nome do convite, sem fechar a tela aberta depois.
+test('resposta que falhou depois de sair do convite: aviso com o nome dele, sem trocar a tela aberta', async (t) => {
+  const m = await montar(t as never, dados([convite('c1'), { ...convite('c2'), funcao: 'Recepção' }])); let a = await m.pintar();
+  const abrir = async (id: string) => { const c = (elementos(a).find(n => n.type === m.Convites)!.props.d as { convites: { id: string }[] }).convites.find(x => x.id === id);
+    (elementos(a).find(n => n.type === m.Convites)!.props.abrir as (c: unknown) => void)(c); a = await m.pintar(); return elementos(a).find(n => n.type === m.Detalhe)!; };
+  const alerta = () => elementos(a).find(n => n.type === 'div' && n.props.role === 'alert' && n.props.className === undefined)!;
+  let d = await abrir('c1'); const falhar = (d.props.resposta as Elemento).props.aoFalharFora as (f: unknown) => void;
+  (d.props.voltar as () => void)(); a = await m.pintar(); d = await abrir('c2');
+  falhar({ acao: 'recusar', mensagem: 'Muitas tentativas em pouco tempo. Aguarde um pouco e tente novamente.' }); a = await m.pintar();
+  assert.equal(texto(alerta()), 'Não deu para enviar sua recusa do convite Monitor, Buffet Teste, 02/01. Muitas tentativas em pouco tempo. Aguarde um pouco e tente novamente. Abra o convite e tente de novo.Entendi');
+  d = elementos(a).find(n => n.type === m.Detalhe)!; assert.equal((d.props.f as { id: string }).id, 'c2', 'a tela aberta depois continua');
+  (achar(alerta(), 'button', 'Entendi').props.onClick as () => void)(); a = await m.pintar();
+  assert.equal(texto(alerta()), '', 'Entendi tira o aviso');
+  falhar({ acao: 'aceitar', mensagem: 'Falha de conexão. Tente novamente.' }); a = await m.pintar();
+  assert.match(texto(alerta()), /^Não deu para enviar seu aceite do convite Monitor/);
+  (d.props.voltar as () => void)(); a = await m.pintar(); assert.match(texto(alerta()), /seu aceite/, 'continua na lista');
+  await abrir('c1'); assert.equal(texto(alerta()), '', 'abrir o convite de novo tira o aviso');
+});

@@ -12,7 +12,10 @@ import e from './AppEquipe.module.css';
  * - 400 e 404: o convite saiu (outra resposta, prazo, mudança do buffet).
  * O resultado fica na tela até a pessoa voltar; o aplicativo só relê a lista depois disso.
  * `aoEnviar`: avisa o aplicativo de que uma resposta está a caminho, para uma releitura que termine antes dela não fechar o detalhe.
+ * `aoFalharFora`: a resposta falhou (limite de pedidos, rede, servidor) depois de a pessoa sair desta tela; o aplicativo avisa na
+ * tela que estiver aberta, sem trocar de tela (teste de staging de 28/12/2026: a recusa com 429 se perdia sem aviso).
  */
+export type FalhaFora = { acao: 'aceitar' | 'recusar' | 'sair'; mensagem: string };
 
 type Aberta = { situacao: 'ABERTA'; termos: string; chamada?: boolean; cheia?: boolean; reaberto?: boolean; menorNoturno?: true; aviso?: string };
 type Espera = { situacao: 'ESPERA'; mensagem: string; termos: string };
@@ -39,7 +42,7 @@ function anuncio(s: Estado) {
 /** Tempo em que "Sim, …" ignora o toque logo depois de abrir a confirmação: um toque duplo em "Não posso" não confirma sozinho. */
 export const PAUSA_CONFIRMAR_MS = 400;
 
-export function ResponderConvite({ ofertaId, aoResponder, aoPerderAcesso, aoEnviar }: { ofertaId: string; aoResponder: () => void; aoPerderAcesso: () => void; aoEnviar?: (enviando: boolean) => void }) {
+export function ResponderConvite({ ofertaId, aoResponder, aoPerderAcesso, aoEnviar, aoFalharFora }: { ofertaId: string; aoResponder: () => void; aoPerderAcesso: () => void; aoEnviar?: (enviando: boolean) => void; aoFalharFora?: (falha: FalhaFora) => void }) {
   const [s, setS] = useState<Estado>({ t: 'lendo' }), [enviando, setEnviando] = useState(false), [erro, setErro] = useState(''), [confirmar, setConfirmar] = useState(false);
   const titulo = useRef<HTMLHeadingElement>(null), pergunta = useRef<HTMLParagraphElement>(null), vez = useRef(0), abriuEm = useRef(0);
   const abriu = useRef<HTMLButtonElement>(null), voltou = useRef(false);
@@ -48,7 +51,7 @@ export function ResponderConvite({ ofertaId, aoResponder, aoPerderAcesso, aoEnvi
   async function pedir(acao: 'ver' | 'aceitar' | 'recusar') {
     const termos = s.t === 'resposta' && (s.r.situacao === 'ABERTA' || s.r.situacao === 'ESPERA') ? s.r.termos : null;
     if (acao !== 'ver' && (!termos || enviando)) return;
-    const n = ++vez.current;
+    const n = ++vez.current, tipo = acao === 'recusar' && s.t === 'resposta' && s.r.situacao === 'ESPERA' ? 'sair' : acao;
     if (acao === 'ver') setS({ t: 'lendo' }); else { setEnviando(true); aoEnviar?.(true); }
     setErro('');
     const r = await postarPublico<RespostaConvite>(URL_CONVITE, acao === 'ver' ? { acao, ofertaId } : { acao, ofertaId, termos });
@@ -57,7 +60,14 @@ export function ResponderConvite({ ofertaId, aoResponder, aoPerderAcesso, aoEnvi
     const decidido = r.ok ? acao !== 'ver' || (r.data.situacao !== 'ABERTA' && r.data.situacao !== 'ESPERA') : r.status === 400 || r.status === 404;
     if (decidido) aoResponder();
     if (acao !== 'ver') aoEnviar?.(false);
-    if (n !== vez.current) return;
+    if (n !== vez.current) {
+      // A pessoa saiu desta tela antes da resposta: a falha de um envio não pode sumir. O aplicativo avisa onde ela estiver.
+      if (tipo !== 'ver' && !r.ok && !decidido) {
+        if (r.status === 401) aoPerderAcesso();
+        aoFalharFora?.({ acao: tipo, mensagem: r.erro });
+      }
+      return;
+    }
     setEnviando(false);
     if (r.ok) { setS({ t: 'resposta', r: r.data }); setConfirmar(false); return; }
     if (r.status === 503) return setS({ t: 'pelo-link' });
