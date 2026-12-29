@@ -17,18 +17,14 @@ import {
   statusDataPacote,
   statusLabel,
 } from "@/lib/agenda/disponibilidade";
-import {
-  avisoDescontoDoPacote,
-  descontoEfetivo,
-  pacoteTemDescontoDiaUtil,
-} from "@/lib/comercial/descontos";
+import { descontoDoDia } from "@/components/disponibilidade/desconto-tela";
+import { DescontosDoDia, linhasDoDia, type PixAvista } from "./DescontosDoDia";
 import type { BloqueioAgendaRecord } from "@/lib/disponibilidade/repositories";
 import type { UnidadeAgendaGestao } from "@/lib/disponibilidade/unidades-agenda";
 import type {
   DisponibilidadeDataPublica,
   PeriodoDisponibilidadePublica,
 } from "@/lib/disponibilidade/services/models";
-import { textoPercentual } from "@/lib/comercial/descontos-dia";
 import { campoPromocoes } from "@/lib/comercial/promocoes-pacote";
 import DescontoDaData from "./DescontoDaData";
 import styles from "./AdminDisponibilidade.module.css";
@@ -85,6 +81,8 @@ type AdminPayload = DisponibilidadeConfig & {
   unidadeId?: string | null;
   /** D1 P2: no regime de várias unidades, o nome da principal; fora dele, null. */
   regime?: { principalNome: string } | null;
+  /** Desconto do Pix à vista que a cotação cobra. */
+  pixAvista?: PixAvista;
 };
 
 function chaveConsulta({ ano, mes, unidadeId }: { ano: number; mes: number; unidadeId: string }) {
@@ -109,6 +107,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
   const [operacionalPorData, setOperacionalPorData] = useState<
     Record<string, DisponibilidadeDataPublica>
   >({});
+  const [pixAvista, setPixAvista] = useState<PixAvista | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [selecionada, setSelecionada] = useState("");
   const [motivo, setMotivo] = useState("");
@@ -234,6 +233,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
         ...(admin.descontosEmpresa ? { descontosEmpresa: admin.descontosEmpresa } : {}),
         ...campoPromocoes(admin.promocoes),
       } satisfies DisponibilidadeConfig,
+      pixAvista: admin.pixAvista ?? null,
       bloqueios: admin.bloqueios ?? [],
       operacionalPorData: Object.fromEntries(
         dias.map((item) => [item.data, item]),
@@ -259,6 +259,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
       const dados = await buscarDadosMes(alvo.ano, alvo.mes, alvo.unidadeId);
       if (!vigente()) return;
       setConfig(dados.config);
+      setPixAvista(dados.pixAvista);
       setPreReservas(dados.preReservas);
       setBloqueios(dados.bloqueios);
       setOperacionalPorData(dados.operacionalPorData);
@@ -283,6 +284,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
     } catch {
       if (!vigente()) return;
       setConfig(CONFIG_SEM_RESPOSTA);
+      setPixAvista(null);
       setPreReservas(null);
       setBloqueios([]);
       setOperacionalPorData({});
@@ -456,13 +458,6 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
     ? bloqueiosDoTurno(selecionada)
     : [];
 
-  const descontoSelecionado = selecionada && !semPacotes
-    ? descontoEfetivo(config, pacote, selecionada, horario, true, idHorario)
-    : null;
-
-  // Selo da legenda: com regras da empresa, o percentual delas (null = este pacote não tem desconto por dia).
-  const avisoDia = config.descontosEmpresa ? avisoDescontoDoPacote(config, pacote, true, hojeIso) : null;
-
   // Horários configurados da data selecionada (ou, sem data, os da agenda carregada).
   const periodosDaData = selecionada && operacionalPorData[selecionada]
     ? operacionalPorData[selecionada].periodos
@@ -591,10 +586,11 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
               <span><i className={`${styles.ponto} ${styles.pontoConsulta}`} />Consulta</span>
               <span><i className={`${styles.ponto} ${styles.pontoExcecao}`} />Exceção</span>
               <span><i className={`${styles.ponto} ${styles.pontoIndisponivel}`} />Indisponível</span>
-              {!semPacotes && (config.descontosEmpresa
-                ? avisoDia && <span className={styles.orange}>{avisoDia.selo.startsWith("-") ? `${avisoDia.selo} por dia da semana` : "Desconto por dia da semana"}</span>
-                : pacoteTemDescontoDiaUtil(pacote) && <span className={styles.orange}>-15% Dia útil</span>)}
             </div>
+            {!semPacotes && <p className={styles.legendaDesconto}>
+              O selo de cada dia é o mesmo que o cliente vê: o maior desconto entre todos os pacotes. Toque no dia para ver
+              cada pacote.
+            </p>}
 
             <div className={styles.week}>
               {DIAS.map((d) => <span key={d}>{d}</span>)}
@@ -627,15 +623,10 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                       }
                     : comercial;
 
-                const desconto =
-                  !semDados && !semPacotes && info.status !== "indisponivel"
-                    ? descontoEfetivo(config, pacote, data, horario, true, idHorario)
-                    : {
-                        ativo: false,
-                        percentual: 0,
-                        origem: "nenhum" as const,
-                        titulo: "",
-                      };
+                // O MESMO selo da agenda do cliente: qualquer pacote e qualquer horário livre, não só os escolhidos acima.
+                const mostraDesconto = !semDados && !semPacotes && !passado;
+                const desconto = mostraDesconto ? descontoDoDia(config.descontosEmpresa, operacionalPorData[data], config.promocoes) : null;
+                const linhas = mostraDesconto && operacionalPorData[data]!.periodos.some((p) => p.status === "DISPONIVEL") ? linhasDoDia(desconto, pixAvista) : [];
 
                 const cls = semDados
                   ? styles.loadingDay
@@ -665,10 +656,13 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                   >
                     <div className={styles.dayTop}>
                       <span>{i + 1}</span>
-                      {desconto.ativo && (
-                        <em>-{textoPercentual(desconto.percentual * 100)}%</em>
-                      )}
+                      {desconto && <em>{desconto.selo}</em>}
                     </div>
+                    {linhas.length > 0 && (
+                      <span className={styles.partesDia}>
+                        {linhas.map((l) => <span key={l.rotulo} className={l.total ? styles.partesTotal : undefined}><span>{l.rotulo}</span> <b>{l.valor}</b></span>)}
+                      </span>
+                    )}
                     {semDados
                       ? <small>…</small>
                       : !passado && (
@@ -931,27 +925,9 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                 </div>
                 )}
 
-                {descontoSelecionado?.ativo && (
-                  <div className={styles.discountAdminNotice}>
-                    <strong>
-                      {textoPercentual(descontoSelecionado.percentual * 100)}% de
-                      desconto nesta data
-                    </strong>
-                    <span>
-                      {descontoSelecionado.titulo}
-                      {descontoSelecionado.origem === "promocao"
-                        ? " • promoção"
-                        : descontoSelecionado.comPromocao
-                          ? " • desconto do dia + promoção"
-                          : descontoSelecionado.origem === "personalizado"
-                            ? " • desconto desta data"
-                            : descontoSelecionado.origem === "empresa"
-                              ? " • desconto por dia da semana"
-                              : descontoSelecionado.origem === "dia_util"
-                                ? " • regra automática de segunda a quinta"
-                                : ""}
-                    </span>
-                  </div>
+                {!semPacotes && config.descontosEmpresa && periodoEmFoco && selecionada >= hojeIso && operacionalPorData[selecionada]?.periodos.some((p) => p.configuracaoId === idHorario) && (
+                  <DescontosDoDia data={selecionada} configuracaoId={idHorario} horarioNome={rotuloPeriodo(periodoEmFoco)} pacoteId={pacote}
+                    pacotes={opcoesPacote} descontos={config.descontosEmpresa} promocoes={config.promocoes} pix={pixAvista} />
                 )}
 
                 {!semPacotes && config.descontosEmpresa && periodoEmFoco && periodosDaData.some((p) => p.configuracaoId === idHorario) && selecionada >= hojeIso && (

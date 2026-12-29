@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { avisoDescontoAgenda, descontoDoDia, promocoesNaLegenda } from "./desconto-tela.ts";
+import { avisoDescontoAgenda, descontoDoDia, descontoDoPacote, promocoesNaLegenda } from "./desconto-tela.ts";
+import { calcularCondicaoComercial, descontoTotalComPix } from "../../lib/comercial/condicao-pagamento.ts";
 import type { PromocoesPublicas } from "../../lib/comercial/promocoes-pacote.ts";
 import type { RegraDescontoDiaPublica } from "../../lib/comercial/descontos-dia.ts";
 import type { DisponibilidadeDataPublica } from "../../lib/disponibilidade/services/models.ts";
@@ -140,4 +141,34 @@ test("Kidmais: Pocket sem regra só vira 'até' quando o horário o vende; promo
   assert.equal(descontoDoDia(mapa, soCompleta)?.selo, "-15%");
   assert.equal(descontoDoDia(mapa, comPocket, natal)?.selo, "até 25%");
   assert.equal(descontoDoDia(mapa, soCompleta, natal)?.selo, "-25%");
+});
+
+// 28/12/2026: a Agenda do buffet mostra o mesmo selo do cliente e separa de onde vem cada parte.
+const marina = (percentual: number): PromocoesPublicas => ({ hoje: "2026-12-28", lista: [{ id: "m", nome: "Negociação Marina", inicio: "2027-01-14", fim: "2027-01-14", percentual, dias: [], base: "festa" }] });
+
+test("partes: dia da semana e promoção somam o selo, mesmo com pacotes sem regra", () => {
+  const r = descontoDoDia({ pocket: [], essencial: kidmais }, dia("2027-01-14", [{}]), marina(5));
+  assert.equal(r?.selo, "até 20%");
+  assert.deepEqual(r?.partes, { dia: 15, data: 0, promocao: 5, limitado: false });
+  assert.deepEqual(descontoDoPacote([], "2027-01-14", "cfg0", marina(5).lista[0]!).partes, { dia: 0, data: 0, promocao: 5, limitado: false });
+});
+
+test("partes: desconto da data vale sozinho; o teto corta a promoção", () => {
+  const especial = [...kidmais, regra(4, 20, { especial: true, configuracaoId: "cfg0", vigenciaInicio: "2027-01-14", vigenciaFim: "2027-01-14", prioridade: 1 })];
+  const r = descontoDoDia({ essencial: especial }, dia("2027-01-14", [{}]), marina(5));
+  assert.equal(r?.selo, "-20%");
+  assert.deepEqual(r?.partes, { dia: 0, data: 20, promocao: 0, limitado: false });
+  const empate = descontoDoDia({ completa: kidmais, essencial: especial }, dia("2027-01-14", [{}]), marina(5));
+  assert.deepEqual(empate?.partes, { dia: 0, data: 20, promocao: 0, limitado: false }, "no empate, vale mostrar o da data");
+  assert.deepEqual(descontoDoPacote(kidmais, "2027-01-14", "cfg0", marina(45).lista[0]!).partes, { dia: 15, data: 0, promocao: 35, limitado: true });
+});
+
+test("total com Pix à vista: a mesma conta do valor cobrado, somando ou em cascata", () => {
+  for (const pacote of [0, 15, 20, 45, 60]) for (const pix of [0, 5, 10]) for (const soma of [false, true]) {
+    const desconto = pacote * 100;
+    const v = calcularCondicaoComercial(10000 - desconto, "PIX_AVISTA", pix, soma ? { valorPacoteBase: 10000, valorDescontoPacote: desconto, valorAdicionais: 0 } : null);
+    assert.equal(descontoTotalComPix(pacote, pix, soma), Math.round(10000 - v.valorFinalContrato) / 100, `${pacote}+${pix} soma=${soma}`);
+  }
+  assert.equal(descontoTotalComPix(20, 10, true), 30);
+  assert.equal(descontoTotalComPix(20, 10, false), 28);
 });

@@ -41,6 +41,7 @@ import { extrasDaDona, pacotesDaAgendaDaEmpresa } from "@/lib/comercial/disponib
 import { pertencimentoComprovado } from "@/lib/agenda/ocupantes-do-dia";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
+import { formaSomaDia, lerRegrasPagamento, REGRAS_LEGADAS } from "@/lib/comercial/regras-pagamento";
 import { descontosDaDonaNoPainel } from "@/lib/comercial/descontos-dia";
 import {
   bloqueioLegadoSemDono,
@@ -299,6 +300,8 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
   const descontosEmpresa = regrasDia ? (configuracaoComercial ? descontosDaDonaNoPainel(regrasDia) : regrasDia) : null;
   // Fase 2 (154): as promoções de pacote, como em /api/disponibilidade, para o painel somar ao desconto do dia.
   const promocoes = await promocoesPublicasDaEmpresa(tx, empresaComprovada);
+  // 28/12/2026: o desconto do Pix à vista que o servidor cobra (sem a 077, o legado), para o total de cada dia.
+  const pagamento = await lerRegrasPagamento(tx, empresaComprovada) ?? REGRAS_LEGADAS;
 
   return {
     agendaPorEscopo: porEscopo,
@@ -320,6 +323,7 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
     telaDoCliente: configuracaoComercial ? telaDoClienteGlobal(process.env) : await telaDoClienteDaEmpresa(tx, empresaComprovada, codigo),
     bloqueios,
     ...(promocoes ? { promocoes } : {}),
+    pixAvista: { percentual: pagamento.pixAvistaPercentual, somaDia: formaSomaDia(pagamento, "PIX_AVISTA") },
   };
 }
 

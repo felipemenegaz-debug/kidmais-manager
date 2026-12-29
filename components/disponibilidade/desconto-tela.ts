@@ -19,6 +19,17 @@ import type { DisponibilidadeDataPublica, PeriodoDisponibilidadePublica } from "
 import { PACOTES_CONTRATAVEIS_V1 } from "../../lib/comercial/pacotes-v1.ts";
 import { descricaoPromocao, promocaoDoDia, somarDescontos, type PromocaoPacotePublica, type PromocoesPublicas } from "../../lib/comercial/promocoes-pacote.ts";
 
+/** De onde vem o desconto do pacote, em pontos já aplicados: a soma das partes é sempre `pontos`. */
+export type PartesDoDesconto = {
+  /** Regra do dia da semana. */
+  dia: number;
+  /** Desconto colocado só naquela data (Agenda); vale sozinho. */
+  data: number;
+  promocao: number;
+  /** true quando o teto cortou parte da promoção. */
+  limitado: boolean;
+};
+
 export type DescontoDoDia = {
   /** Maior percentual do dia, em pontos (15 = 15%). */
   pontos: number;
@@ -34,7 +45,24 @@ export type DescontoDoDia = {
   promocao: PromocaoPacotePublica | null;
   /** Uma linha por origem para o painel: "15% de segunda a quinta", "Natal Kids: 10% para festas de 01/12 a 31/12". */
   origens: string[];
+  /** Composição do maior desconto (Agenda do buffet, 28/12/2026). */
+  partes: PartesDoDesconto;
 };
+
+/** Desconto de um pacote numa data e horário, separado por origem: a mesma conta do selo e da cotação. */
+export function descontoDoPacote(lista: DescontosEmpresaPublicos[string], data: string, configuracaoId: string | null | undefined,
+  promocao: PromocaoPacotePublica | null): { pontos: number; titulo: string | null; somaPromocao: boolean; partes: PartesDoDesconto } {
+  const regra = regraDoDia(lista, data, configuracaoId);
+  const doDia = regra ? Math.max(0, Math.min(100, regra.percentual)) : 0;
+  // Desconto de uma data: já é o total do pacote, a promoção não soma.
+  const somaPromocao = promocao !== null && !regra?.especial;
+  const pontos = somaPromocao ? somarDescontos(doDia, promocao!.percentual) : doDia;
+  const daPromocao = Math.round((pontos - doDia) * 100) / 100;
+  return { pontos, titulo: doDia > 0 ? regra?.titulo ?? null : null, somaPromocao, partes: {
+    dia: regra?.especial ? 0 : doDia, data: regra?.especial ? doDia : 0, promocao: daPromocao,
+    limitado: somaPromocao && daPromocao < promocao!.percentual,
+  } };
+}
 
 /** Código do pacote da chave do mapa: na dona os sete V1 vêm pelo id da tela ("pocket"), os demais já pelo código. */
 const CODIGO_POR_ID_V1 = new Map<string, string>(PACOTES_CONTRATAVEIS_V1.map(({ id, codigo }) => [id, codigo]));
@@ -60,19 +88,14 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
   const listas: [string | null, DescontosEmpresaPublicos[string]][] = regras && Object.keys(regras).length ? Object.entries(regras) : promocao ? [[null, []]] : [];
   if (!livres.length || !listas.length) return null;
 
-  const achados: { pontos: number; titulo: string | null; somaPromocao: boolean }[] = [];
+  const achados: ReturnType<typeof descontoDoPacote>[] = [];
   for (const periodo of livres) {
     const vende = vendeNoPeriodo(periodo);
     // Pacote que o período não vende (convidados, salão) não conta: nem o desconto dele, nem a falta dele. Se nenhuma
     // chave do mapa for vendável (mapa e oferta divergentes), conta tudo, para a promoção não sumir do período.
     const doPeriodo = listas.filter(([chave]) => chave === null || vende(chave));
     for (const [, lista] of doPeriodo.length ? doPeriodo : listas) {
-      const regra = regraDoDia(lista, dia.data, periodo.configuracaoId);
-      const doDia = regra ? Math.max(0, Math.min(100, regra.percentual)) : 0;
-      // Desconto de uma data: já é o total do pacote, a promoção não soma.
-      const somaPromocao = promocao !== null && !regra?.especial;
-      const pontos = somaPromocao ? somarDescontos(doDia, promocao!.percentual) : doDia;
-      achados.push({ pontos, titulo: doDia > 0 ? regra?.titulo ?? null : null, somaPromocao });
+      achados.push(descontoDoPacote(lista, dia.data, periodo.configuracaoId, promocao));
     }
   }
 
@@ -91,6 +114,8 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
     regra: titulos.length === 1 ? titulos[0]! : null,
     promocao: promocaoNoDia,
     origens: [...(titulos.length === 1 ? [titulos[0]!] : []), ...(promocaoNoDia ? [descricaoPromocao(promocaoNoDia)] : [])],
+    // Empate com origens diferentes: mostra o desconto colocado na data, que é o mais específico.
+    partes: (achados.find((a) => a.pontos === maximo && a.partes.data > 0) ?? achados.find((a) => a.pontos === maximo)!).partes,
   };
 }
 
