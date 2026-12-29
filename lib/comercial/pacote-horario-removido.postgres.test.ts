@@ -104,4 +104,15 @@ test("pacote que usava um horário removido da Agenda continua salvando", async 
   assert.deepEqual(await painel(), [seg(noite2)]);
   await salvarPacote(pacote, []);
   assert.deepEqual(await vigentes(), []);
+
+  // Regra que já começou e tem fim marcado para depois de hoje: desmarcar também encerra.
+  const terca = { dia: 2, horarioId: primeiro };
+  await salvarPacote(pacote, [terca]);
+  await client.query(
+    `UPDATE regras_disponibilidade_pacote SET vigencia_inicio = CURRENT_DATE - 1, vigencia_fim = CURRENT_DATE + 1
+      WHERE pacote_id = $1::uuid AND configuracao_agenda_id = $2::uuid AND dia_semana = 2`, [pacote, primeiro]);
+  assert.deepEqual(await painel(), [terca]);
+  await salvarPacote(pacote, []);
+  assert.deepEqual(await painel(), []);
+  assert.deepEqual(await vigentes(), []);
 });

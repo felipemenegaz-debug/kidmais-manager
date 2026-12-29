@@ -717,7 +717,7 @@ export async function definirDisponibilidadePacoteAdmin(
         SET vigencia_fim = CURRENT_DATE - 1
       WHERE r.pacote_id = $1::uuid
         AND r.ativo
-        AND r.vigencia_fim IS NULL
+        AND (r.vigencia_fim IS NULL OR r.vigencia_fim >= CURRENT_DATE)
         AND r.vigencia_inicio < CURRENT_DATE
         AND EXISTS (SELECT 1 FROM configuracao_agenda c WHERE c.id = r.configuracao_agenda_id AND c.ativo)
         AND NOT EXISTS (
