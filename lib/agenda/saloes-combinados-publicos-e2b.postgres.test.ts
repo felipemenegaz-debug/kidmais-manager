@@ -329,6 +329,22 @@ test("E2b: flags × estado (AUSENTE → NOVA), mínimo de 2 simples, papéis, un
   } finally { await a.query("ROLLBACK"); }
   assert.deepEqual((await listarSaloesPublicos(tx, escopo(c), consulta(D, tarde, 40), LIGADO)).saloes.map((s) => s.id), [A, B, AB, C]);
 
+  // Agenda do cliente (28/12/2026): com o pacote já escolhido e vendido pelo mínimo (70 para 40 convidados), o combinado
+  // é o único salão livre que o recebe e não some; a faixa não anuncia preço de outro pacote.
+  const codigo = (await a.query<{ codigo: string }>(`SELECT codigo FROM pacotes WHERE id = $1::uuid`, [c.pacote])).rows[0]!.codigo;
+  const comPacote = (n: number, pacote = codigo) => listarSaloesPublicos(tx, escopo(c), { ...consulta(D, tarde, n), pacote }, LIGADO);
+  await a.query(`INSERT INTO pacote_saloes (pacote_id, salao_id) VALUES ($1::uuid, $2::uuid)`, [c.pacote, AB]);
+  await a.query(`UPDATE pacotes SET convidados_minimos = 70, convidados_maximos = 100 WHERE id = $1::uuid`, [c.pacote]);
+  const escolhido = await comPacote(40);
+  assert.deepEqual(escolhido.saloes.map((s) => s.id), [AB], "abaixo do mínimo, cobra o mínimo: o combinado continua");
+  assert.equal("precoAPartirDe" in escolhido.saloes[0]!, false, "sem preço na faixa");
+  assert.equal(escolhido.recomendado?.id, AB);
+  assert.equal((await listarSaloesPublicos(tx, escopo(c), consulta(D, tarde, 40), LIGADO)).saloes.some((s) => s.id === AB), false, "sem pacote escolhido, a regra de antes");
+  await assert.rejects(comPacote(110), SalaoPublicoIndisponivel, "acima do máximo do pacote: a etapa não se aplica");
+  await assert.rejects(comPacote(40, "P_INEXISTENTE"), SalaoPublicoIndisponivel);
+  await a.query(`DELETE FROM pacote_saloes WHERE pacote_id = $1::uuid`, [c.pacote]);
+  await a.query(`UPDATE pacotes SET convidados_minimos = NULL, convidados_maximos = NULL WHERE id = $1::uuid`, [c.pacote]);
+
   // Recuperação: desligada a segunda flag, volta a lista da E2a.
   assert.deepEqual((await listarSaloesPublicos(tx, escopo(c), consulta(D, tarde, 40), SO_E2A)).saloes.map((s) => s.id), [A, B, C]);
 });

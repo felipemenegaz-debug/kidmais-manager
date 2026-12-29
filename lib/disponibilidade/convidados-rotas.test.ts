@@ -74,7 +74,7 @@ test("S-C: a disponibilidade pública não leva ids nem nomes de salão (só con
   assert.doesNotMatch(fonte, /capacidade: \{[^}]*salao/i);
 });
 
-function pacotes() {
+function pacotes(extras: Record<string, unknown> = {}) {
   const pocket = (empresaId: string) => ({ id: `p-${empresaId}`, codigo: "POCKET", nome: "Pocket", descricao: null, duracaoMinutos: 180, convidadosMinimos: 20, convidadosMaximos: 60 });
   const livre = { id: "p-livre", codigo: "P_LIVRE", nome: "Livre", descricao: null, duracaoMinutos: null, convidadosMinimos: null, convidadosMaximos: null };
   let escopos = 0;
@@ -97,6 +97,7 @@ function pacotes() {
     "lib/comercial/pacote-precos": { lerPrecosCorrentes: async () => ({ pacotes: [] }) },
     "lib/comercial/regras-pagamento": { lerRegrasPagamento: async () => null },
     "lib/comercial/disponibilidade-pacote-publica": { lerRegrasDisponibilidadePacote: async () => [] },
+    ...extras,
   };
   const { GET } = carregarModulo("app/api/fechamentos/pacotes/route.ts", dubles, new Map()) as { GET: (r: unknown) => Promise<Resposta> };
   const chamar = (consulta: string) => GET({ nextUrl: new URL(`http://localhost/api/fechamentos/pacotes${consulta}`) });
@@ -122,4 +123,49 @@ test("S-C: /api/fechamentos/pacotes — comporta por pacote, sem filtrar; ausent
     assert.equal(resposta.status, 400, invalido);
   }
   assert.equal(r.escopos(), escoposAntes, "inválido recusa antes do escopo (sem banco)");
+});
+
+test("agenda do cliente: /api/fechamentos/pacotes devolve o preço de cada horário da data; pedido incompleto = 400", async () => {
+  // H3 é horário de outro buffet: nenhuma regra desta empresa o usa. O global (H4) tem regra e preço, mas a agenda própria o substituiu.
+  const [H1, H2, H3] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
+  const H4 = "44444444-4444-4444-8444-444444444444";
+  let agenda = [H1, H2, H3];
+  const agendas: unknown[] = [];
+  const pedidos: unknown[][] = [];
+  const preco = (base: number) => ({ base, liquido: base, percentual: 0, faturados: 60 });
+  const regras = (...ids: string[]) => ids.map((configuracaoId) => ({ dia: 4, horario: "", configuracaoId, estado: "DISPONIVEL", vigenciaInicio: "2020-01-01", vigenciaFim: null }));
+  const r = pacotes({ "lib/disponibilidade/horarios-efetivos": { horariosEfetivosDaData: async (_db: unknown, ...args: unknown[]) => (agendas.push(args), new Set(agenda)) }, "lib/comercial/oferta-intervalo": { ofertasDoIntervalo: async (_db: unknown, ...args: unknown[]) => {
+    pedidos.push(args);
+    const horario = args[6];
+    return [
+      { codigo: "POCKET", disponibilidade: regras(H1), ...(horario ? { precoData: preco(3800) } : {}) },
+      { codigo: "P_LIVRE", disponibilidade: regras(H1, H2, H4), ...(horario ? { precoData: preco(horario === H1 ? 5000 : 7000) } : {}) },
+    ];
+  } } });
+  const resposta = await r.chamar(`?empresa=buffet-a&convidados=60&data=2027-01-21&configuracoes=${H1},${H2},${H3},${H1.toUpperCase()}`);
+  const lista = resposta.body.pacotes as Array<Record<string, unknown>>;
+  assert.deepEqual(lista.map((p) => [p.codigo, p.precosPorHorario]), [
+    ["POCKET", { [H1]: preco(3800), [H2]: null, [H3]: null }],
+    ["P_LIVRE", { [H1]: preco(5000), [H2]: preco(7000), [H3]: null }],
+  ], "horário fora das regras do pacote (ou de outro buffet) não tem preço");
+  assert.equal(lista.some((p) => "precoData" in p), false, "precoData continua só para configuracaoId");
+  // Uma leitura das regras e uma por horário (repetido e alheio não contam), sempre na empresa do endereço e na mesma data.
+  assert.deepEqual(pedidos.map((a) => a[6] ?? null), [null, H1, H2]);
+  assert.ok(pedidos.every((a) => a[0] === EMPRESA_A && a[1] === false && a[2] === "2027-01-21" && a[3] === "2027-01-21" && a[7] === 60));
+  assert.deepEqual((agendas[0] as unknown[])[1], "2027-01-21");
+  const doGlobal = async () => ((await r.chamar(`?empresa=buffet-a&convidados=60&data=2027-01-21&configuracoes=${H4}`)).body.pacotes as Array<{ precosPorHorario: unknown }>)[1].precosPorHorario;
+  const lidas = pedidos.length;
+  assert.deepEqual(await doGlobal(), { [H4]: null }, "horário substituído: sem preço, mesmo com regra");
+  assert.equal(pedidos.length, lidas + 1, "e sem consulta de preço");
+  agenda = [H4];
+  assert.deepEqual(await doGlobal(), { [H4]: preco(7000) }, "o mesmo horário enquanto é herdado");
+  const consultasDaAgenda = agendas.length;
+  const sem = (await r.chamar("?empresa=buffet-a&convidados=60&data=2027-01-21")).body.pacotes as Array<Record<string, unknown>>;
+  assert.equal(sem.some((p) => "precosPorHorario" in p), false, "sem o parâmetro, a resposta de antes");
+  assert.equal(agendas.length, consultasDaAgenda, "e nenhuma leitura a mais");
+  const antes = r.escopos();
+  const muitos = Array.from({ length: 13 }, (_, i) => `11111111-1111-4111-8111-1111111111${String(i).padStart(2, "0")}`).join(",");
+  for (const ruim of [`?convidados=60&configuracoes=${H1}`, `?data=2027-01-21&configuracoes=${H1}`, `?convidados=60&data=2027-02-31&configuracoes=${H1}`, "?convidados=60&data=2027-01-21&configuracoes=", "?empresa=buffet-a&convidados=60&data=2027-01-21&configuracoes=abc", "?convidados=60&data=2027-01-21&configuracoes=abc", `?convidados=60&data=2027-01-21&configuracoes=${muitos}`])
+    assert.equal((await r.chamar(ruim)).status, 400, ruim);
+  assert.equal(r.escopos(), antes, "recusa antes de resolver a empresa e de qualquer consulta de preço");
 });

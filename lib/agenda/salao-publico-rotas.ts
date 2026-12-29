@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "../db/postgres.ts";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica } from "../comercial/cotacao-publica.ts";
+import { CODIGO_PACOTE_LIVRE } from "../comercial/pacotes-v1.ts";
 import { escopoDaEmpresa, type EscopoAgenda } from "../disponibilidade/escopo.ts";
 import { limitarPublico } from "../http/limite-publico.ts";
 import { convidadosDaConsulta } from "../fechamentos/convidados-consulta.ts";
@@ -31,12 +32,13 @@ export async function respostaListaSaloes(pedido: Pedido) {
   const limite = await limitarPublico(pedido as never, "LEITURA");
   if (limite) return limite;
   const p = pedido.nextUrl.searchParams;
+  const pacote = p.get("pacote");
   const consulta = {
     data: p.get("data") ?? "", configuracaoId: p.get("configuracaoId") ?? "", inicio: p.get("inicio") ?? "", fim: p.get("fim") ?? "",
     convidados: convidadosDaConsulta(p.get("convidados")),
   };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(consulta.data) || !UUID.test(consulta.configuracaoId) || !HORA.test(consulta.inicio) || !HORA.test(consulta.fim)
-      || !consulta.convidados) {
+      || !consulta.convidados || (pacote !== null && !CODIGO_PACOTE_LIVRE.test(pacote))) {
     return NextResponse.json({ ok: false, erro: "Consulta inválida.", codigo: "PARAMETROS_INVALIDOS" }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
   const escopo = await escopoPublico(pedido);
@@ -44,7 +46,7 @@ export async function respostaListaSaloes(pedido: Pedido) {
   try {
     // E2b (P2-E2b-2): o catálogo efetivo do endereço decide se o combinado tem pacote (o mesmo da etapa de pacotes).
     const enderecoDaEmpresa = codigoEmpresaDoPedido(pedido.nextUrl) !== null;
-    const r = await listarSaloesPublicos(db(), escopo, { ...consulta, convidados: consulta.convidados }, undefined, { enderecoDaEmpresa });
+    const r = await listarSaloesPublicos(db(), escopo, { ...consulta, convidados: consulta.convidados, ...(pacote ? { pacote } : {}) }, undefined, { enderecoDaEmpresa });
     return NextResponse.json({ ok: true, data: r }, { headers: { "Cache-Control": "no-store" } });
   } catch (erro) {
     if (erro instanceof SalaoPublicoIndisponivel) return NAO_ENCONTRADO();

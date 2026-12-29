@@ -24,7 +24,7 @@ function ambiente(opcoes: { escopoFalha?: boolean; publicado?: boolean } = {}) {
     "disponibilidade/escopo": { escopoDaEmpresa: async () => ({ estabelecimentoId: null }) },
     "agenda/salao-publico": {
       SalaoPublicoIndisponivel: Indisponivel,
-      listarSaloesPublicos: async () => { chamadas.push("lista"); if (opcoes.publicado === false) throw new Indisponivel(); return { saloes: [], recomendado: null }; },
+      listarSaloesPublicos: async (_db: unknown, _escopo: unknown, consulta: { pacote?: string }) => { chamadas.push(consulta.pacote ? `lista:${consulta.pacote}` : "lista"); if (opcoes.publicado === false) throw new Indisponivel(); return { saloes: [], recomendado: null }; },
       fotoPublica: async () => { chamadas.push("foto"); if (opcoes.publicado === false) throw new Indisponivel(); return { conteudo: Buffer.from("webp"), sha256: "abc" }; },
     },
   };
@@ -58,6 +58,17 @@ test("S-D: lista pública — 200 no-store; parâmetro malformado 400; escopo ou
     assert.equal(await resp.text(), "Não encontrado.");
   }
   assert.deepEqual(semEscopo.chamadas, [], "sem escopo, a lista nem é lida");
+});
+
+test("agenda do cliente: a lista de salões leva o pacote já escolhido; código malformado = 400 sem consulta", async () => {
+  const a = ambiente();
+  assert.equal((await a.m.respostaListaSaloes(a.pedido(`${consultaOk}&pacote=ESSENCIAL`))).status, 200);
+  assert.deepEqual(a.chamadas, ["escopo", "lista:ESSENCIAL"]);
+  for (const ruim of ["", "essencial", "A'--"]) {
+    const b = ambiente();
+    assert.equal((await b.m.respostaListaSaloes(b.pedido(`${consultaOk}&pacote=${encodeURIComponent(ruim)}`))).status, 400, ruim);
+    assert.deepEqual(b.chamadas, []);
+  }
 });
 
 test("S-D: foto pública — headers, ETag e 304 só depois dos portões; recusa = 404 igual, inclusive com If-None-Match", async () => {
