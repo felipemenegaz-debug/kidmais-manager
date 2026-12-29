@@ -245,6 +245,7 @@ function carregarEditor(rotas: (u: URL, init?: RequestInit) => Promise<Response>
     './formulario': formulario,
     './pos-conclusao': posConclusao,
     '../revisao-fechamento.module.css': cssFalso,
+    './opcoes.module.css': cssFalso,
   });
   return { tela, pedidas };
 }
@@ -510,6 +511,7 @@ test('chave desligada: as três páginas, executadas, chamam notFound antes de m
         'next/server': { connection: async () => { ordem.push('connection'); } },
         'next/navigation': { notFound: () => { ordem.push('notFound'); throw NAO_ENCONTRADO; } },
         '@/lib/fechamentos/propostas/http': { fechamentoNegociadoLigado: () => { ordem.push('chave'); return ligada; } },
+        '@/lib/fechamentos/propostas/conjunto': { orcamentoOpcoesLigado: () => true },
         [caso.tela]: { default: Marcador },
       });
       const executar = (pagina.modulo.default as (p: object) => Promise<{ type: unknown; props: Record<string, unknown> }>)(caso.props);
@@ -520,6 +522,7 @@ test('chave desligada: as três páginas, executadas, chamam notFound antes de m
         const arvore = await executar;
         assert.equal(arvore.type, Marcador, caso.arquivo);
         assert.deepEqual(ordem, ['connection', 'chave']);
+        if (caso.tela.endsWith('EditorNegociado')) assert.equal(arvore.props.opcoesLigadas, true, `${caso.arquivo}: a chave das opções vai para a tela`);
       }
     }
   }
@@ -2121,4 +2124,191 @@ test('r3 P3: a diferença compara adicionais pela identidade e mostra preço uni
   assert.match(troca.join('\n'), /Adicional Balões: 2 × R\$\s?100,00 = R\$\s?200,00 → retirado/);
   assert.match(troca.join('\n'), /Adicional Balões: não incluído → 2 × R\$\s?100,00 = R\$\s?200,00/);
   assert.deepEqual(formulario.diferencaDasCondicoes(antes, antes), [], 'sem mudança, nada');
+});
+
+// ------------------------------------------------------------------------------------------------------------------
+// Orçamento com 2 ou 3 opções (186): montar, prévia, publicar, revisar e ver a escolha; valor com o preço da tabela.
+
+const PROPS_NOVO = { propostaId: null, inicial: { unidadeId: '', data: '2026-12-20', pacote: 'POCKET', configuracaoId: 'cfg' }, opcoesLigadas: true };
+const PACOTES = [{ id: 'POCKET', nome: 'Festa Pocket' }, { id: 'COMPLETA', nome: 'Completa' }, { id: 'LUXO', nome: 'Luxo' }];
+const precos = (u: URL) => (u.pathname === `${API}/preco-tabela`
+  ? ok({ preco: u.searchParams.get('pacote') === 'POCKET' ? { modo: 'POR_CONVIDADO', centavos: 12000 } : { modo: 'VALOR_FECHADO', centavos: 480000 } }) : null);
+const opcaoGravada = (nome: string, recomendada: boolean, numero: number, extra: Record<string, unknown> = {}) =>
+  ({ versaoId: `cccccccc-0000-4000-8000-00000000000${numero}`, numero, nome, recomendada, conteudo: conteudo(extra) });
+const DUAS = [opcaoGravada('Pocket', false, 1), opcaoGravada('Completa', true, 2, { pacote: { id: 'q', codigo: 'COMPLETA', nome: 'Completa', convidadosMaximos: null },
+  cobranca: { modo: 'VALOR_FECHADO', centavos: 480000 }, composicao: { ...conteudo().composicao, pacoteCentavos: 480000, totalCentavos: 480000, valorContratoCentavos: 456000 } })];
+const abas = (arvore: unknown) => elementos(arvore).filter((e) => e.type === 'button' && 'data-opcao' in e.props);
+const comAtributo = (arvore: unknown, nome: string) => elementos(arvore).filter((e) => nome in e.props);
+
+test('Opções: formulário — oferecer, abrir, trocar pacote, recomendar e retirar; com uma só restando volta a ser um pacote', () => {
+  const um = { ...formulario.formularioVazio({ pacote: 'POCKET' }, true), valor: '100,00', valorAuto: false };
+  const duas = formulario.adicionarOpcao(um, PACOTES);
+  assert.deepEqual(duas.opcoes.map((o) => [o.nome, o.pacote, o.valor, o.valorAuto]), [['Pocket', 'POCKET', '100,00', false], ['Completa', 'COMPLETA', '', true]]);
+  assert.deepEqual([duas.aberta, duas.recomendada, duas.pacote], [1, 0, 'COMPLETA'], 'abre a nova; a recomendada continua a primeira');
+  const editada = formulario.comMudanca(duas, { valor: '200,00', valorAuto: false });
+  assert.deepEqual(editada.opcoes.map((o) => o.valor), ['100,00', '200,00'], 'só a aberta muda');
+  assert.equal(formulario.abrirOpcao(editada, 0).valor, '100,00');
+  assert.equal(formulario.comMudanca(editada, { convidados: '30' }).opcoes, editada.opcoes, 'campo comum não mexe nas opções');
+  const trocada = formulario.trocarPacote(editada, 'LUXO', PACOTES, true);
+  assert.deepEqual([trocada.opcoes[1].nome, trocada.opcoes[1].valor, trocada.opcoes[1].valorAuto], ['Luxo', '', true], 'nome automático e valor da tabela acompanham o pacote');
+  const nomeada = { ...editada, opcoes: editada.opcoes.map((o, i) => (i === 1 ? { ...o, nome: 'A nossa favorita' } : o)) };
+  assert.equal(formulario.trocarPacote(nomeada, 'LUXO', PACOTES, true).opcoes[1].nome, 'A nossa favorita', 'nome digitado fica');
+  const tres = formulario.adicionarOpcao(duas, PACOTES);
+  assert.equal(tres.opcoes.length, 3);
+  assert.equal(formulario.adicionarOpcao(tres, PACOTES), tres, 'no máximo 3');
+  const semA = formulario.retirarOpcao({ ...formulario.abrirOpcao(tres, 0), recomendada: 2 });
+  assert.deepEqual([semA.opcoes.map((o) => o.nome), semA.recomendada, semA.pacote], [['Completa', 'Luxo'], 1, 'COMPLETA'], 'a recomendada segue a mesma opção');
+  const so = formulario.retirarOpcao(semA);
+  assert.deepEqual([so.opcoes, so.pacote], [[], 'LUXO'], 'uma só = proposta de um pacote');
+});
+
+test('Opções: entrada do conjunto sem os campos do pacote único; o que falta diz de qual opção é', () => {
+  const base = { ...formulario.formularioVazio({ data: '2026-12-20', pacote: 'POCKET' }), nomeReferencia: 'Bia', horario: formulario.horarioDe('cfg', '14:00', '18:00', 0),
+    convidados: '20', motivoInterno: 'Cliente antiga', valor: '100,00' };
+  const f = formulario.comMudanca(formulario.adicionarOpcao(base, PACOTES), { valor: '4.800,00', valorAuto: false });
+  const r = formulario.entradaDoFormulario({ ...f, recomendada: 1 });
+  assert.ok('entrada' in r);
+  assert.deepEqual(r.entrada.opcoes, [
+    { nome: 'Pocket', pacote: 'POCKET', cobranca: { modo: 'POR_CONVIDADO', valorPorConvidadoCentavos: 10000 }, adicionais: [] },
+    { nome: 'Completa', pacote: 'COMPLETA', cobranca: { modo: 'VALOR_FECHADO', valorCentavos: 480000 }, adicionais: [] },
+  ]);
+  assert.equal(r.entrada.recomendada, 1);
+  for (const k of ['pacote', 'cobranca', 'adicionais', 'fim']) assert.equal(k in r.entrada, false, `${k} é de cada opção ou calculado no servidor`);
+  const falta = formulario.entradaDoFormulario({ ...f, opcoes: [f.opcoes[0], { ...f.opcoes[1], nome: 'pocket', valor: '' }] });
+  assert.ok('faltando' in falta);
+  assert.ok(falta.faltando.some((x) => x.startsWith('opção B: nome repetido')));
+  assert.ok(falta.faltando.includes('opção B: valor fechado'));
+});
+
+test('Opções: mensagens mantêm qual opção tem o problema; texto técnico continua fora', () => {
+  const { mensagemDoErro } = mensagens;
+  assert.equal(mensagemDoErro(409, { codigo: 'HORARIO_NAO_DISPONIVEL', erro: 'Opção B, Completa: Horário tomado.' }),
+    'Opção B, Completa: Este horário está ocupado na agenda. Escolha outro horário ou outra data.');
+  assert.match(mensagemDoErro(409, { codigo: 'OPCOES_DESLIGADAS', erro: 'x' }), /mais de uma opção não estão disponíveis/);
+  assert.match(mensagemDoErro(409, { codigo: 'SEM_SALAO_COMUM', erro: 'x' }), /serve a todas as opções/);
+});
+
+test('Opções com a chave desligada: nada de opções nem leitura do preço da tabela; o valor começa vazio', async () => {
+  const { tela, pedidas } = carregarEditor(async (u) => precos(u) as Response, { gestao: true });
+  const props = { ...PROPS_NOVO, opcoesLigadas: undefined };
+  let arvore = await assentar(tela, props);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '20' } });
+  arvore = await assentar(tela, props);
+  assert.equal(comAtributo(arvore, 'data-oferecer-opcoes').length, 0);
+  assert.equal(pedidas.some((p) => p.url.includes('preco-tabela')), false);
+  assert.equal(campo(arvore, 'Valor por convidado').valor, '');
+});
+
+test('Valor da tabela: vem preenchido, muda com os convidados cobrados, respeita o digitado e volta com "Usar este preço"', async () => {
+  const { tela, pedidas } = carregarEditor(async (u) => precos(u) as Response, { gestao: true });
+  let arvore = await assentar(tela, PROPS_NOVO);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '20' } });
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(campo(arvore, 'Valor por convidado').valor, '120,00');
+  assert.match(texto(comAtributo(arvore, 'data-preco-tabela')[0]), /R\$\s?120,00 por convidado \(em uso\)/);
+  campo(arvore, 'Mínimo faturável').onChange({ target: { value: '40' } });
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.ok(pedidas.at(-1) && pedidas.some((p) => p.url.includes('preco-tabela') && p.url.includes('convidados=40')), 'preço dos convidados cobrados');
+  campo(arvore, 'Valor por convidado').onChange({ target: { value: '99,00' } });
+  arvore = await assentar(tela, PROPS_NOVO);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '50' } });
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(campo(arvore, 'Valor por convidado').valor, '99,00', 'digitado não é sobrescrito');
+  await clicar(arvore, 'Usar este preço');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(campo(arvore, 'Valor por convidado').valor, '120,00');
+});
+
+test('Valor da tabela: sem preço ou leitura que falha deixa o campo vazio e explica', async () => {
+  for (const [resposta, aviso] of [[() => ok({ preco: null }), /não tem preço para este pacote/], [() => Response.json({ ok: false }, { status: 500 }), /Não foi possível ler o preço/]] as const) {
+    const { tela } = carregarEditor(async (u) => (u.pathname === `${API}/preco-tabela` ? resposta() : null) as Response, { gestao: true });
+    let arvore = await assentar(tela, PROPS_NOVO);
+    campo(arvore, 'Convidados reais').onChange({ target: { value: '20' } });
+    arvore = await assentar(tela, PROPS_NOVO);
+    assert.equal(campo(arvore, 'Valor por convidado').valor, '');
+    assert.match(texto(comAtributo(arvore, 'data-preco-tabela')[0]), aviso);
+  }
+});
+
+test('Opções: montar duas, ver a prévia de cada uma e a recusa abrir a opção com o problema; trocar de opção mantém a prévia', async () => {
+  const enviados: Array<Record<string, unknown>> = [];
+  let recusar = true;
+  const { tela } = carregarEditor(async (u, init) => {
+    if (u.pathname === `${API}/previa`) {
+      enviados.push(JSON.parse(String(init?.body)));
+      if (recusar) return Response.json({ ok: false, codigo: 'CONVIDADOS_ACIMA_DO_PACOTE', erro: 'Opção A, Pocket: O pacote Pocket comporta até 10 convidados.', detalhes: { opcao: 0 } }, { status: 409 });
+      return ok({ horario: { situacao: 'LIVRE', mensagem: null }, conteudo: DUAS[1].conteudo, assinaturaCondicoes: ASSINATURA, opcoes: DUAS });
+    }
+    return precos(u) as Response;
+  }, { gestao: true });
+  let arvore = await assentar(tela, PROPS_NOVO);
+  campo(arvore, 'Nome de referência').onChange({ target: { value: 'Bia' } });
+  campo(await assentar(tela, PROPS_NOVO, 1), 'Convidados reais').onChange({ target: { value: '20' } });
+  campo(await assentar(tela, PROPS_NOVO, 1), 'Motivo interno').onChange({ target: { value: 'Cliente antiga' } });
+  await clicar(await assentar(tela, PROPS_NOVO), 'Oferecer 2 ou 3 opções');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.deepEqual(abas(arvore).map((e) => e.props['aria-pressed']), [false, true]);
+  assert.match(texto(abas(arvore)[0]), /Opção A.*Recomendada/);
+  assert.equal(campo(arvore, 'Valor fechado').valor, '4800,00', 'a cobrança acompanha a linha da tabela');
+  await clicar(arvore, 'Ver prévia');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.match(texto(arvore), /Opção A, Pocket: O pacote Pocket comporta até 10 convidados\./);
+  assert.deepEqual(abas(arvore).map((e) => e.props['aria-pressed']), [true, false], 'abre a opção com o problema');
+  assert.equal((enviados[0].opcoes as unknown[]).length, 2);
+  recusar = false;
+  await clicar(arvore, 'Ver prévia');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(comAtributo(arvore, 'data-previa-opcao').length, 2);
+  assert.match(texto(arvore), /Só a opção escolhida vira pedido\. As outras ficam no histórico\./);
+  (abas(arvore)[1].props.onClick as () => void)();
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(comAtributo(arvore, 'data-previa-opcao').length, 2, 'olhar outra opção não descarta a prévia');
+  await clicar(arvore, 'Marcar como recomendada');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(comAtributo(arvore, 'data-previa-opcao').length, 0, 'mudar o orçamento descarta');
+  await clicar(arvore, 'Retirar esta opção');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(abas(arvore).length, 0);
+  assert.equal(campo(arvore, 'Pacote').valor, 'POCKET');
+});
+
+test('Opções: rascunho com conjunto reabre com as opções gravadas e publica as duas de uma vez', async () => {
+  let publicado: Record<string, unknown> | null = null;
+  const base = detalhe('RASCUNHO') as Record<string, unknown> & { rascunho: Record<string, unknown> };
+  const { tela } = carregarEditor(async (u, init) => {
+    if (u.pathname === `${API}/${ID}`) return ok({ ...base, conjunto: null, rascunho: { ...base.rascunho, conteudo: DUAS[1].conteudo, opcoes: DUAS } });
+    if (u.pathname === `${API}/previa`) return ok({ horario: { situacao: 'LIVRE', mensagem: null }, conteudo: DUAS[1].conteudo, assinaturaCondicoes: ASSINATURA, opcoes: DUAS });
+    if (u.pathname === `${API}/${ID}/publicar`) { publicado = JSON.parse(String(init?.body)); return Response.json({ ok: false, codigo: 'X' }, { status: 409 }); }
+    return precos(u) as Response;
+  }, { gestao: true });
+  const props = { ...PROPS_ID, opcoesLigadas: true };
+  let arvore = await assentar(tela, props);
+  assert.deepEqual(abas(arvore).map((e) => e.props['aria-pressed']), [false, true], 'abre na recomendada');
+  assert.equal(campo(arvore, 'Nome que a família vê').valor, 'Completa');
+  assert.equal(achar(arvore, 'button', 'Publicar com 2 opções').props.disabled, true, 'só com a prévia');
+  arvore = await conferir(tela, props);
+  await clicar(arvore, 'Publicar com 2 opções');
+  await assentar(tela, props);
+  assert.ok(publicado);
+  const enviado = publicado as Record<string, unknown>;
+  assert.deepEqual((enviado.opcoes as Array<{ nome: string }>).map((o) => o.nome), ['Pocket', 'Completa']);
+  assert.equal(enviado.recomendada, 1);
+  assert.equal(enviado.assinaturaCondicoes, ASSINATURA);
+});
+
+test('Opções: concluída mostra o que a família escolheu e as não escolhidas; a revisão é só da escolhida', async () => {
+  const base = detalhe('CONCLUIDA') as Record<string, unknown> & { vigente: Record<string, unknown> };
+  const { tela } = carregarEditor(async (u) => (u.pathname === `${API}/${ID}`
+    ? ok({ ...base, vigente: { ...base.vigente, id: DUAS[1].versaoId, conteudo: DUAS[1].conteudo }, conjunto: { escolhidaId: DUAS[1].versaoId, opcoes: DUAS },
+      pedido: pedidoDe('REVISAVEL') }) : precos(u) as Response), { gestao: true });
+  const props = { ...PROPS_ID, opcoesLigadas: true };
+  let arvore = await assentar(tela, props);
+  assert.match(texto(comAtributo(arvore, 'data-escolha')[0]), /^A família escolheu a opção B, Completa, por R\$\s?4\.560,00\. O pedido foi criado só com ela\.$/);
+  const enviadas = texto(comAtributo(arvore, 'data-opcoes-enviadas')[0]);
+  assert.match(enviadas, /A\. Pocket Não escolhida.*B\. Completa Escolhida/);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, props);
+  assert.equal(abas(arvore).length, 0);
+  assert.equal(comAtributo(arvore, 'data-oferecer-opcoes').length, 0);
+  assert.equal(campo(arvore, 'Pacote').valor, 'COMPLETA');
 });
