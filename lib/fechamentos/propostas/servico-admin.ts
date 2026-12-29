@@ -25,7 +25,7 @@ import { avisoPrazoVencido, limiteQuitacaoPix } from "../../pagamentos/services/
 import { PagamentoServiceError } from "../../pagamentos/services/errors.ts";
 import { comporProposta, type Composicao } from "./composicao.ts";
 import {
-  conjuntoDaVersao, exigirOpcoes, gravarOpcoes, naOpcao, opcoesDaProposta, opcoesInstaladas, soltarOpcoesDoRascunho, type LinhaOpcao,
+  conjuntoDaVersao, exigirOpcoes, gravarOpcoes, LETRAS, naOpcao, opcoesDaProposta, opcoesInstaladas, soltarOpcoesDoRascunho, type LinhaOpcao,
 } from "./conjunto.ts";
 import { PropostaError } from "./erros.ts";
 import { situacaoPosConclusao, type EstadoPosConclusao } from "./situacao-pos-conclusao.ts";
@@ -469,12 +469,29 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
 /** Opção resolvida: `entrada` já no formato da proposta de um pacote (com o término calculado). `nome` null = um pacote só. */
 type Parte = { nome: string | null; recomendada: boolean; entrada: EntradaProposta; r: Resolvido };
 
-/** Assinatura das condições do conjunto: a de cada opção (a mesma da proposta de um pacote), o nome, a ordem e a recomendada. */
+/**
+ * Assinatura das condições do conjunto: uma por opção, em sequência (64 caracteres cada), com a da proposta de um pacote, o nome
+ * e a recomendada. Ficam separadas para a publicação dizer qual opção mudou.
+ */
 function assinaturaDasPartes(partes: Parte[]): string {
   if (partes.length === 1) return assinaturaCondicoes(partes[0].r.conteudo);
-  return sha256Hex(serializacaoEstavel(partes.map((p) => ({ nome: p.nome, recomendada: p.recomendada, assinatura: assinaturaCondicoes(p.r.conteudo) }))));
+  return partes.map((p) => sha256Hex(serializacaoEstavel({ nome: p.nome, recomendada: p.recomendada, assinatura: assinaturaCondicoes(p.r.conteudo) }))).join("");
 }
 
+/** Publicação do conjunto presa à prévia: diferença = 409 com a prévia nova e as opções que mudaram, antes de gravar (regra 9). */
+function conferirAssinaturaDasPartes(partes: Parte[], conferida: string) {
+  const atual = assinaturaDasPartes(partes);
+  if (atual === conferida) return;
+  const mudaram = conferida.length === atual.length ? partes.flatMap((_, i) => atual.slice(i * 64, i * 64 + 64) === conferida.slice(i * 64, i * 64 + 64) ? [] : [i]) : [];
+  const quais = mudaram.map((i) => `${LETRAS[i]}, ${partes[i].nome}`);
+  const mensagem = quais.length === 1 ? `Opção ${quais[0]}: as condições mudaram desde a prévia.`
+    : quais.length ? `Opções ${quais.join("; ")}: as condições mudaram desde a prévia.` : "As condições mudaram desde a prévia.";
+  recusar("CONDICOES_MUDARAM", `${mensagem} Confira os valores novos e confirme de novo.`, 409,
+    { previa: previaDasPartes(partes), ...(mudaram.length ? { opcao: mudaram[0], opcoes: mudaram } : {}) });
+}
+
+/** Entre as versões em preparação, a recomendada representa o conjunto (criação repetida, lista e detalhe). */
+const RECOMENDADA_PRIMEIRO = (v: "v" | "x") => `EXISTS (SELECT 1 FROM proposta_fechamento_opcoes o WHERE o.versao_id = ${v}.id AND o.recomendada) DESC, `;
 const recomendadaDe = (partes: Parte[]) => partes.find((p) => p.recomendada) ?? partes[0];
 
 export type PreviaProposta =
@@ -704,12 +721,14 @@ async function propostaDaIntencao(tx: DbExecutor, tenant: TenantComprovado, inte
   if (linha.resumo !== intencao.resumo) {
     recusar("INTENCAO_JA_USADA", "Esta chave de criação já foi usada em outro pedido.", 409);
   }
+  // A vigente; sem ela, a do rascunho, com a mesma escolha da criação e do detalhe (com opções, a recomendada).
+  const com186 = await opcoesInstaladas(tx);
   const atual = (await tx.query<{ situacao: string; versao_id: string; numero: number; conteudo: ConteudoProposta }>(
     `SELECT p.situacao, v.id::text AS versao_id, v.numero, v.conteudo - 'entrada' AS conteudo
        FROM propostas_fechamento p
        JOIN proposta_fechamento_versoes v ON v.proposta_id = p.id AND v.empresa_id = p.empresa_id
       WHERE p.id = $1::uuid AND p.empresa_id = $2::uuid
-      ORDER BY (v.id = p.versao_vigente_id) DESC, v.numero DESC LIMIT 1`, [linha.id, tenant.empresaComprovada])).rows[0];
+      ORDER BY (v.id = p.versao_vigente_id) DESC NULLS LAST, ${com186 ? RECOMENDADA_PRIMEIRO("v") : ""}v.numero DESC LIMIT 1`, [linha.id, tenant.empresaComprovada])).rows[0];
   if (!atual) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
   const estado = await estadoDaProposta(tx, tenant.empresaComprovada, linha.id);
   if (!estado) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
@@ -833,9 +852,7 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
   const { r } = principal;
   // r3 (Astra r2 P1): o que é publicado é o que a Gestão conferiu na prévia (regra de pagamento, preços, salão), antes de gravar.
   if (partes.length > 1) {
-    if (assinaturaDasPartes(partes) !== conferida) {
-      recusar("CONDICOES_MUDARAM", "As condições mudaram desde a prévia. Confira os valores novos e confirme de novo.", 409, { previa: previaDasPartes(partes) });
-    }
+    conferirAssinaturaDasPartes(partes, conferida);
   } else {
     conferirAssinaturaCondicoes(r.conteudo, conferida, r.avisoPrazoPix);
   }
@@ -1012,7 +1029,7 @@ const VERSAO_DA_LISTA = (com186: boolean) => `
       FROM proposta_fechamento_versoes x
      WHERE x.empresa_id = p.empresa_id AND x.proposta_id = p.id
        AND ((p.versao_vigente_id IS NULL AND NOT x.publicada) OR x.id = p.versao_vigente_id)
-     ORDER BY ${com186 ? "EXISTS (SELECT 1 FROM proposta_fechamento_opcoes o WHERE o.versao_id = x.id AND o.recomendada) DESC, " : ""}x.numero DESC LIMIT 1) v ON true`;
+     ORDER BY ${com186 ? RECOMENDADA_PRIMEIRO("x") : ""}x.numero DESC LIMIT 1) v ON true`;
 
 function itemDaLista(l: LinhaLista) {
   const c = l.conteudo ?? {};

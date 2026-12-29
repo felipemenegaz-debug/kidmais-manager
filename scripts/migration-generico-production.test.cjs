@@ -1318,9 +1318,9 @@ test('177: só a coluna da opção de somar o Pix ao desconto do dia, desligada 
 
 test('186: só a tabela nova das opções da proposta, com três funções e gatilhos nela; tudo ou nada, sem mudar o que existe', () => {
   const d = g.MIGRATIONS['186'];
-  assert.deepEqual(d.criados.map(([nome]) => nome), ['proposta_fechamento_opcoes', 'kidmais186_opcao_guardar()', 'kidmais186_conjunto_conferir()', 'kidmais186_recusar_truncate()']);
-  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, [...d.privilegios.referenciadas], d.privilegios.criaNoSchema], [[], [], ['proposta_fechamento_versoes'], true]);
-  assert.match(d.escopo, /exige a 151/); assert.match(d.escopo, /desligada por padrão/);
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['proposta_fechamento_opcoes', 'kidmais186_versao_publicada_uk', 'kidmais186_opcao_guardar()', 'kidmais186_conjunto_conferir()', 'kidmais186_recusar_truncate()']);
+  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, [...d.privilegios.referenciadas], d.privilegios.criaNoSchema], [['proposta_fechamento_versoes'], [], ['proposta_fechamento_versoes'], true]);
+  assert.match(d.escopo, /exige a 151/); assert.match(d.escopo, /desligada por padrão/); assert.match(d.escopo, /ganha só um índice único/);
   assert.equal(g.lerEstado('186', linhaEstado('186', false)).situacao, 'ausente'); assert.equal(g.lerEstado('186', linhaEstado('186', true)).situacao, 'presente');
   assert.equal(g.lerEstado('186', linhaEstado('186', i => i === 0)).situacao, 'parcial');
   const {migration} = g.carregar(path.resolve(__dirname, '..'), '186');

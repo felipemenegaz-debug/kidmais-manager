@@ -35,6 +35,7 @@ BEGIN
   END IF;
 END $$;
 DROP TABLE public.proposta_fechamento_opcoes;
+DROP INDEX public.kidmais186_versao_publicada_uk;
 DROP FUNCTION public.kidmais186_conjunto_conferir();
 DROP FUNCTION public.kidmais186_opcao_guardar();
 DROP FUNCTION public.kidmais186_recusar_truncate();

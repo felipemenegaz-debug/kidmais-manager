@@ -46,7 +46,7 @@ test("186: ciclo, recusas sem efeito e down de volta à anterior exata; a 151 co
   // Aditiva: tudo o que havia continua igual, e o que é novo é da tabela ou das funções da 186.
   for (const k of Object.keys(antes) as Array<keyof typeof antes>) {
     assert.deepEqual(antes[k].filter((x) => !depois[k].includes(x)), [], `${k}: nada existente muda`);
-    for (const novo of depois[k].filter((x) => !antes[k].includes(x))) assert.match(novo, /proposta_fechamento_opcoes|^kidmais186_/);
+    for (const novo of depois[k].filter((x) => !antes[k].includes(x))) assert.match(novo, /proposta_fechamento_opcoes|^kidmais186_|^CREATE UNIQUE INDEX kidmais186_versao_publicada_uk ON public\.proposta_fechamento_versoes /);
   }
   await recusa(PRE, /186/, "precheck repetido");
   await recusa(UP, /186: já aplicada/, "up repetido");
@@ -114,6 +114,15 @@ test("186: o banco só guarda conjunto inteiro, publicado junto e imutável; ras
     await a.query(OPCAO, de(c1, v2, 2, "Completa", true));
     await erroDe(OPCAO, de(c1, v3, 3, "Premium", true), "kidmais186_opcao_recomendada_uk", /./, "duas recomendadas");
     await conferir();
+
+    // O conjunto já conferido (como um rascunho salvo antes): publicar só uma, depois, também não passa do COMMIT.
+    await a.query("SAVEPOINT depois");
+    await publicar(v1); await adiado(/publicadas todas juntas/, "metade publicada depois do rascunho");
+    await publicar(v2); await conferir();
+    assert.equal((await a.query("SELECT 1 FROM proposta_fechamento_opcoes WHERE publicada")).rowCount, 2, "espelho da versão");
+    await erroDe(OPCAO, de(c1, v3, 3, "Premium", false), null, /conjunto já publicado não recebe outra opção/, "terceira opção depois de publicado");
+    await a.query("ROLLBACK TO SAVEPOINT depois");
+    await erroDe("UPDATE proposta_fechamento_opcoes SET publicada = true WHERE versao_id = $1::uuid", [v1], "kidmais186_opcao_versao_fk", /./, "espelho mudado à mão");
 
     // Publicar metade não passa do COMMIT; na mesma transação da gravação, as duas passam.
     await a.query("SAVEPOINT meia");
