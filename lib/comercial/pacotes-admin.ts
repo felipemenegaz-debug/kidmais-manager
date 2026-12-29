@@ -710,13 +710,16 @@ export async function definirDisponibilidadePacoteAdmin(
       recusar("DADOS_INVALIDOS", "Escolha apenas horários que o calendário já usa.", 409);
     }
   }
+  // Só encerra o que a tela mostra: a regra de horário inativo (removido da Agenda ou o técnico do modo livre) fica como
+  // está. Ela não vende nada enquanto o horário estiver inativo, e o modo livre volta com os pacotes que tinha.
   await tx.query(
     `UPDATE regras_disponibilidade_pacote r
         SET vigencia_fim = CURRENT_DATE - 1
       WHERE r.pacote_id = $1::uuid
         AND r.ativo
-        AND r.vigencia_fim IS NULL
+        AND (r.vigencia_fim IS NULL OR r.vigencia_fim >= CURRENT_DATE)
         AND r.vigencia_inicio < CURRENT_DATE
+        AND EXISTS (SELECT 1 FROM configuracao_agenda c WHERE c.id = r.configuracao_agenda_id AND c.ativo)
         AND NOT EXISTS (
           SELECT 1 FROM unnest($2::smallint[], $3::uuid[]) AS e(dia, horario)
            WHERE e.dia = r.dia_semana AND e.horario = r.configuracao_agenda_id
@@ -729,6 +732,7 @@ export async function definirDisponibilidadePacoteAdmin(
       WHERE r.pacote_id = $1::uuid
         AND r.ativo
         AND r.vigencia_inicio >= CURRENT_DATE
+        AND EXISTS (SELECT 1 FROM configuracao_agenda c WHERE c.id = r.configuracao_agenda_id AND c.ativo)
         AND NOT EXISTS (
           SELECT 1 FROM unnest($2::smallint[], $3::uuid[]) AS e(dia, horario)
            WHERE e.dia = r.dia_semana AND e.horario = r.configuracao_agenda_id
