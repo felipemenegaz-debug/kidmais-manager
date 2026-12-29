@@ -1,0 +1,24 @@
+/* Orçamento com opções no fechamento negociado (telas aprovadas em 29/12/2026). Cores do painel; laranja fica para alerta. */
+.opcoes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:4px; }
+.opcoes button.aba.aba { display:grid; gap:2px; align-content:start; text-align:left; padding:12px 14px; min-height:104px; border-radius:12px; min-width:0; }
+.opcoes button.aba.aba[aria-pressed=true] { border-color:var(--km-violet); background:var(--km-violet-soft); box-shadow:0 0 0 1px var(--km-violet); }
+.aba small { color:var(--secondary-text); font-size:12px; }
+.aba strong { font-size:16px; overflow-wrap:anywhere; }
+.valor { font-size:15px; font-variant-numeric:tabular-nums; }
+.opcoes button.nova.nova.aba { place-content:center; text-align:center; border-style:dashed; font-weight:600; }
+.selo { display:inline-block; justify-self:start; margin-top:4px; padding:2px 9px; border-radius:999px; background:rgba(93,227,176,.14); color:var(--emerald-accent); font-size:12px; font-weight:600; }
+.dentro { margin-top:14px; padding:4px 16px 16px; border:1px solid var(--input-border); border-radius:12px; }
+.dentro h3 { margin:14px 0 0; font-size:15px; }
+.tabela { margin:0 0 8px; font-size:13px; color:var(--secondary-text); }
+.tabela button { margin-left:4px; }
+.bloco { padding:0 0 14px; margin:0 0 14px; border-bottom:1px solid var(--input-border); }
+.bloco h3 { margin:0 0 4px; font-size:15px; overflow-wrap:anywhere; }
+.bloco dl { margin-top:10px; }
+.escolha { margin:0 0 18px; padding:12px 14px; border-left:3px solid var(--emerald-accent); background:rgba(93,227,176,.07); border-radius:0 8px 8px 0; }
+.linhas { margin:14px 0 0; padding:0; list-style:none; border:1px solid var(--input-border); border-radius:10px; }
+.linhas li { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 14px; }
+.linhas li + li { border-top:1px solid var(--input-border); }
+.linhas li > span:first-child { overflow-wrap:anywhere; min-width:0; }
+.linhas li > span:last-child { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.linhas small { display:block; color:var(--secondary-text); font-size:13px; }
+@media(max-width:800px) { .opcoes { grid-template-columns:minmax(0,1fr); } .opcoes button.aba.aba { min-height:0; } .opcoes button.nova.nova.aba { min-height:52px; } }

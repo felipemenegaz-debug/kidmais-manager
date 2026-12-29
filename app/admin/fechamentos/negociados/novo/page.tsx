@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { notFound } from "next/navigation";
 import EditorNegociado from "@/components/admin/fechamentos-negociados/EditorNegociado";
+import { orcamentoOpcoesLigado } from "@/lib/fechamentos/propostas/conjunto";
 import { fechamentoNegociadoLigado } from "@/lib/fechamentos/propostas/http";
 
 type Busca = Promise<Record<string, string | string[] | undefined>>;
@@ -11,5 +12,5 @@ export default async function Page({ searchParams }: { searchParams: Busca }) {
   await connection();
   if (!fechamentoNegociadoLigado()) notFound();
   const q = await searchParams;
-  return <EditorNegociado propostaId={null} inicial={{ unidadeId: um(q.unidade), data: um(q.data), pacote: um(q.pacote), configuracaoId: um(q.horario) }} />;
+  return <EditorNegociado propostaId={null} inicial={{ unidadeId: um(q.unidade), data: um(q.data), pacote: um(q.pacote), configuracaoId: um(q.horario) }} opcoesLigadas={orcamentoOpcoesLigado()} />;
 }
