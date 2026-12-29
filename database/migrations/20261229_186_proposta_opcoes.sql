@@ -65,17 +65,21 @@ CREATE INDEX kidmais186_opcoes_proposta_idx ON public.proposta_fechamento_opcoes
 COMMENT ON TABLE public.proposta_fechamento_opcoes IS '186: opções (2 ou 3) de uma proposta negociada. Cada linha é uma versão da 151; o conjunto em vigor é o que contém a versão vigente. Imutável com a versão publicada.';
 
 -- Linha a linha: só entra em versão ainda não publicada (a versão é travada FOR SHARE, para serializar com a publicação) e em conjunto sem
--- nada publicado; só muda pelo espelho de "publicada" e não sai de versão publicada. Entrada e publicação do mesmo conjunto passam uma por vez. DELETE sem a versão visível é a exclusão em cascata do rascunho.
+-- nada publicado; só muda pelo espelho de "publicada" e não sai de versão publicada. Entrada, publicação e saída do mesmo conjunto passam uma por vez, só em
+-- READ COMMITTED (o padrão): com visão antiga do banco, a trava não impediria decidir sobre um conjunto que já mudou. DELETE sem a versão visível é a exclusão em cascata do rascunho.
 CREATE FUNCTION public.kidmais186_opcao_guardar() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   ja_publicada boolean;
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION '186: as opções da proposta só são gravadas em READ COMMITTED' USING ERRCODE = '25001';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('kidmais186:' || CASE WHEN TG_OP = 'DELETE' THEN OLD.conjunto_id ELSE NEW.conjunto_id END::text, 0));
   IF TG_OP = 'UPDATE' THEN
     IF OLD.publicada OR NOT NEW.publicada OR to_jsonb(NEW) - 'publicada' IS DISTINCT FROM to_jsonb(OLD) - 'publicada' THEN
       RAISE EXCEPTION '186: opção da proposta não é alterada; grave o conjunto de novo' USING ERRCODE = '23514';
     END IF;
-    PERFORM pg_advisory_xact_lock(hashtextextended('kidmais186:' || NEW.conjunto_id::text, 0));
     RETURN NEW;
   END IF;
   IF TG_OP = 'DELETE' THEN
@@ -85,7 +89,6 @@ BEGIN
     END IF;
     RETURN OLD;
   END IF;
-  PERFORM pg_advisory_xact_lock(hashtextextended('kidmais186:' || NEW.conjunto_id::text, 0));
   SELECT v.publicada INTO ja_publicada FROM public.proposta_fechamento_versoes v WHERE v.id = NEW.versao_id FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION '186: opção sem versão visível' USING ERRCODE = '23503';

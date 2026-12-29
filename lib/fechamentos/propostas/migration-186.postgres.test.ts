@@ -65,6 +65,18 @@ test("186: ciclo, recusas sem efeito e down de volta à anterior exata; a 151 co
 });
 
 const hex = () => randomBytes(32).toString("hex");
+const OPCAO = `INSERT INTO proposta_fechamento_opcoes (empresa_id, proposta_id, conjunto_id, versao_id, ordem, nome, recomendada) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)`;
+const publicarEm = (db: Client, v: string) => db.query(`UPDATE proposta_fechamento_versoes SET publicada = true, conteudo_hash = $2, publicado_por = preparado_por, publicado_em = now(), chave_publicacao = $3, resumo_entradas = $4 WHERE id = $1::uuid`, [v, hex(), hex(), hex()]);
+/** Proposta sintética com versões em preparação numeradas (sem conteúdo: só o que a 186 olha). */
+async function propostaDe(db: Client) {
+  const c = await cenario(db, 0);
+  const preco = (await db.query<{ t: string; p: string }>(`SELECT tabela_preco_id::text AS t, id::text AS p FROM precos_pacote WHERE pacote_id = $1::uuid`, [c.pacote])).rows[0];
+  const proposta = await id(db, `INSERT INTO propostas_fechamento (empresa_id, nome_referencia, criado_por) VALUES ($1::uuid, 'Festa da Ana', $2::uuid) RETURNING id`, [c.empresa, c.usuario]);
+  let numero = 0;
+  const versao = () => id(db, `INSERT INTO proposta_fechamento_versoes (empresa_id, proposta_id, numero, preparado_por, pacote_id, tabela_preco_id, preco_pacote_id, valida_ate, unidade_definida)
+    VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6::uuid, $7::uuid, now() + interval '7 days', true) RETURNING id`, [c.empresa, proposta, ++numero, c.usuario, c.pacote, preco.t, preco.p]);
+  return { c, proposta, versao };
+}
 async function erroDe(sql: string, v: unknown[], constraint: string | null, re: RegExp, rotulo: string) {
   await a.query("SAVEPOINT erro");
   let e = null as { constraint?: string; message: string } | null;
@@ -78,19 +90,9 @@ test("186: o banco só guarda conjunto inteiro, publicado junto e imutável; ras
   await a.query(UP);
   await a.query("BEGIN");
   try {
-    const nova = async () => {
-      const c = await cenario(a, 0);
-      const preco = (await a.query<{ t: string; p: string }>(`SELECT tabela_preco_id::text AS t, id::text AS p FROM precos_pacote WHERE pacote_id = $1::uuid`, [c.pacote])).rows[0];
-      const proposta = await id(a, `INSERT INTO propostas_fechamento (empresa_id, nome_referencia, criado_por) VALUES ($1::uuid, 'Festa da Ana', $2::uuid) RETURNING id`, [c.empresa, c.usuario]);
-      let numero = 0;
-      const versao = (p = proposta) => id(a, `INSERT INTO proposta_fechamento_versoes (empresa_id, proposta_id, numero, preparado_por, pacote_id, tabela_preco_id, preco_pacote_id, valida_ate, unidade_definida)
-        VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6::uuid, $7::uuid, now() + interval '7 days', true) RETURNING id`, [c.empresa, p, ++numero, c.usuario, c.pacote, preco.t, preco.p]);
-      return { c, proposta, versao };
-    };
-    const f = await nova(), g = await nova();
-    const OPCAO = `INSERT INTO proposta_fechamento_opcoes (empresa_id, proposta_id, conjunto_id, versao_id, ordem, nome, recomendada) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7)`;
+    const f = await propostaDe(a), g = await propostaDe(a);
     const de = (conjunto: string, versao: string, ordem: number, nome: string, recomendada: boolean, x = f, p = x.proposta) => [x.c.empresa, p, conjunto, versao, ordem, nome, recomendada];
-    const publicar = (v: string) => a.query(`UPDATE proposta_fechamento_versoes SET publicada = true, conteudo_hash = $2, publicado_por = preparado_por, publicado_em = now(), chave_publicacao = $3, resumo_entradas = $4 WHERE id = $1::uuid`, [v, hex(), hex(), hex()]);
+    const publicar = (v: string) => publicarEm(a, v);
     const conferir = async () => { await a.query("SET CONSTRAINTS ALL IMMEDIATE"); await a.query("SET CONSTRAINTS ALL DEFERRED"); };
     const adiado = async (re: RegExp, rotulo: string) => erroDe("SET CONSTRAINTS ALL IMMEDIATE", [], null, re, rotulo);
     const CONJUNTO = /2 ou 3 opções da mesma proposta/;
@@ -150,5 +152,64 @@ test("186: o banco só guarda conjunto inteiro, publicado junto e imutável; ras
   await a.query("INSERT INTO proposta_fechamento_opcoes (empresa_id, proposta_id, conjunto_id, versao_id, ordem, nome) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, 'Sintética')");
   try { await recusa(CONFIRMA + DOWN, /há opções gravadas; não apague histórico comercial/, "down com opção"); }
   finally { await a.query("DELETE FROM proposta_fechamento_opcoes"); await a.query("SET session_replication_role = origin"); }
+  await a.query(CONFIRMA + DOWN); await a.query("RESET kidmais.rollback_186");
+});
+
+/** Commits reais em duas conexões: apaga o que gravou (sem os gatilhos) e devolve o modelo sem a 186. */
+test("186: rascunho já confirmado não é publicado pela metade; entrada, publicação e saída do mesmo conjunto não se cruzam; só READ COMMITTED", { skip: !opt(), timeout: 300_000 }, async () => {
+  await a.query(UP);
+  const f = await propostaDe(a), v1 = await f.versao(), v2 = await f.versao(), v3 = await f.versao(), v4 = await f.versao(), v5 = await f.versao();
+  const de = (conjunto: string, versao: string, ordem: number, nome: string, recomendada: boolean) => [f.c.empresa, f.proposta, conjunto, versao, ordem, nome, recomendada];
+  const estado = async (conjunto: string) => (await a.query<{ ordem: number; publicada: boolean }>("SELECT ordem::int AS ordem, publicada FROM proposta_fechamento_opcoes WHERE conjunto_id = $1::uuid ORDER BY ordem", [conjunto])).rows.map((r) => `${r.ordem}${r.publicada ? "p" : ""}`);
+  const espera = async () => {
+    const pid = (b as unknown as { processID: number }).processID;
+    for (let i = 0; i < 200; i++) {
+      if ((await a.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [pid])).rowCount) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.fail("a segunda conexão não esperou a trava");
+  };
+  const par = async (conjunto: string, x: string, y: string) => {
+    await a.query("BEGIN"); await a.query(OPCAO, de(conjunto, x, 1, "Essencial", false)); await a.query(OPCAO, de(conjunto, y, 2, "Completa", true)); await a.query("COMMIT");
+  };
+  try {
+    const c1 = randomUUID();
+    await par(c1, v1, v2);
+    await a.query("BEGIN"); await publicarEm(a, v1);
+    await assert.rejects(a.query("COMMIT"), /publicadas todas juntas/);
+    assert.deepEqual(await estado(c1), ["1", "2"], "nada publicado");
+
+    // Visão antiga: recusada na hora, antes e depois de a outra conexão publicar.
+    await b.query("BEGIN ISOLATION LEVEL REPEATABLE READ"); await b.query("SELECT 1 FROM proposta_fechamento_opcoes");
+    await a.query("BEGIN"); await publicarEm(a, v1); await publicarEm(a, v2); await a.query("COMMIT");
+    await assert.rejects(b.query(OPCAO, de(c1, v3, 3, "Premium", false)), /READ COMMITTED/); await b.query("ROLLBACK");
+    assert.deepEqual(await estado(c1), ["1p", "2p"]);
+
+    // Entrada da terceira durante a publicação: espera e é recusada.
+    const c2 = randomUUID();
+    await par(c2, v3, v4);
+    await a.query("BEGIN"); await publicarEm(a, v3); await publicarEm(a, v4);
+    await b.query("BEGIN");
+    const tardia = b.query(OPCAO, de(c2, v5, 3, "Premium", false)).then(() => null, (e: Error) => e);
+    await espera(); await a.query("COMMIT");
+    assert.match((await tardia)?.message ?? "passou", /conjunto já publicado/); await b.query("ROLLBACK");
+
+    // Entrada da terceira durante a saída das duas (já conferida como vazia): espera e o COMMIT recusa a que sobraria.
+    const c3 = randomUUID(), v6 = await f.versao(), v7 = await f.versao();
+    await par(c3, v6, v7);
+    await a.query("BEGIN"); await a.query("DELETE FROM proposta_fechamento_opcoes WHERE conjunto_id = $1::uuid", [c3]); await a.query("SET CONSTRAINTS ALL IMMEDIATE");
+    await b.query("BEGIN");
+    const sobra = b.query(OPCAO, de(c3, v5, 3, "Premium", false)).then(() => null, (e: Error) => e);
+    await espera(); await a.query("COMMIT");
+    assert.equal(await sobra, null);
+    await assert.rejects(b.query("COMMIT"), /2 ou 3 opções da mesma proposta/);
+    assert.deepEqual(await estado(c3), []);
+  } finally {
+    for (const c of [a, b]) await c.query("ROLLBACK");
+    await a.query("SET session_replication_role = replica");
+    await a.query("DELETE FROM proposta_fechamento_opcoes"); await a.query("DELETE FROM proposta_fechamento_versoes WHERE proposta_id = $1::uuid", [f.proposta]);
+    await a.query("DELETE FROM propostas_fechamento WHERE id = $1::uuid", [f.proposta]);
+    await a.query("SET session_replication_role = origin");
+  }
   await a.query(CONFIRMA + DOWN); await a.query("RESET kidmais.rollback_186");
 });
