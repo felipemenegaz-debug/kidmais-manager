@@ -83,12 +83,14 @@ test('Felipe, 29/12: mínimo e máximo são digitados ao lado de Criar quantidad
   const render = (minimo: string, maximo: string, onChange: (p: Ponto[]) => void = () => {}) => precos.render('PrecosPorQuantidade', {
     pontos: [], limites: { minimo, maximo }, onLimites: (l: unknown) => mudou.push(l), onChange });
   const vazia = render('', '');
-  assert.match(texto(vazia), /Informe a menor e a maior quantidade/);
+  assert.match(texto(vazia), /Informe o mínimo e o máximo/);
   assert.equal(achar(vazia, 'button', /Criar quantidades/).props.disabled, true);
-  (achar(vazia, 'input', 'Menor quantidade de convidados').props.onChange as (e: unknown) => void)({ target: { value: '20' } });
-  (achar(vazia, 'input', 'Maior quantidade de convidados').props.onChange as (e: unknown) => void)({ target: { value: '40' } });
+  (achar(vazia, 'input', 'Mínimo de convidados do pacote').props.onChange as (e: unknown) => void)({ target: { value: '20' } });
+  (achar(vazia, 'input', 'Máximo de convidados do pacote').props.onChange as (e: unknown) => void)({ target: { value: '40' } });
   assert.deepEqual(mudou, [{ minimo: '20' }, { maximo: '40' }]);
-  assert.match(texto(render('40', '20')), /precisa ser igual ou maior/);
+  assert.match(texto(render('40', '20')), /máximo precisa ser igual ou maior/);
+  assert.match(texto(render('0', '50')), /inteiros a partir de 1/);
+  assert.match(texto(render('20,5', '50')), /inteiros a partir de 1/);
   let criados: Ponto[] = [];
   const pronta = render('20', '40', (p) => { criados = p; });
   assert.equal(achar(pronta, 'button', /Criar quantidades/).props.disabled, false);

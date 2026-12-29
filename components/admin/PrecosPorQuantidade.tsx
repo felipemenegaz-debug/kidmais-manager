@@ -143,16 +143,17 @@ export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
     <div className={styles.gerador}>
       <strong>Criar as quantidades</strong>
       <p>De
-        <input className={styles.inline} type="number" min={1} max={10000} aria-label="Menor quantidade de convidados" value={limites.minimo} onChange={(e) => onLimites({ minimo: e.target.value })} />
+        <input className={styles.inline} type="number" min={1} max={10000} step={1} aria-label="Mínimo de convidados do pacote" value={limites.minimo} onChange={(e) => onLimites({ minimo: e.target.value })} />
         a
-        <input className={styles.inline} type="number" min={1} max={10000} aria-label="Maior quantidade de convidados" value={limites.maximo} onChange={(e) => onLimites({ maximo: e.target.value })} />
+        <input className={styles.inline} type="number" min={1} max={10000} step={1} aria-label="Máximo de convidados do pacote" value={limites.maximo} onChange={(e) => onLimites({ maximo: e.target.value })} />
         convidados, de
         <input className={styles.inline} inputMode="numeric" aria-label="Intervalo entre as quantidades" value={passo} onChange={(e) => setPasso(e.target.value)} />
         em <b>{intervaloTela}</b>.</p>
       <button type="button" onClick={criarQuantidades} disabled={!limitesOk}>Criar quantidades</button>
-      {!limitesOk && <p className={styles.fraco}>{limites.minimo.trim() && limites.maximo.trim()
-        ? 'A maior quantidade precisa ser igual ou maior que a menor.'
-        : 'Informe a menor e a maior quantidade de convidados para criar a lista.'}</p>}
+      <p className={styles.fraco}>{limitesOk ? 'O mínimo e o máximo são os mesmos da seção 1.'
+        : !limites.minimo.trim() || !limites.maximo.trim() ? 'Informe o mínimo e o máximo de convidados do pacote. São os mesmos da seção 1.'
+          : [minimo, maximo].every((n) => Number.isInteger(n) && n >= 1) ? 'O máximo precisa ser igual ou maior que o mínimo.'
+            : 'Use números inteiros a partir de 1.'}</p>
     </div>
     {pontos.length > 0 && <div className={styles.lista} role="table" aria-label="Preço por quantidade de convidados">
       <div className={`${styles.linha} ${styles.cabecalho}`} role="row"><span role="columnheader">Convidados</span><span role="columnheader">Preço</span><span role="columnheader">Cada convidado a mais até a próxima</span><span /></div>

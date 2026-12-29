@@ -90,11 +90,6 @@ function camposPacote(pacote: Pacote) {
   };
 }
 
-/** O erro fica no alto da página: sem isto, a recusa de um cartão do fim da lista (excluir, arquivar) não aparece. */
-function mostrarErro(elemento: HTMLElement | null) {
-  elemento?.scrollIntoView({ block: 'center' });
-}
-
 function horaCurta(valor: string) {
   return valor.slice(0, 5);
 }
@@ -242,6 +237,17 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
     setErro('');
   }
 
+  /** Recusa de um cartão da lista: o aviso fica no alto da página e o cartão pode estar no fim. O formulário já mostra o erro junto do Salvar. */
+  const [recusasDaLista, setRecusasDaLista] = useState(0);
+  useEffect(() => {
+    if (recusasDaLista) document.getElementById('erro-pacotes')?.scrollIntoView({ block: 'center' });
+  }, [recusasDaLista]);
+
+  function erroDaLista(error: unknown, padrao: string) {
+    setErro(error instanceof Error ? error.message : padrao);
+    setRecusasDaLista((n) => n + 1);
+  }
+
   async function editar(id: string) {
     setErro('');
     setAviso('');
@@ -272,7 +278,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       });
       setItensEscolhidos(painel.itens ?? []);
     } catch (error) {
-      setErro(error instanceof Error ? error.message : 'Falha ao abrir o pacote.');
+      erroDaLista(error, 'Falha ao abrir o pacote.');
     } finally {
       setCarregando(false);
     }
@@ -382,7 +388,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       setAviso('Cópia criada.');
       await carregar();
     } catch (error) {
-      setErro(error instanceof Error ? error.message : 'Falha ao duplicar.');
+      erroDaLista(error, 'Falha ao duplicar.');
     } finally {
       setCarregando(false);
     }
@@ -403,7 +409,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       setAviso(acao === 'arquivar' ? 'Pacote arquivado.' : 'Pacote atualizado.');
       await carregar();
     } catch (error) {
-      setErro(error instanceof Error ? error.message : 'Falha ao atualizar.');
+      erroDaLista(error, 'Falha ao atualizar.');
     } finally {
       setCarregando(false);
     }
@@ -420,7 +426,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       setAviso('Pacote excluído.');
       await carregar();
     } catch (error) {
-      setErro(error instanceof Error ? error.message : 'Falha ao excluir.');
+      erroDaLista(error, 'Falha ao excluir.');
     } finally {
       setCarregando(false);
     }
@@ -460,7 +466,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       </div>
     </header>
     <div className={styles.content}>
-      {erro && <p role="alert" ref={mostrarErro} className={styles.error}>{erro}</p>}
+      {erro && <p role="alert" id="erro-pacotes" className={styles.error}>{erro}</p>}
       {aviso && <p role="status" className={styles.notice}>{aviso}</p>}
       {aConfirmar.length > 0 && !confirmando && <p role="status" className={styles.notice} data-aviso-precos-a-confirmar>{aConfirmar.length === 1 ? '1 pacote tem' : `${aConfirmar.length} pacotes têm`} preços a confirmar. Abra o pacote marcado na lista para revisar a conversão para quantidades cheias.</p>}
       <div className={styles.layout}>
