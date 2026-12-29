@@ -279,11 +279,8 @@ test('Kidmais na tela (18/11): regras da 006 entram no formulário só se couber
   assert.equal(admin.regrasCabemNaTela(telaCompleta.map((l) => ({ ...l, prioridade: 50 }))), false, 'grupo da tela com outra prioridade');
   // Astra r2, P2/P3: painel da agenda pelo horário escolhido, percentual com casas e ajuda sem desconto manual.
   const painel = codigo('components/admin/AdminDisponibilidade.tsx');
-  assert.match(painel, /descontoEfetivo\(config, pacote, selecionada, horario, true, idHorario\)/);
-  assert.match(painel, /descontoEfetivo\(config, pacote, data, horario, true, idHorario\)/);
+  assert.match(painel, /descontoDoDia\(config\.descontosEmpresa, venda\[data\], config\.promocoes\)/, 'o selo do dia é o mesmo da agenda do cliente');
   assert.doesNotMatch(painel, /Math\.round\(\w+\.percentual \* 100\)/);
-  assert.match(painel, /textoPercentual\(desconto\.percentual \* 100\)/);
-  assert.match(painel, /textoPercentual\(descontoSelecionado\.percentual \* 100\)/);
   assert.match(painel, /config\.descontosEmpresa\s*\?\s*"Regras comerciais por data existem/);
   const rg = (pct: number, configuracaoId: string | null) => ({ dia: 1, percentual: pct, titulo: null, vigenciaInicio: '2026-09-07', vigenciaFim: null, configuracaoId, prioridade: 100 });
   const porHorario = { pacoteOverrides: [], descontos: [], descontosEmpresa: { essencial: [rg(10, null), rg(12.5, 'T1')] } };
@@ -337,7 +334,8 @@ test('Astra r1 da Kidmais na tela: linha do tempo, rascunho que não muda preço
   assert.match(rota, /\.\.\.\(descontosEmpresa \? \{ descontosEmpresa \} : \{\}\),\s*configuracaoComercial,/);
   const painel = codigo('components/admin/AdminDisponibilidade.tsx');
   assert.match(painel, /descontosEmpresa: admin\.descontosEmpresa/);
-  assert.match(painel, /config\.descontosEmpresa \? \(\s*<div className=\{styles\.actionGroup\}>\s*<h3>Desconto desta data<\/h3>/, 'sem formulário de desconto por data com regras da empresa');
+  assert.match(painel, /config\.descontosEmpresa && periodoEmFoco && periodosDaData\.some\(\(p\) => p\.configuracaoId === idHorario\) && selecionada >= hojeIso && \(\s*<DescontoDaData /, 'desconto da data em qualquer horário, só com as regras que a cotação cobra');
+  assert.doesNotMatch(painel, /tipo: "desconto"/, 'sem o formulário antigo, que não era cobrado');
   // Tela usa o rascunho puro e mostra o desligamento agendado.
   const tela2 = codigo('components/admin/DescontoDiaSemana.tsx');
   assert.match(tela2, /useState<Rascunho>\(\(\) => rascunhoDoEstado\(estado\)\)/);

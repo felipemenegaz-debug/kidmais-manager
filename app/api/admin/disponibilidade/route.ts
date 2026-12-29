@@ -41,6 +41,10 @@ import { extrasDaDona, pacotesDaAgendaDaEmpresa } from "@/lib/comercial/disponib
 import { pertencimentoComprovado } from "@/lib/agenda/ocupantes-do-dia";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
+import type { SaloesPorConvidados } from "@/lib/disponibilidade/services/availability.service";
+import { combinadosPublicos } from "@/lib/agenda/combinados-publicos";
+import { vendaDosDias } from "@/lib/comercial/oferta-intervalo";
+import { formaSomaDia, lerRegrasPagamento, REGRAS_LEGADAS } from "@/lib/comercial/regras-pagamento";
 import { descontosDaDonaNoPainel } from "@/lib/comercial/descontos-dia";
 import {
   bloqueioLegadoSemDono,
@@ -360,7 +364,10 @@ export const GET = rota("/api/admin/disponibilidade", async function GET(request
       // Id da tela → código, como no fechamento administrativo: dona = ids V1 e código dos extras; demais = código próprio.
       const pacoteDaTela = q.get("pacote");
       const pacoteCodigo = pacoteDaTela ? codigoDoPacoteDoPainel(pacoteDaTela, dona) ?? undefined : undefined;
-      const opcoes = { duracaoMinutos: duracaoAceita(q.get("duracao")) ?? await duracaoDoPacoteDaEmpresa(tx, tenant.empresaComprovada, pacoteCodigo), incluirCombinados: true };
+      // 28/12/2026, só para o calendário da Agenda (`descontos=1`): os demais consumidores recebem a resposta de antes.
+      const comDescontos = q.get("descontos") === "1";
+      const saloesPorConvidados: SaloesPorConvidados | null = comDescontos ? { combinados: await combinadosPublicos(tx), livres: new Map(), minimos: new Set() } : null;
+      const opcoes = { duracaoMinutos: duracaoAceita(q.get("duracao")) ?? await duracaoDoPacoteDaEmpresa(tx, tenant.empresaComprovada, pacoteCodigo), incluirCombinados: true, ...(saloesPorConvidados ? { saloesPorConvidados } : {}) };
       // Horários calculados do recurso (substitui, no painel, a API pública sem tenant).
       const dias = data
         ? [await consultarDisponibilidadeData(dataSchema.parse(data), tx, undefined, escopo, opcoes)]
@@ -372,7 +379,12 @@ export const GET = rota("/api/admin/disponibilidade", async function GET(request
       const preReservas = primeiroDia && ultimoDia && q.get("preReservas") === "1"
         ? await preReservasDaAgenda(tx, escopo, tenant.empresaComprovada, primeiroDia, ultimoDia)
         : undefined;
+      // O selo de desconto do cliente depende do que está à venda em cada período; o Pix à vista que o servidor cobra (sem a
+      // 077, o legado) entra no total de cada dia.
+      const pagamento = comDescontos ? await lerRegrasPagamento(tx, tenant.empresaComprovada) ?? REGRAS_LEGADAS : null;
+      const venda = saloesPorConvidados && dias ? await vendaDosDias(tx, tenant.empresaComprovada, dona, dias, saloesPorConvidados) : null;
       return { ...(await montarConfigAdmin(tx, escopo, tenant.empresaComprovada, { dona, porEscopo: lido.porEscopo, unidades: lido.unidades, regime: regimeDaTela(lido) })), dias,
+        ...(pagamento ? { venda, pixAvista: { percentual: pagamento.pixAvistaPercentual, somaDia: formaSomaDia(pagamento, "PIX_AVISTA") } } : {}),
         ...(preReservas && { preReservas }), podeResolverLegado: lido.porEscopo && await podeResolverBloqueioLegado(tx, sessao.usuario_id) };
     });
     return NextResponse.json(resposta, {

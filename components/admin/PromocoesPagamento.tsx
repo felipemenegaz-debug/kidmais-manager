@@ -56,6 +56,14 @@ export function conferirPromocao(r: RascunhoPromocao, hoje: string, inicioTravad
   };
 }
 
+/**
+ * Trocar o início leva o fim junto quando ele ficaria antes do início ou ainda era a mesma data (promoção de um dia só).
+ * Um fim escolhido depois do início continua como está.
+ */
+export function comInicio(r: RascunhoPromocao, inicio: string): RascunhoPromocao {
+  return { ...r, inicio, fim: inicio && (r.fim < inicio || r.fim === r.inicio) ? inicio : r.fim };
+}
+
 /** "10% no pacote · festas de 01/12/2026 a 31/12/2026 · quinta a sábado". */
 export function resumoPromocao(p: Pick<CamposPromocao, 'inicio' | 'fim' | 'pacotePercentual' | 'diasSemana' | 'base'>): string {
   const periodo = p.base === 'festa' ? `festas de ${dataBr(p.inicio)} a ${dataBr(p.fim)}` : `fechando de ${dataBr(p.inicio)} a ${dataBr(p.fim)}`;
@@ -95,7 +103,7 @@ export default function PromocoesPagamento({ numero, aoMudar }: { numero: number
             setDesativando(null);
           }
         }} />
-      <FormularioPromocao key={`${editando ?? 'nova'}-${dados.promocoes.find((p) => p.id === editando)?.versao ?? ''}`} estado={dados}
+      <FormularioPromocao key={`${editando ?? 'nova'}-${dados.promocoes.find((p) => p.id === editando)?.versao ?? dados.promocoes.length}`} estado={dados}
         promocao={dados.promocoes.find((p) => p.id === editando) ?? null}
         aoCancelar={() => { setEditando(null); setAviso(null); }}
         aoSalvar={(novo, texto) => { setDados(novo); setEditando(null); setAviso({ tipo: 'ok', texto }); aoMudar?.(); }}
@@ -109,21 +117,26 @@ function Lista({ estado, editando, desativando, aoEditar, aoDesativar }: {
   estado: Instalada; editando: string | null; desativando: string | null; aoEditar: (id: string) => void; aoDesativar: (p: PromocaoAdmin) => void;
 }) {
   if (estado.promocoes.length === 0) return <p className={styles.muted}>Nenhuma promoção cadastrada.</p>;
-  return <ul className={styles.lista} aria-label="Promoções cadastradas">
-    {estado.promocoes.map((p) => {
-      const aberta = p.situacao === 'AGENDADA' || p.situacao === 'VIGENTE';
-      return <li key={p.id}>
-        <span><b>{p.nome}</b> · <small>{p.modeloAntigo && aberta ? 'Modelo antigo: sem efeito' : ROTULO_SITUACAO[p.situacao]}</small></span>
-        <span>
-          {p.modeloAntigo ? `Pix e cartão, ${dataBr(p.inicio)} a ${dataBr(p.fim)}${aberta ? ' (não vale mais; desative e crie uma nova)' : ''}` : resumoPromocao(p)}
-          {aberta && <>
-            {!p.modeloAntigo && <>{' '}<button type="button" className={styles.chip} disabled={editando === p.id || desativando !== null} onClick={() => aoEditar(p.id)}>Editar</button></>}
-            {' '}<button type="button" className={styles.chip} disabled={desativando !== null} onClick={() => aoDesativar(p)}>{desativando === p.id ? 'Desativando…' : 'Desativar'}</button>
-          </>}
-        </span>
-      </li>;
-    })}
-  </ul>;
+  // As que valem ou vão valer primeiro, com destaque; encerradas e desativadas ficam como histórico, sem botão.
+  const aberta = (p: PromocaoAdmin) => p.situacao === 'AGENDADA' || p.situacao === 'VIGENTE';
+  const abertas = estado.promocoes.filter(aberta);
+  const passadas = estado.promocoes.filter((p) => !aberta(p));
+  const item = (p: PromocaoAdmin) => <li key={p.id} className={`${aberta(p) ? '' : styles.inativa} ${editando === p.id ? styles.editando : ''}`.trim() || undefined}>
+    <b className={styles.promocaoPct}>{p.modeloAntigo ? '–' : `${p.pacotePercentual}%`}</b>
+    <div className={styles.promocaoTexto}>
+      <strong>{p.nome}<small className={`${styles.situacao} ${aberta(p) && !p.modeloAntigo ? styles.situacaoAtiva : ''}`}>{p.modeloAntigo && aberta(p) ? 'Modelo antigo: sem efeito' : ROTULO_SITUACAO[p.situacao]}</small></strong>
+      <span>{p.modeloAntigo ? `Pix e cartão, ${dataBr(p.inicio)} a ${dataBr(p.fim)}${aberta(p) ? ' (não vale mais; desative e crie uma nova)' : ''}` : resumoPromocao(p)}</span>
+    </div>
+    {aberta(p) && <div className={styles.promocaoAcoes}>
+      {!p.modeloAntigo && <button type="button" className={styles.botao} aria-label={`Editar a promoção ${p.nome}`} disabled={editando === p.id || desativando !== null} onClick={() => aoEditar(p.id)}>{editando === p.id ? 'Editando' : 'Editar'}</button>}
+      <button type="button" className={styles.botaoPerigo} aria-label={`Desativar a promoção ${p.nome}`} disabled={desativando !== null} onClick={() => aoDesativar(p)}>{desativando === p.id ? 'Desativando…' : 'Desativar'}</button>
+    </div>}
+  </li>;
+  return <>
+    <h3 className={styles.subtitulo}>Promoções criadas</h3>
+    {abertas.length ? <ul className={styles.promocoes} aria-label="Promoções criadas">{abertas.map(item)}</ul> : <p className={styles.muted}>Nenhuma promoção valendo ou agendada.</p>}
+    {passadas.length > 0 && <details className={styles.muted}><summary>Encerradas e desativadas ({passadas.length})</summary><ul className={styles.promocoes} aria-label="Promoções encerradas e desativadas">{passadas.map(item)}</ul></details>}
+  </>;
 }
 
 function FormularioPromocao({ estado, promocao, aoCancelar, aoSalvar, aoFalhar, limparAviso }: {
@@ -156,7 +169,8 @@ function FormularioPromocao({ estado, promocao, aoCancelar, aoSalvar, aoFalhar, 
     <input id={`promo-${chave}`}
       {...(tipo === 'pct' ? { type: 'number', inputMode: 'numeric' as const, min: 1, max: TETO_PROMOCAO, step: 1 } : tipo === 'data' ? { type: 'date', min: extra.min } : { type: 'text', maxLength: 160 })}
       readOnly={enviando || extra.readOnly} value={r[chave]} aria-invalid={erros[chave] ? true : undefined} aria-describedby={erros[chave] ? `promo-${chave}-erro` : undefined}
-      onChange={(e) => mudar({ [chave]: e.target.value })} />
+      autoFocus={chave === 'nome' && promocao !== null}
+      onChange={(e) => (chave === 'inicio' ? mudar(comInicio(r, e.target.value)) : mudar({ [chave]: e.target.value }))} />
     {erros[chave] && <span className={styles.erroCampo} id={`promo-${chave}-erro`}>{erros[chave]}</span>}
   </label>;
 
@@ -180,7 +194,7 @@ function FormularioPromocao({ estado, promocao, aoCancelar, aoSalvar, aoFalhar, 
     </fieldset>
     <div className={styles.campos}>
       {campo('inicio', r.base === 'festa' ? 'Festas a partir de' : 'Fechando a partir de', 'data', { min: estado.hoje, readOnly: inicioTravado !== null })}
-      {campo('fim', r.base === 'festa' ? 'Festas até (inclusive)' : 'Fechando até (inclusive)', 'data', { min: estado.hoje })}
+      {campo('fim', r.base === 'festa' ? 'Festas até (inclusive)' : 'Fechando até (inclusive)', 'data', { min: r.inicio > estado.hoje ? r.inicio : estado.hoje })}
     </div>
     <fieldset className={styles.grupo} disabled={enviando}>
       <legend>Dias da semana da festa (nenhum = todos)</legend>
@@ -200,7 +214,7 @@ function FormularioPromocao({ estado, promocao, aoCancelar, aoSalvar, aoFalhar, 
     </p>
     <div className={styles.acoes}>
       <button type="submit" className={styles.primario} disabled={!campos || enviando}>{enviando ? 'Salvando…' : promocao ? 'Salvar promoção' : 'Criar promoção'}</button>
-      {promocao && <button type="button" className={styles.chip} disabled={enviando} onClick={aoCancelar}>Cancelar</button>}
+      {promocao && <button type="button" className={styles.botao} disabled={enviando} onClick={aoCancelar}>Cancelar</button>}
       <small>Vale para cotações novas. Os fechamentos já feitos não mudam.</small>
     </div>
   </form>;

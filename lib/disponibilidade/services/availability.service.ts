@@ -57,6 +57,9 @@ export async function consultarDisponibilidadeData(
   return resultado;
 }
 
+/** Salões livres de cada candidato por número de convidados, como o cliente os vê (`combinados` = o cliente vê combinados). */
+export type SaloesPorConvidados = { combinados: boolean; livres: Map<HorarioCandidatoPublico, (convidados: number) => string[]>; minimos: Set<number> };
+
 /** 2c-2: duração da festa para o modo livre (o fim de cada início); sem ela, 4 horas. */
 export type OpcoesDisponibilidade = {
   /**
@@ -76,6 +79,8 @@ export type OpcoesDisponibilidade = {
   incluirCombinados?: boolean;
   /** Índice privado do pedido, nunca serializado na agenda pública. */
   saloesLivres?: Map<HorarioCandidatoPublico, string[]>;
+  /** Agenda do painel (28/12/2026): os salões livres para qualquer número de convidados, sem repetir a consulta. */
+  saloesPorConvidados?: SaloesPorConvidados;
   /** Executor do pool que reaproveita sondagens no pedido e permite leituras paralelas. */
   executorComSondagensReutilizadas?: DbExecutor;
 };
@@ -579,10 +584,10 @@ export async function consultarDisponibilidadePeriodo(
 
     const convidados = opcoes?.convidados ?? null;
     const periodos = livre
-      ? [calcularPeriodoPublico(livre, bloqueiosDoDia, ocupacoesDoDia, regra, gerarCandidatosLivres(livre.passoInicioMinutos, duracao), opcoes?.saloesDoPacote ?? null, convidados, opcoes?.saloesLivres)]
+      ? [calcularPeriodoPublico(livre, bloqueiosDoDia, ocupacoesDoDia, regra, gerarCandidatosLivres(livre.passoInicioMinutos, duracao), opcoes?.saloesDoPacote ?? null, convidados, opcoes?.saloesLivres, opcoes?.saloesPorConvidados)]
       : configuracoes
         .filter((config) => horarioValeNaData(config, data))
-        .map((config) => calcularPeriodoPublico(config, bloqueiosDoDia, ocupacoesDoDia, regra, undefined, opcoes?.saloesDoPacote ?? null, convidados, opcoes?.saloesLivres));
+        .map((config) => calcularPeriodoPublico(config, bloqueiosDoDia, ocupacoesDoDia, regra, undefined, opcoes?.saloesDoPacote ?? null, convidados, opcoes?.saloesLivres, opcoes?.saloesPorConvidados));
     // S-C: o motivo do dia só existe com convidados e capacidade por salão; sem eles, a resposta é a de antes.
     const motivoDia = convidados ? motivoAgregado(periodos.map((p) => p.capacidade)) : null;
     return motivoDia ? { data, periodos, motivoDia } : { data, periodos };
@@ -598,6 +603,7 @@ function calcularPeriodoPublico(
   saloesDoPacote: string[] | null = null,
   convidados: number | null = null,
   saloesLivres?: Map<HorarioCandidatoPublico, string[]>,
+  saloesPorConvidados?: SaloesPorConvidados,
 ): PeriodoDisponibilidadePublica {
   const horarios = candidatos.map((candidato) => {
     const bloqueado = bloqueios.some((bloqueio) =>
@@ -617,6 +623,12 @@ function calcularPeriodoPublico(
       status: indisponivel ? ("INDISPONIVEL" as const) : ("DISPONIVEL" as const),
       ...(capacidade ? { capacidade } : {}),
     };
+    if (saloesPorConvidados && regra?.capacidadeTipo === "POR_SALAO") {
+      const visivel = (id: string) => saloesPorConvidados.combinados || (regra.conjuntos?.[id]?.length ?? 1) <= 1;
+      for (const id of regra.saloesDoEscopo) if (regra.minimoPorSalao?.[id]) saloesPorConvidados.minimos.add(regra.minimoPorSalao[id]!);
+      saloesPorConvidados.livres.set(horario, (n) => (situacaoPorSalao(regra, config.id, candidato, ocupacoesConfirmadas, saloesDoPacote, n, bloqueado) ?? [])
+        .filter((s) => s.situacao === "livre" && visivel(s.salaoId)).map((s) => s.salaoId));
+    }
     if (saloesLivres && convidados && regra?.capacidadeTipo === "POR_SALAO") {
       const situacoes = situacaoPorSalao(regra, config.id, candidato, ocupacoesConfirmadas, saloesDoPacote, convidados, bloqueado);
       saloesLivres.set(horario, situacoes?.filter(s => s.situacao === "livre").map(s => s.salaoId) ?? []);
