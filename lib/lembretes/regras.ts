@@ -1,0 +1,168 @@
+import { somarDias } from "../financeiro/calculos.ts";
+
+/**
+ * Lembretes de parcela e confirmação da festa: a lista dos próximos 30 dias (fatia 1a). Puro: sem banco, sem rede e sem
+ * envio. A lista é sempre recalculada da situação atual, então rodar de novo não duplica nada.
+ *
+ * Regras aprovadas em 29/12/2026: parcela 3 dias antes e no dia; festa 10 e 5 dias antes; de segunda a sexta. Data que cai
+ * no fim de semana é ANTECIPADA, nunca adiada. No máximo 1 mensagem por dia e 3 em 7 dias por telefone.
+ */
+export const HORIZONTE_DIAS = 30;
+export const DIAS_PARCELA_ANTES = 3;
+export const DIAS_FESTA = [10, 5] as const;
+/** A confirmação só vale até este tanto de dias antes da festa; depois, a equipe liga. */
+export const DIAS_FESTA_LIMITE = 3;
+export const LIMITE_SEMANA = 3;
+
+export type TipoLembrete = "PARCELA_ANTES" | "PARCELA_NO_DIA" | "FESTA" | "FESTA_SEGUNDA";
+
+export type Motivo =
+  | "CONTRATO_CANCELADO" | "FESTA_REMOVIDA" | "CONTRATO_SEM_ASSINATURA"
+  | "PIX_PRONTO" | "PIX_CONFERIR" | "PIX_CONFERIDO_SEM_BAIXA" | "PIX_SEM_RESPOSTA" | "PIX_DESCONECTADO" | "FAMILIA_AVISOU"
+  | "PEDIU_PARA_PARAR" | "CLIENTE_INATIVO" | "SEM_TELEFONE" | "FESTA_INCOMPLETA" | "LIMITE_DE_MENSAGENS";
+
+/** Quem recebe. `bloqueio` vem do cadastro e vale para todas as mensagens da família. */
+export type Familia = { clienteId: string; nome: string; telefone: string | null; bloqueio: Motivo | null };
+
+export type ParcelaAberta = {
+  parcelaId: string; contratoId: string; festaId: string | null; clienteId: string;
+  numero: number; total: number; saldoCentavos: number; vencimento: string; dataFesta: string; bloqueio: Motivo | null;
+};
+export type FestaProxima = {
+  festaId: string; contratoId: string; clienteId: string; data: string; inicio: string | null; fim: string | null; convidados: number | null;
+  bloqueio: Motivo | null;
+};
+
+export type ItemParcela = { parcelaId: string; contratoId: string; numero: number; total: number; saldoCentavos: number; dataFesta: string };
+export type Lembrete = {
+  chave: string; tipo: TipoLembrete; envio: string; clienteId: string; familia: string;
+  /** Sempre preenchido numa mensagem livre; nulo só quando falta o número. */
+  telefone: string | null;
+  parcelas: ItemParcela[]; vencimento: string | null;
+  festa: { festaId: string; contratoId: string; data: string; inicio: string | null; fim: string | null; convidados: number | null } | null;
+  /** Data que a regra pediria, quando a mensagem mudou de dia. */
+  previsto: string | null;
+  motivo: Motivo | null;
+};
+
+const diaDaSemana = (dia: string) => new Date(`${dia}T12:00:00Z`).getUTCDay();
+const util = (dia: string) => { const d = diaDaSemana(dia); return d !== 0 && d !== 6; };
+
+/** O próprio dia, se for de segunda a sexta; senão, a sexta anterior. */
+export function anteciparDiaUtil(dia: string) {
+  let d = dia;
+  while (!util(d)) d = somarDias(d, -1);
+  return d;
+}
+function proximoDiaUtil(dia: string) {
+  let d = somarDias(dia, 1);
+  while (!util(d)) d = somarDias(d, 1);
+  return d;
+}
+
+/** `validade`: último dia em que a mensagem ainda serve. */
+type Candidato = Lembrete & { validade: string; prioridade: number };
+const PRIORIDADE: Record<TipoLembrete, number> = { PARCELA_NO_DIA: 1, FESTA: 2, FESTA_SEGUNDA: 2, PARCELA_ANTES: 3 };
+
+function candidato(tipo: TipoLembrete, alvo: string, referencia: string, ideal: string, validade: string, familia: Familia,
+  resto: Pick<Lembrete, "parcelas" | "vencimento" | "festa" | "motivo">): Candidato {
+  const envio = anteciparDiaUtil(ideal);
+  return { chave: `${tipo}:${alvo}:${referencia}`, tipo, envio, previsto: envio === ideal ? null : ideal, validade, prioridade: PRIORIDADE[tipo],
+    clienteId: familia.clienteId, familia: familia.nome, telefone: familia.telefone, ...resto };
+}
+
+/**
+ * Parcelas livres da mesma família, com o mesmo vencimento e o mesmo aviso, viram uma mensagem com a soma. Parcela impedida
+ * fica sozinha: o Pix de uma não segura o lembrete da outra.
+ */
+function juntar(lista: Candidato[]): Candidato[] {
+  const grupos = new Map<string, Candidato>();
+  const saida: Candidato[] = [];
+  for (const c of lista) {
+    if (c.motivo || !c.vencimento) { saida.push(c); continue; }
+    const k = `${c.tipo}|${c.clienteId}|${c.vencimento}`;
+    const g = grupos.get(k);
+    if (g) g.parcelas.push(...c.parcelas);
+    else { grupos.set(k, c); saida.push(c); }
+  }
+  return saida;
+}
+
+/**
+ * Distribui as livres pelos dias, respeitando o limite por telefone. Quem não coube passa para o próximo dia útil enquanto
+ * servir; passou da validade, fica com LIMITE_DE_MENSAGENS.
+ */
+function distribuir(livres: Candidato[], inicio: string, fim: string): Candidato[] {
+  const enviadas = new Map<string, string[]>();
+  const saida: Candidato[] = [];
+  let espera: Candidato[] = [];
+  for (let dia = inicio; dia <= fim; dia = somarDias(dia, 1)) {
+    if (!util(dia)) continue;
+    const doDia = [...espera, ...livres.filter((c) => c.envio === dia)]
+      .sort((a, b) => a.prioridade - b.prioridade || a.validade.localeCompare(b.validade) || a.chave.localeCompare(b.chave));
+    espera = [];
+    for (const c of doDia) {
+      const datas = enviadas.get(c.telefone!) ?? [];
+      const semana = datas.filter((d) => d > somarDias(dia, -7)).length;
+      if (!datas.includes(dia) && semana < LIMITE_SEMANA) {
+        enviadas.set(c.telefone!, [...datas, dia]);
+        saida.push(c.envio === dia ? c : { ...c, envio: dia, previsto: c.previsto ?? c.envio });
+      } else if (proximoDiaUtil(dia) <= c.validade) {
+        espera.push(c);
+      } else {
+        saida.push({ ...c, motivo: "LIMITE_DE_MENSAGENS" });
+      }
+    }
+  }
+  // Sobrou para depois da janela: entra na lista de amanhã, quando o dia aparecer.
+  return saida;
+}
+
+/** Uma linha por parcela ou festa impedida (a primeira data), para a equipe não ver o mesmo problema duas vezes. */
+function umaPorAlvo(impedidas: Candidato[]): Candidato[] {
+  const vistos = new Set<string>();
+  return [...impedidas].sort(porData).filter((c) => {
+    const alvo = c.festa ? `F${c.festa.festaId}` : c.parcelas.map((p) => p.parcelaId).join("+");
+    if (vistos.has(alvo)) return false;
+    vistos.add(alvo);
+    return true;
+  });
+}
+const porData = (a: Lembrete, b: Lembrete) => a.envio.localeCompare(b.envio) || a.familia.localeCompare(b.familia, "pt-BR") || a.chave.localeCompare(b.chave);
+const limpo = ({ validade: _v, prioridade: _p, ...l }: Candidato): Lembrete => { void _v; void _p; return l; };
+
+/** `inicio`: primeiro dia que ainda serve (hoje, ou amanhã depois das 18h). Nada anterior a ele entra: o passado não sai. */
+export function montarLista(entrada: { inicio: string; familias: readonly Familia[]; parcelas: readonly ParcelaAberta[]; festas: readonly FestaProxima[] }) {
+  const { inicio } = entrada;
+  const fim = somarDias(inicio, HORIZONTE_DIAS);
+  const familias = new Map(entrada.familias.map((f) => [f.clienteId, f]));
+  const motivoDe = (f: Familia, proprio: Motivo | null) => proprio ?? f.bloqueio ?? (f.telefone ? null : "SEM_TELEFONE");
+  const todos: Candidato[] = [];
+  for (const p of entrada.parcelas) {
+    const f = familias.get(p.clienteId);
+    if (!f || (p.saldoCentavos <= 0 && p.bloqueio !== "CONTRATO_CANCELADO")) continue;
+    const resto = () => ({ parcelas: [{ parcelaId: p.parcelaId, contratoId: p.contratoId, numero: p.numero, total: p.total, saldoCentavos: p.saldoCentavos, dataFesta: p.dataFesta }],
+      vencimento: p.vencimento, festa: null, motivo: motivoDe(f, p.bloqueio) });
+    todos.push(candidato("PARCELA_ANTES", p.parcelaId, p.vencimento, somarDias(p.vencimento, -DIAS_PARCELA_ANTES), somarDias(p.vencimento, -1), f, resto()));
+    // A do dia só serve no próprio dia do envio: adiada, chegaria depois do vencimento.
+    todos.push(candidato("PARCELA_NO_DIA", p.parcelaId, p.vencimento, p.vencimento, anteciparDiaUtil(p.vencimento), f, resto()));
+  }
+  for (const e of entrada.festas) {
+    const f = familias.get(e.clienteId);
+    if (!f) continue;
+    const incompleta = !e.inicio || !e.fim || e.convidados === null ? "FESTA_INCOMPLETA" as const : null;
+    const resto = () => ({ parcelas: [], vencimento: null, motivo: motivoDe(f, e.bloqueio ?? incompleta),
+      festa: { festaId: e.festaId, contratoId: e.contratoId, data: e.data, inicio: e.inicio, fim: e.fim, convidados: e.convidados } });
+    const [primeira, segunda] = DIAS_FESTA.map((n) => somarDias(e.data, -n));
+    // A primeira nunca escorrega até o dia da segunda: seriam dois pedidos iguais seguidos.
+    todos.push(candidato("FESTA", e.festaId, e.data, primeira, somarDias(anteciparDiaUtil(segunda), -1), f, resto()));
+    todos.push(candidato("FESTA_SEGUNDA", e.festaId, e.data, segunda, somarDias(e.data, -DIAS_FESTA_LIMITE), f, resto()));
+  }
+  const naJanela = juntar(todos.filter((c) => c.envio >= inicio && c.envio <= fim));
+  const distribuidas = distribuir(naJanela.filter((c) => !c.motivo), inicio, fim);
+  return {
+    inicio, fim,
+    livres: distribuidas.filter((c) => !c.motivo).sort(porData).map(limpo),
+    impedidas: umaPorAlvo([...naJanela.filter((c) => c.motivo), ...distribuidas.filter((c) => c.motivo)]).map(limpo),
+  };
+}

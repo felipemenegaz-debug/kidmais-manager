@@ -1,0 +1,36 @@
+/* Lembretes (fatia 1a): desenho aprovado por Felipe em 29/12/2026. Fundo e cartões escuros; as linhas nunca são brancas. */
+.pagina{max-width:1200px;margin:0 auto;padding:32px;font:14px/1.5 var(--admin-font);color:var(--main-text)}
+.pagina h1{margin:0 0 6px;font-size:28px;font-weight:600;letter-spacing:-.6px;line-height:1.2}
+.pagina p{margin:0}
+.pagina button,.pagina a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid rgba(184,194,216,.42);background:linear-gradient(#1B2238,#151B2E);color:#F5F7FC;font:600 14px/1.2 var(--admin-font);text-decoration:none;cursor:pointer}
+.pagina button:focus-visible,.pagina a:focus-visible{outline:2px solid #5DE3B0;outline-offset:3px}
+.pagina .leve{background:transparent;font-weight:500}
+.intro,.pix{color:#B8C2D8;max-width:75ch}
+.resumo{margin:18px 0 0!important;font-size:16px;font-weight:600}
+.pix{margin:14px 0 18px!important;font-size:13px}
+.aviso{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;margin:16px 0;padding:14px 16px;border-left:3px solid #FF7A3D;border-radius:0 8px 8px 0;background:rgba(255,122,61,.09)}
+.aviso p{flex:1 1 320px;min-width:0}
+.card{padding:22px;border:1px solid transparent;border-radius:12px;background:linear-gradient(115deg,#1c2237,#151B2E 28%,#0d1222) padding-box,linear-gradient(120deg,rgba(124,58,237,.65),rgba(93,227,176,.5),rgba(124,58,237,.65)) border-box}
+.abas{display:flex;gap:4px;margin:0 0 16px;border-bottom:1px solid rgba(255,255,255,.1);overflow-x:auto}
+.pagina .abas button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:#B8C2D8;font-weight:400;white-space:nowrap}
+.pagina .abas button:focus-visible{outline-offset:-3px}
+.pagina .abas button[aria-selected=true]{color:#F5F7FC;font-weight:600;border-bottom-color:#7C3AED}
+.pagina .dia{margin:20px 0 8px;font-size:14px;font-weight:600;color:#C9B6FF}
+.linhas{margin:0;padding:0;list-style:none;border:1px solid rgba(255,255,255,.07);border-radius:10px;background:rgba(255,255,255,.03)}
+.linhas>li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;align-items:center;padding:13px 16px}
+.linhas>li+li{border-top:1px solid rgba(255,255,255,.07)}
+.quem{min-width:0;overflow-wrap:anywhere}
+.quem strong{font-size:15px;font-weight:600}
+.quem p{margin-top:2px;color:#B8C2D8;font-size:13px}
+.pagina .quem .motivo{color:#FFB48F}
+.botoes{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.texto{grid-column:1/-1;margin-top:6px!important;padding:14px 16px;border:1px solid rgba(255,255,255,.09);border-radius:12px;background:#0d1222;overflow-wrap:anywhere;user-select:text}
+.copiado{grid-column:1/-1;color:#5DE3B0;font-size:13px}
+.copiado:empty{display:none}
+.vazio{padding:26px 16px;text-align:center;color:#B8C2D8}
+@media(max-width:800px){
+  .pagina{padding:20px 16px 40px}
+  .card{padding:16px}
+  .linhas>li{grid-template-columns:minmax(0,1fr)}
+  .botoes{justify-content:flex-start;margin-top:4px}
+}

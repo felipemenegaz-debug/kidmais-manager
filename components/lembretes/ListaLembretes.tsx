@@ -1,0 +1,142 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { adminFetch } from '@/lib/http/admin-fetch';
+import { MOTIVOS, diaBr, reais } from '@/lib/lembretes/textos';
+import type { ListaLembretes as Lista, LembreteDaTela } from '@/lib/lembretes/servico';
+import styles from './lembretes.module.css';
+
+/**
+ * Lembretes (fatia 1a): quem lembrar nos próximos 30 dias, com o texto pronto para copiar, e quem não deve ser lembrado
+ * agora, com o motivo. O sistema não envia nada nesta fatia, e a tela diz isso.
+ */
+type Lido = { dados: Lista | null; erro: string; podeTentar: boolean };
+type Aba = 'livres' | 'impedidas';
+
+const plural = (n: number, um: string, mais: string) => `${n} ${n === 1 ? um : mais}`;
+/** "Hoje, terça-feira, 05/01" ou "Quarta-feira, 06/01". */
+export function rotuloDoDia(dia: string, hoje: string) {
+  const semana = new Date(`${dia}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' });
+  return `${dia === hoje ? `Hoje, ${semana}` : semana[0].toUpperCase() + semana.slice(1)}, ${diaBr(dia).slice(0, 5)}`;
+}
+export function detalheDoLembrete(l: LembreteDaTela) {
+  if (l.festa) {
+    const horario = l.festa.inicio && l.festa.fim ? `, das ${l.festa.inicio} às ${l.festa.fim}` : '';
+    return `${l.tipo === 'FESTA_SEGUNDA' ? 'Segundo pedido de confirmação' : 'Confirmação'} da festa de ${diaBr(l.festa.data)}${horario}`;
+  }
+  const nomes = l.parcelas.map((p) => `${p.numero} de ${p.total}`);
+  const soma = l.parcelas.reduce((s, p) => s + p.saldoCentavos, 0);
+  return `${nomes.length === 1 ? `Parcela ${nomes[0]}` : `Parcelas ${nomes.join(' e ')}`}, ${reais(soma)}, vence em ${diaBr(l.vencimento!)}`;
+}
+/** Por que a mensagem está num dia diferente do que a regra pediria. */
+export function notaDoDia(l: LembreteDaTela) {
+  if (l.tipo === 'FESTA_SEGUNDA' && !l.motivo) return 'Só mande se a família não respondeu à primeira.';
+  if (!l.previsto || l.motivo) return null;
+  return l.envio < l.previsto ? 'Antecipado por causa do fim de semana.' : 'Passou para este dia para a família não receber duas mensagens juntas.';
+}
+export function atalho(l: LembreteDaTela): { href: string; rotulo: string } | null {
+  if (!l.motivo) return null;
+  const contrato = l.festa?.contratoId ?? l.parcelas[0]?.contratoId;
+  switch (MOTIVOS[l.motivo].destino) {
+    case 'FINANCEIRO': return { href: '/admin/financeiro/contas-receber', rotulo: 'Abrir Contas a receber' };
+    case 'CLIENTE': return { href: `/clientes/${l.clienteId}`, rotulo: 'Abrir cadastro' };
+    case 'CONTRATO': return { href: `/admin/contratos?contratoId=${contrato}`, rotulo: 'Abrir contrato' };
+    case 'FESTA': return l.festa ? { href: `/admin/festas/${l.festa.festaId}`, rotulo: 'Abrir festa' } : null;
+    default: return null;
+  }
+}
+
+async function ler(): Promise<Lido> {
+  try {
+    const r = await adminFetch('/api/admin/lembretes', { cache: 'no-store' });
+    const corpo = await r.json().catch(() => null);
+    if (r.ok && corpo?.ok && Array.isArray(corpo.data?.livres)) return { dados: corpo.data as Lista, erro: '', podeTentar: false };
+    if (r.status === 403) return { dados: null, erro: 'Você não tem acesso aos valores desta empresa. Peça ajuda à Gestão.', podeTentar: false };
+    return { dados: null, erro: 'Não foi possível carregar os lembretes.', podeTentar: true };
+  } catch {
+    return { dados: null, erro: 'Não foi possível carregar os lembretes. Confira a conexão.', podeTentar: true };
+  }
+}
+
+export default function ListaLembretes() {
+  const [lido, setLido] = useState<Lido | null>(null);
+  const [tentativa, setTentativa] = useState(0);
+  const [aba, setAba] = useState<Aba>('livres');
+  const [aberta, setAberta] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<{ chave: string; texto: string } | null>(null);
+  const abas = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let vivo = true;
+    void ler().then((r) => { if (vivo) setLido(r); });
+    return () => { vivo = false; };
+  }, [tentativa]);
+
+  async function copiar(l: LembreteDaTela) {
+    try {
+      await navigator.clipboard.writeText(l.texto ?? '');
+      setAviso({ chave: l.chave, texto: 'Texto copiado. Cole na conversa da família.' });
+    } catch {
+      setAberta(l.chave);
+      setAviso({ chave: l.chave, texto: 'Não foi possível copiar. Selecione o texto e copie.' });
+    }
+  }
+  function trocar(nova: Aba) { setAba(nova); setAviso(null); }
+
+  const dados = lido?.dados;
+  const lista = dados ? dados[aba] : [];
+  const dias = [...new Set(lista.map((l) => l.envio))];
+  const familias = new Set(dados?.livres.map((l) => l.clienteId)).size;
+
+  return <main className={styles.pagina}>
+    <h1>Lembretes</h1>
+    <p className={styles.intro}>Quem lembrar nos próximos 30 dias. O sistema ainda não envia: copie o texto e mande pelo WhatsApp do buffet.</p>
+    {!lido && <p className={styles.vazio} role="status">Carregando os lembretes…</p>}
+    {lido?.erro && <div className={styles.aviso} role="alert"><p>{lido.erro}</p>
+      {lido.podeTentar && <button type="button" onClick={() => { setLido(null); setTentativa((n) => n + 1); }}>Tentar de novo</button>}</div>}
+    {dados && <>
+      <p className={styles.resumo}>{dados.livres.length
+        ? `${plural(dados.livres.length, 'mensagem', 'mensagens')} para ${plural(familias, 'família', 'famílias')}, de ${diaBr(dados.inicio)} a ${diaBr(dados.fim)}.`
+        : `Nenhuma mensagem de ${diaBr(dados.inicio)} a ${diaBr(dados.fim)}.`}</p>
+      {dados.vencidas.quantidade > 0 && <div className={styles.aviso}>
+        <p><b>{plural(dados.vencidas.quantidade, 'parcela já venceu', 'parcelas já venceram')}, {reais(dados.vencidas.totalCentavos)}.</b> {dados.vencidas.quantidade === 1 ? 'Ela não entra nesta lista. Confira se já foi paga antes de falar com a família.' : 'Elas não entram nesta lista. Confira se alguma já foi paga antes de falar com a família.'}</p>
+        <Link href="/admin/financeiro/contas-receber">Ver parcelas</Link></div>}
+      <p className={styles.pix}>{dados.pixPercebido
+        ? 'O Pix gerado na Área da Família aparece sozinho em Contas a receber. Depois que alguém confirma lá, a parcela sai desta lista.'
+        : 'Sua conta do Asaas não está ligada, então o sistema não percebe o Pix sozinho. Registre os pagamentos antes de mandar um lembrete.'}</p>
+      <section className={styles.card}>
+        <div ref={abas} className={styles.abas} role="tablist" aria-label="Lembretes" onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          e.preventDefault();
+          const nova: Aba = aba === 'livres' ? 'impedidas' : 'livres';
+          trocar(nova);
+          abas.current?.querySelector<HTMLButtonElement>(`#aba-${nova}`)?.focus();
+        }}>
+          {([['livres', 'Para lembrar'], ['impedidas', 'Não lembrar agora']] as const).map(([id, rotulo]) =>
+            <button key={id} id={`aba-${id}`} type="button" role="tab" aria-selected={aba === id} aria-controls="lembretes-lista" tabIndex={aba === id ? 0 : -1} onClick={() => trocar(id)}>{rotulo} ({dados[id].length})</button>)}
+        </div>
+        <div id="lembretes-lista" role="tabpanel" aria-labelledby={`aba-${aba}`}>
+          {!lista.length && <p className={styles.vazio}>{aba === 'livres' ? 'Nenhuma família para lembrar neste período.' : 'Nenhuma família com impedimento neste período.'}</p>}
+          {dias.map((dia) => <section key={dia} aria-label={rotuloDoDia(dia, dados.hoje)}>
+            <h2 className={styles.dia}>{rotuloDoDia(dia, dados.hoje)}</h2>
+            <ul className={styles.linhas}>{lista.filter((l) => l.envio === dia).map((l) => {
+              const nota = notaDoDia(l), ir = atalho(l), mostra = aberta === l.chave;
+              return <li key={l.chave}>
+                <div className={styles.quem}><strong>{l.familia}</strong><p>{detalheDoLembrete(l)}</p>
+                  {nota && <p>{nota}</p>}
+                  {l.motivo && <><p className={styles.motivo}>{MOTIVOS[l.motivo].titulo}</p><p>{MOTIVOS[l.motivo].acao}</p></>}</div>
+                <div className={styles.botoes}>
+                  {l.texto && <><button type="button" className={styles.leve} aria-expanded={mostra} onClick={() => setAberta(mostra ? null : l.chave)}>{mostra ? 'Fechar texto' : 'Ver texto'}</button>
+                    <button type="button" onClick={() => void copiar(l)}>Copiar texto</button></>}
+                  {ir && <Link href={ir.href}>{ir.rotulo}</Link>}
+                </div>
+                {mostra && l.texto && <p className={styles.texto}>{l.texto}</p>}
+                <p className={styles.copiado} role="status">{aviso?.chave === l.chave ? aviso.texto : ''}</p>
+              </li>;
+            })}</ul>
+          </section>)}
+        </div>
+      </section>
+    </>}
+  </main>;
+}
