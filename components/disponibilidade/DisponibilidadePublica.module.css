@@ -576,6 +576,8 @@
 /* Célula estreita: no celular e quando as duas colunas dividem uma tela média. */
 @media (max-width: 620px), (min-width: 861px) and (max-width: 1100px) {
   .discountBadge { bottom: 6px; padding: 1px 4px; font-size: 8.5px; }
+  /* "até 23,5%" em duas linhas para caber na célula. */
+  .discountBadgeLong { bottom: 4px; width: min-content; border-radius: 8px; line-height: 1.05; text-align: center; white-space: normal; }
 }
 
 /* Telas de ~320px (Fable r4 P3): a ★ menor e no canto, longe do segundo dígito. */

@@ -456,7 +456,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                     className={`${styles.day} ${!info || passado ? styles.dayNeutral : livre ? styles.dayAvailable : styles.dayUnavailable} ${passado ? styles.dayPast : ""} ${desconto ? styles.dayDiscount : ""} ${dataSelecionada === data ? styles.daySelected : ""}`}
                   >
                     <strong>{dia}</strong>
-                    {desconto ? <em className={styles.discountBadge} aria-hidden="true">{desconto.selo}</em> : null}
+                    {desconto ? <em className={`${styles.discountBadge} ${desconto.selo.length > 7 ? styles.discountBadgeLong : ""}`} aria-hidden="true">{desconto.selo}</em> : null}
                     {desconto?.promocao ? <i className={styles.promoStar} aria-hidden="true">★</i> : null}
                     {!passado && info ? <small aria-hidden="true">{livre ? "✓" : "×"}</small> : null}
                   </button>

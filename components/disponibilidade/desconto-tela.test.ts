@@ -214,5 +214,22 @@ test("faixa explica o Pix e a resposta da API é validada", () => {
   assert.equal(avisoDescontoAgenda({}, "2026-11-20", null, pixSoma), "Pague à vista no Pix e ganhe 10% de desconto.");
   assert.equal(avisoDescontoAgenda({ a: kidmais }, "2026-11-20"), "Economize 15% escolhendo de segunda a quinta.");
   assert.deepEqual(pixAvistaDoJson({ percentual: 10, somaDia: true }), pixSoma);
-  for (const ruim of [undefined, null, "10", { percentual: 0, somaDia: true }, { percentual: 101 }, { percentual: "10" }, []]) assert.equal(pixAvistaDoJson(ruim), null);
+  for (const ruim of [undefined, null, "10", [], { percentual: 0, somaDia: true }, { percentual: 101, somaDia: true }, { percentual: 10.5, somaDia: true },
+    { percentual: "10", somaDia: true }, { percentual: 10 }, { percentual: 10, somaDia: "true" }]) assert.equal(pixAvistaDoJson(ruim), null);
+});
+
+test("selo com o Pix usa o melhor pacote do dia, também quando o teto da soma corta o que já tinha desconto", () => {
+  const terca = descontoDoDia({ a: kidmais, b: [] }, dia("2026-11-24", [{}]));
+  assert.deepEqual([terca?.pontos, terca?.minimo], [15, 0]);
+  // Sem desconto do dia: 60%; com 15% do dia, o teto deixa em 50%. O selo mostra o melhor.
+  assert.equal(seloDoCliente(terca, true, { percentual: 60, somaDia: true })?.selo, "até 60%");
+  assert.equal(seloDoCliente(descontoDoDia({ a: kidmais }, dia("2026-11-24", [{}])), true, { percentual: 60, somaDia: true })?.selo, "até 50%");
+});
+
+test("faixa não promete o Pix inteiro quando o teto corta e explica a cascata", () => {
+  const alto = kidmais.map((r) => ({ ...r, percentual: 45 }));
+  assert.equal(avisoDescontoAgenda({ a: alto }, "2026-11-20", null, pixSoma), "Economize 45% escolhendo de segunda a quinta. Pague à vista no Pix e aumente o desconto no pacote.");
+  assert.equal(avisoDescontoAgenda({ a: kidmais }, "2026-11-20", null, { percentual: 10, somaDia: false }),
+    "Economize 15% escolhendo de segunda a quinta. Pague à vista no Pix e ganhe mais 10% sobre o valor já com desconto.");
+  assert.equal(avisoDescontoAgenda({}, "2026-11-20", null, { percentual: 60, somaDia: true }), "Pague à vista no Pix e ganhe 60% de desconto.");
 });
