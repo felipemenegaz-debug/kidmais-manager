@@ -3,7 +3,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import { randomUUID } from "node:crypto";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
 import { exigirVinculoNaEmpresa, sqlPacoteAdicionalMesmaEmpresa } from "./integridade-tenant.ts";
-import { sqlPacoteExcluido } from "./pacote-excluido.ts";
+import { sqlPacoteExcluido, sqlPacoteUsado } from "../db/pacote-excluido.ts";
 import { filtroEmpresa } from "./tenant.ts";
 import { catalogoBuffetPorEmpresa } from "./catalogo-buffet-estrutura.ts";
 import { duracaoAceita } from "../disponibilidade/services/horario.utils.ts";
@@ -50,9 +50,7 @@ type ComposicaoRelacional = {
   itens: Array<{ categoriaId: string; itemId: string }>;
 };
 
-const usado = `EXISTS (SELECT 1 FROM fechamentos f WHERE f.pacote_id = p.id)
-  OR EXISTS (SELECT 1 FROM fechamento_pacote_snapshots s WHERE s.pacote_id = p.id)
-  OR EXISTS (SELECT 1 FROM fechamento_revisoes r WHERE r.pacote_id = p.id)`;
+const usado = sqlPacoteUsado("p");
 
 function registrarMutacao(
   tx: DbExecutor,
@@ -166,7 +164,7 @@ export async function historicoPacoteAdmin(tx: DbExecutor, empresaId: string, id
             p.convidados_minimos, p.convidados_maximos, p.ativo, p.vigente,
             p.arquivado_em, p.revisao_anterior_id, (${usado}) AS utilizado
        FROM pacotes p
-      WHERE p.${filtroEmpresa} AND p.codigo = $2
+      WHERE p.${filtroEmpresa} AND p.codigo = $2 AND NOT ${sqlPacoteExcluido("p")}
       ORDER BY p.criado_em, p.id`,
     [empresaId, atual.codigo],
   );
@@ -648,11 +646,11 @@ async function estadoRegraEquipe(tx: DbExecutor, vinculos: VinculoPacote[]): Pro
   const fk = vinculos.some(ehFkRegraEquipe);
   if (catalogoAusente(catalogo) && !fk) return "AUSENTE";
   if (catalogoCompleto(catalogo) && fk) return "COMPLETA";
-  recusar("EM_USO", "A regra de equipe deste banco está incompleta. O pacote não foi apagado.", 409);
+  recusar("EM_USO", "A regra de equipe deste banco está incompleta. O pacote não foi excluído.", 409);
 }
 
 function identificadorSql(nome: string) {
-  if (!/^[a-z_][a-z0-9_]*$/.test(nome)) recusar("EM_USO", "Não foi possível conferir todos os vínculos deste pacote. Ele não foi apagado.", 409);
+  if (!/^[a-z_][a-z0-9_]*$/.test(nome)) recusar("EM_USO", "Não foi possível conferir todos os vínculos deste pacote. Ele não foi excluído.", 409);
   return nome;
 }
 
@@ -662,23 +660,22 @@ export async function propostasInstaladas(tx: DbExecutor) {
   return r.rows[0]?.ok === true;
 }
 
-const MENSAGEM_PROPOSTA_PACOTE ="Este pacote está numa proposta de fechamento negociado já publicada. A proposta guarda o pacote e o preço que mostrou ao cliente, então ele não pode ser apagado.";
+const MENSAGEM_PROPOSTA_PACOTE ="Este pacote está numa proposta de fechamento negociado já publicada. A proposta guarda o pacote e o preço que mostrou ao cliente, então ele não pode ser excluído.";
+
+const MENSAGEM_LIGADO_A_OUTROS = "Este pacote ainda está ligado a outros registros. Ele não pode ser excluído.";
 
 const MENSAGEM_PRECO_EM_USO = "O preço deste pacote já foi usado em uma festa ou contrato. Ele não pode ser excluído, mas continua arquivado e não aparece para os clientes.";
 
-const MENSAGEM_REGRA_EQUIPE_EM_VIGOR = "A regra de equipe em uso está neste pacote, e outra revisão dele guarda uma regra diferente. Apagar trocaria a equipe sugerida das festas, então ele continua guardado.";
+const MENSAGEM_REGRA_EQUIPE_EM_VIGOR = "A regra de equipe em uso está neste pacote, e outra revisão dele guarda uma regra diferente. Excluir trocaria a equipe sugerida das festas, então ele continua guardado.";
 
 function mensagemDeUso(tabela: string) {
   // 151: versão publicada de proposta (fechamento negociado por link) guarda pacote e linha de preço de referência.
   if (tabela.startsWith("proposta_fechamento")) return MENSAGEM_PROPOSTA_PACOTE;
   if (tabela.includes("fechamento") || tabela.includes("snapshot") || tabela.includes("festa") || tabela.includes("contrato")) {
-    return "Este pacote já foi usado em uma festa ou contrato. Apagar removeria esse histórico, então ele continua guardado.";
+    return "Este pacote já foi usado em uma festa ou contrato. Excluir removeria esse histórico, então ele continua guardado.";
   }
   if (tabela === "pacotes") return "Existe uma revisão ligada a este pacote. Ele continua guardado.";
-  if (tabela.includes("preco") || tabela.includes("escopo")) {
-    return MENSAGEM_PRECO_EM_USO;
-  }
-  return "Este pacote ainda está ligado a outros registros. Ele não pode ser apagado.";
+  return MENSAGEM_LIGADO_A_OUTROS;
 }
 
 export async function definirDisponibilidadePacoteAdmin(
@@ -950,7 +947,7 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
         AND n.nspname = 'public'`,
   );
   if (vinculos.rows.some((vinculo) => vinculo.composto && !ehFkRegraEquipe(vinculo))) {
-    recusar("EM_USO", "Este pacote tem um vínculo que esta exclusão não consegue conferir. Ele não foi apagado.", 409);
+    recusar("EM_USO", "Este pacote tem um vínculo que esta exclusão não consegue conferir. Ele não foi excluído.", 409);
   }
   for (const vinculo of vinculos.rows) {
     if (TABELAS_DO_PROPRIO_PACOTE.has(vinculo.tabela) || ehFkRegraEquipe(vinculo)) continue;
@@ -962,8 +959,8 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
     );
     if (Number(contagem.rows[0]?.n ?? 0) > 0) recusar("EM_USO", mensagemDeUso(tabela), 409);
   }
-  const precoEmUso = await tx.query(
-    `SELECT 1
+  const precoEmUso = await tx.query<{ outra_empresa: boolean }>(
+    `SELECT t.empresa_id IS DISTINCT FROM $2::uuid AS outra_empresa
        FROM precos_pacote pp
        JOIN tabelas_preco t ON t.id = pp.tabela_preco_id
       WHERE pp.pacote_id = $1::uuid
@@ -976,7 +973,7 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
       LIMIT 1`,
     [id, ctx.empresaId],
   );
-  if (precoEmUso.rows[0]) recusar("EM_USO", MENSAGEM_PRECO_EM_USO, 409);
+  if (precoEmUso.rows[0]) recusar("EM_USO", precoEmUso.rows[0].outra_empresa ? MENSAGEM_LIGADO_A_OUTROS : MENSAGEM_PRECO_EM_USO, 409);
   // 151 (tolerante a schema): linha de preço usada como referência de proposta publicada.
   if (await propostasInstaladas(tx)) {
     const precoEmProposta = await tx.query(
@@ -1036,6 +1033,6 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
       WHERE id = $1::uuid AND empresa_id = $2::uuid AND arquivado_em IS NOT NULL`,
     [id, ctx.empresaId],
   );
-  if (apagado.rowCount !== 1) recusar("CONFLITO", "O pacote não foi apagado.", 409);
+  if (apagado.rowCount !== 1) recusar("CONFLITO", "O pacote não foi excluído.", 409);
   return { id };
 }

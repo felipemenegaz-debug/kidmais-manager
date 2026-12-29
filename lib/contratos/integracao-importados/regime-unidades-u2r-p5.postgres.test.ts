@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { conectarDescartavel, encerrarDescartavel, semTransacaoExplicita } from '../../comercial/postgres-descartavel.ts';
-import { sqlPacoteExcluido } from '../../comercial/pacote-excluido.ts';
+import { sqlPacoteExcluido } from '../../db/pacote-excluido.ts';
 import {
   ambienteAssinatura, carregar, cenario, cpfValido, ctxIntegracao, decisoes, dia, id, importacao, PARCIAL, poolNaTransacao, representante, validarAgora,
   type Cenario, type Evento,

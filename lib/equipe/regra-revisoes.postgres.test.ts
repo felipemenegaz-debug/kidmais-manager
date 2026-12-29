@@ -400,6 +400,28 @@ test("M02-F1c.4: a regra de equipe vale para todas as revisões do pacote (170)"
       assert.equal((await aplicar(b, f1, vista)).criadas, 2, "a mesma regra noutra revisão do pacote: a prévia aberta antes continua valendo");
     });
 
+    await t.test("D-EX-1: excluir a última revisão com preço publicado não muda a regra das festas, e a aba antiga da regra recebe 404", async () => {
+      const b = await buffet("Buffet Revisões excluída sintético");
+      const r1 = b.base.pacote;
+      const f1 = await festa(b, r1, "2028-08-19");
+      const r2 = (await revisar(b, r1)).id;
+      await rg.salvarRegra(envio(r2, 0, 2), b.ctx());
+      await emTx(async () => { await c.query("SET LOCAL session_replication_role = replica");
+        await c.query(`INSERT INTO precos_pacote (tabela_preco_id, pacote_id, convidados_min, convidados_max, tipo_calculo, valor, categoria_horario, ativo)
+          SELECT tabela_preco_id, $2::uuid, convidados_min, convidados_max, tipo_calculo, valor, categoria_horario, ativo FROM precos_pacote WHERE pacote_id = $1::uuid`, [r1, r2]);
+        await c.query("UPDATE tabelas_preco SET publicada_em = COALESCE(publicada_em, now()) WHERE id IN (SELECT tabela_preco_id FROM precos_pacote WHERE pacote_id = $1::uuid)", [r2]); });
+      const vista = await sugestao(b, f1);
+      await arquivar(b, r2);
+      await apagar(b, r2);
+      assert.equal((await c.query("SELECT 1 FROM pacotes WHERE id = $1::uuid AND NOT vigente AND arquivado_em IS NULL", [r2])).rowCount, 1, "a linha fica guardada fora de vista");
+      const regraGuardada = (await c.query("SELECT id, revisao, pacote_id FROM equipe_regras WHERE empresa_id = $1::uuid", [b.e])).rows;
+      const inexistente = (e: unknown) => (e as { status?: number }).status === 404;
+      await assert.rejects(rg.consultarRegra(r2, b.ctx()), inexistente);
+      await assert.rejects(rg.salvarRegra(envio(r2, 1, 5), b.ctx()), inexistente);
+      assert.deepEqual((await c.query("SELECT id, revisao, pacote_id FROM equipe_regras WHERE empresa_id = $1::uuid", [b.e])).rows, regraGuardada);
+      assert.deepEqual(await sugestao(b, f1), vista, "a festa da revisão anterior vê a mesma sugestão");
+    });
+
     await t.test("só o vínculo de revisão conta: cópia, mesmo código sem vínculo e outra empresa ficam sem a regra", async () => {
       const b = await buffet("Buffet Revisões 6 sintético"), outro = await buffet("Buffet Revisões 7 sintético");
       const r1 = b.base.pacote;

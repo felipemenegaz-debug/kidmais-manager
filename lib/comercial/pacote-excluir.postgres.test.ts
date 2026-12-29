@@ -5,8 +5,8 @@ import type { Client } from "pg";
 import type { DbExecutor } from "../db/contracts.ts";
 import { pacoteDaEmpresa, pacotesDaEmpresa } from "../contratos/integracao-importados/repositorio.ts";
 import { salvarPacoteComercial } from "./pacote-comercial.ts";
-import { gravarPrecoAdicional, lerPrecosCorrentes } from "./pacote-precos.ts";
-import { alterarSituacaoPacoteAdmin, duplicarPacoteAdmin, excluirPacoteArquivadoAdmin, listarPacotesAdmin } from "./pacotes-admin.ts";
+import { gravarPrecoAdicional, lerPrecosCorrentes, publicarTabelaSucessora, substituirPrecosAdicionalNaTabela } from "./pacote-precos.ts";
+import { alterarSituacaoPacoteAdmin, duplicarPacoteAdmin, consultarPacoteAdmin, excluirPacoteArquivadoAdmin, historicoPacoteAdmin, listarPacotesAdmin } from "./pacotes-admin.ts";
 import { conectarDescartavel, encerrarDescartavel } from "./postgres-descartavel.ts";
 
 /**
@@ -154,6 +154,13 @@ prova("E5: revisão sem uso de um pacote usado some, e a revisão da festa fica"
   assert.deepEqual(await naTela(d), []);
   assert.equal(await n("fechamentos WHERE pacote_id = $1::uuid", [antiga]), 1);
   assert.ok(await precosDe(antiga) > 0);
+  assert.deepEqual((await historicoPacoteAdmin(tx, d.empresa, antiga)).map((p) => p.id), [antiga], "o histórico não mostra a excluída");
+  assert.deepEqual((await pacotesDaEmpresa(tx, d.empresa)).map((p) => p.id), [antiga]);
+
+  // Sucessora apagada de verdade (sem preço publicado): a revisão usada não passa por excluída.
+  await client.query(`UPDATE pacotes SET revisao_anterior_id = NULL WHERE id = $1::uuid`, [nova]);
+  assert.equal((await consultarPacoteAdmin(tx, d.empresa, antiga))?.id, antiga);
+  assert.equal((await pacoteDaEmpresa(tx, d.empresa, antiga))?.id, antiga);
 });
 
 prova("E6: só havia pacote excluído com preço: adicional pede um pacote, e o pacote novo publica", async () => {
@@ -164,6 +171,10 @@ prova("E6: só havia pacote excluído com preço: adicional pede um pacote, e o 
   await arquivar(d, p);
   await excluir(d, p);
   await recusa(() => emTransacao(() => gravarPrecoAdicional(tx, d.empresa, adicional, "50.00", ctx(d))), "TABELA_NAO_PUBLICADA");
+  await recusa(() => emTransacao(() => publicarTabelaSucessora(tx, d.empresa, ctx(d), async (tabelaId) => {
+    await substituirPrecosAdicionalNaTabela(tx, tabelaId, adicional, [{ min: 1, max: 50, valor: 50 }, { min: 51, max: null, valor: 40 }]);
+    return {};
+  })), "TABELA_NAO_PUBLICADA");
   const novo = await salvar(d, "Outro", "2000.00");
   assert.deepEqual([...await comPreco(d)], [novo]);
   assert.deepEqual(await emTransacao(() => gravarPrecoAdicional(tx, d.empresa, adicional, "50.00", ctx(d))), { aplicado: true });

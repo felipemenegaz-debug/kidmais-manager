@@ -3,7 +3,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
 import { faixasContiguas, gradesIguais, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarGrades, validarPontos, type CategoriaPreco, type FaixaFixa, type GradePreco, type PontoPreco } from "./modelo-preco.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
-import { sqlPacoteExcluido } from "./pacote-excluido.ts";
+import { sqlPacoteExcluido } from "../db/pacote-excluido.ts";
 
 type Contexto = { empresaId: string; usuarioId: string; requestId: string; motivo?: string };
 
@@ -851,6 +851,7 @@ export async function publicarTabelaSucessora(
   if (origemId) await copiarAgregado(tx, empresaId, origemId, tabelaId);
   const depois = await preencher(tabelaId, origemId);
   const lacunas = await tx.query<{ codigo: string; detalhe: string }>(`SELECT codigo, detalhe FROM kidmais_047_lacunas_escopo($1::uuid)`, [tabelaId]);
+  if (lacunas.rows.some((l) => l.codigo === "ESCOPO_AUSENTE")) recusar("TABELA_NAO_PUBLICADA", PRECO_DE_PACOTE_ANTES, 409);
   if (lacunas.rows.length) {
     recusar("PRECO_INCOMPLETO", `A tabela importada ficou incompleta: ${lacunas.rows.slice(0, 3).map((l) => `${l.codigo} (${l.detalhe})`).join("; ")}. Nada foi publicado.`, 409);
   }

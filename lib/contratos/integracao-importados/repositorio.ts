@@ -3,7 +3,7 @@ import type { DbExecutor } from '../../db/contracts.ts';
 import { buscarCategoriaHorarioAplicavel } from '../../comercial/repositories/comercial.repository.ts';
 import type { SnapshotHistorico } from '../../importacao-contrato/plano.ts';
 import { exigirTravaConfiguracao } from '../../agenda/trava-configuracao.ts';
-import { sqlPacoteExcluido } from "../../comercial/pacote-excluido.ts";
+import { sqlPacoteExcluido } from "../../db/pacote-excluido.ts";
 
 /**
  * Persistência da integração de contratos importados (migration 061). Toda leitura filtra a empresa comprovada
