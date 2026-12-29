@@ -185,6 +185,8 @@ test("tela: preço, desconto, inícios e resumo, sem nome interno de horário ne
   assert.match(semEscolha, /Ver mais 1 pacote/);
   assert.match(semEscolha, /<button[^>]*disabled=""[^>]*>Continuar para extras →/);
   assert.doesNotMatch(semEscolha, /Noite|Primeiro horário|Parcial/i);
+  assert.doesNotMatch(semEscolha, /À vista no Pix/, "sem o Pix da empresa, nada muda");
+  assert.match(html({ pix: { percentual: 10, somaDia: true } }), /À vista no Pix: <strong>R\$ 6\.892,50<\/strong> \(25% de desconto\)/);
   const escolhido = html({ escolha: { pacote: "ESSENCIAL", inicio: "18:30" } });
   assert.match(escolhido, /Festa Essencial · R\$ 7\.811,50<\/strong><span>18:30 às 22:30/);
   assert.match(escolhido, /aria-pressed="true" aria-label="Festa Essencial, início às 18:30/, "o botão mostra a hora que vale");

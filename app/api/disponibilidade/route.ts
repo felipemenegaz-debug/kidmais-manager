@@ -19,6 +19,7 @@ import { combinadosPublicos } from "@/lib/agenda/combinados-publicos";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { descontosDaDonaNoPainel } from "@/lib/comercial/descontos-dia";
 import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
+import { formaSomaDia, lerRegrasPagamento, REGRAS_LEGADAS } from "@/lib/comercial/regras-pagamento";
 import { lerConfigLegada } from "@/lib/disponibilidade/config-legada-armazem";
 import { consultaCancelada, limiteDaDisponibilidade, type PedidoLimitado } from "@/lib/disponibilidade/limite-consultas";
 import type { MOTIVOS_RECUSA_DISPONIBILIDADE } from "@/lib/log/eventos";
@@ -210,6 +211,8 @@ export const GET = rota("/api/disponibilidade", async function GET(request: Next
       // empresa no escopo, sem o campo, e a tela segue pelo caminho antigo.
       // Fase 2 (154): as promoções de pacote da empresa vão junto (`promocoes`, só quando há alguma), nos dois endereços;
       // a tela soma ao desconto do dia como a cotação faz.
+      // `pixAvista` (29/12/2026): o desconto do Pix à vista que o servidor cobra (sem a 077, o legado), para o selo do
+      // cliente. Só com convidados (a agenda do cliente): as outras telas não usam e não pagam as duas leituras.
       Promise.all([
         codigo === null
           ? Promise.all([lerComercialPublico(db()), escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)])
@@ -218,7 +221,9 @@ export const GET = rota("/api/disponibilidade", async function GET(request: Next
               pacoteOverrides: [], descontos: [], ...(descontosEmpresa ? { descontosEmpresa } : {}),
             })),
         promocoesPublicasDaEmpresa(db(), escopo.empresaId),
-      ]).then(([base, promocoes]) => ({ ...base, ...(promocoes ? { promocoes } : {}) })),
+        convidados && escopo.empresaId ? lerRegrasPagamento(db(), escopo.empresaId).then((regras) => regras ?? REGRAS_LEGADAS) : Promise.resolve(null),
+      ]).then(([base, promocoes, pagamento]) => ({ ...base, ...(promocoes ? { promocoes } : {}),
+        ...(pagamento && pagamento.pixAvistaPercentual > 0 ? { pixAvista: { percentual: pagamento.pixAvistaPercentual, somaDia: formaSomaDia(pagamento, "PIX_AVISTA") } } : {}) })),
     ]);
 
     const ofertas = convidados && escopo.empresaId && (data || (inicio && fim))
