@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { gradesIguais, MAXIMO_FAIXAS, normalizarValorInformado, trechosQuePerdemPreco, validarGrades, type GradePreco } from "./modelo-preco.ts";
 import { classificar } from "./pacote-precos.ts";
-import { blocosDaTela, centavosDigitados, erroDasGrades, gradesDaTela, gradesMudaram, gradesParaTela, precoAnterior, reajustarGrades, valorDoReajuste } from "./precos-faixa-tela.ts";
+import { blocosDaTela, centavosDigitados, erroDasGrades, gradesDaTela, gradesMudaram, gradesParaTela, precoAnterior, precoInvalido, reajustarGrades, valorDoReajuste } from "./precos-faixa-tela.ts";
 
 const faixas = (base: number) => [
   { convidadosMin: 50, convidadosMax: 50, valor: base.toFixed(2) },
@@ -56,6 +56,11 @@ test("reajuste por % ou R$, por horário, com arredondamento; nunca zera", () =>
   assert.equal(reajustarGrades(dez, { tipo: "%", valor: valorDoReajuste("0,125", "%")!, horario: "TODOS", arredondamento: "nenhum" })![0].faixas[0].valor, "10.012,50");
   assert.deepEqual(["0.125", "2,5", "-5", "2.500", "5%", "5 0", ""].map((t) => valorDoReajuste(t, "%")), [0.125, 2.5, -5, 2.5, null, null, null]);
   assert.deepEqual(["200", "-200,50", "1.000", "1 00", "x"].map((t) => valorDoReajuste(t, "R$")), [200, -200.5, 1000, null, null]);
+  const meia = comPreco("8 99,00");
+  assert.equal(reajustarGrades(meia, { tipo: "%", valor: 10, horario: "TODOS", arredondamento: "nenhum" }), null, "não reajusta só uma parte");
+  assert.match(precoInvalido(meia)!, /Horário nobre: confira o preço de 51 a 60/);
+  assert.equal(precoInvalido(meia, "PADRAO"), null);
+  assert.ok(reajustarGrades(meia, { tipo: "%", valor: 10, horario: "PADRAO", arredondamento: "nenhum" }), "o outro horário segue livre");
   assert.equal(reajustarGrades(tela(), { tipo: "%", valor: -100, horario: "TODOS", arredondamento: "final90" }), null);
 });
 

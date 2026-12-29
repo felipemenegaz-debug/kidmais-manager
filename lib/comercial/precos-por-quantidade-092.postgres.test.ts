@@ -291,6 +291,15 @@ test("importar com nobre e promocional e editar na tela: só o horário mudado m
     return {};
   }));
   await importar({ tipo: "FAIXAS", grades: [{ categoria: "GERAL", faixas: [{ min: 50, max: null, valor: 8000 }] }] });
+  // Pacote já usado que ganha o máximo SEM mexer no preço: a revisão mantém o valor e fecha a faixa; o original não muda.
+  const revisadoAberto = await pacote(C, `P92G${sufixo}`.toUpperCase());
+  await emTransacao(() => aplicarPrecoDaRevisao(tx, C, aberto, revisadoAberto, null, limites, ctx(C)));
+  const faixasDe = async (id: string) => (await tx.query<{ minimo: number; maximo: number | null; valor: string }>(
+    "SELECT convidados_min AS minimo, convidados_max AS maximo, valor::text AS valor FROM precos_pacote WHERE tabela_preco_id = $1::uuid AND pacote_id = $2::uuid AND ativo",
+    [await corrente(C), id])).rows.map((r) => [r.minimo, r.maximo, Number(r.valor)]);
+  assert.deepEqual(await faixasDe(revisadoAberto), [[50, 100, 8000]]);
+  assert.deepEqual(await faixasDe(aberto), [[50, null, 8000]]);
+
   const sem = [{ categoria: "GERAL" as const, faixas: [{ convidadosMin: 50, convidadosMax: null, valor: "8000.00" }] }];
   const semNova = [{ ...sem[0], faixas: [{ ...sem[0].faixas[0], valor: "8.500" }] }];
   await emTransacao(async () => {

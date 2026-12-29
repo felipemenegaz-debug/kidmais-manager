@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { MAXIMO_FAIXAS, type CategoriaPreco } from '@/lib/comercial/modelo-preco';
-import { blocosDaTela, centavosDigitados, gradesMudaram, NOME_HORARIO, precoAnterior, reajustarGrades, textoPreco, valorDoReajuste, type Arredondamento, type FaixaForm, type GradeForm } from '@/lib/comercial/precos-faixa-tela';
+import { blocosDaTela, centavosDigitados, gradesMudaram, NOME_HORARIO, precoAnterior, precoInvalido, reajustarGrades, textoPreco, valorDoReajuste, type Arredondamento, type FaixaForm, type GradeForm } from '@/lib/comercial/precos-faixa-tela';
 import styles from './precos-faixa.module.css';
 import ws from './workspace.module.css';
 
@@ -24,8 +24,11 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
   const [horario, setHorario] = useState<CategoriaPreco | 'TODOS'>('TODOS');
   const [arredondamento, setArredondamento] = useState<Arredondamento>('nenhum');
   const [mensagem, setMensagem] = useState('');
+  const [conferirValor, setConferirValor] = useState(false);
+  const idErro = useId();
   const mudou = gradesMudaram(grades, originais);
   const quanto = valorDoReajuste(valor, tipo);
+  const valorRuim = conferirValor && Boolean(valor.trim()) && quanto == null;
 
   function alterar(indices: number[], linha: number, mudanca: Partial<FaixaForm>) {
     setMensagem('');
@@ -45,7 +48,10 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
   }
 
   function reajustar() {
+    setConferirValor(true);
     if (!quanto) return;
+    const invalido = precoInvalido(grades, horario);
+    if (invalido) { setMensagem(`${invalido} Nada mudou.`); return; }
     const novas = reajustarGrades(grades, { tipo, valor: quanto, horario, arredondamento });
     if (!novas) { setMensagem('Com este reajuste algum preço ficaria zerado. Nada mudou.'); return; }
     onChange(novas);
@@ -104,13 +110,14 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
     <details className={styles.reajuste}>
       <summary>Reajustar todos de uma vez</summary>
       <div className={styles.campos}>
-        <label>Reajuste<input inputMode="decimal" placeholder={tipo === '%' ? '5' : '200,00'} value={valor} onChange={(e) => setValor(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); reajustar(); } }} /></label>
+        <label>Reajuste<input inputMode="decimal" placeholder={tipo === '%' ? '5' : '200,00'} value={valor} aria-invalid={valorRuim || undefined} aria-describedby={valorRuim ? idErro : undefined}
+          onChange={(e) => { setValor(e.target.value); setConferirValor(false); }} onBlur={() => setConferirValor(true)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); reajustar(); } }} /></label>
         <label>Em<select value={tipo} onChange={(e) => setTipo(e.target.value as '%' | 'R$')}><option value="%">%</option><option value="R$">R$</option></select></label>
         {grades.length > 1 && <label>Horário<select value={horario} onChange={(e) => setHorario(e.target.value as CategoriaPreco | 'TODOS')}><option value="TODOS">Todos</option>{grades.map((g) => <option key={g.categoria} value={g.categoria}>{NOME_HORARIO[g.categoria]}</option>)}</select></label>}
         <label>Arredondar<select value={arredondamento} onChange={(e) => setArredondamento(e.target.value as Arredondamento)}><option value="nenhum">Não arredondar</option><option value="10">Para R$ 10</option><option value="final90">Terminar em 90</option></select></label>
       </div>
       <p className={ws.muted}>Para diminuir, use o sinal de menos (por exemplo, -5).</p>
-      {valor.trim() && quanto == null && <p role="alert" className={ws.muted}>{tipo === '%' ? 'Confira a porcentagem. Exemplo: 5 ou 2,5.' : 'Confira o valor. Exemplo: 200 ou 200,00.'}</p>}
+      {valorRuim && <p id={idErro} role="status" className={ws.muted}>{tipo === '%' ? 'Confira a porcentagem. Exemplo: 5 ou 2,5.' : 'Confira o valor. Exemplo: 200 ou 200,00.'}</p>}
       <button type="button" disabled={!quanto} onClick={reajustar}>Aplicar na tabela</button>
     </details>
     {mensagem && <p role="status" className={ws.muted}>{mensagem}</p>}

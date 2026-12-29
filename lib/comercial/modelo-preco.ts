@@ -24,7 +24,7 @@ function valorFixo(valor: string) {
   try {
     centavos = centavosComerciais(valor);
   } catch {
-    throw new ModeloPrecoError("Informe o preço com até duas casas decimais.");
+    throw new ModeloPrecoError("Confira o preço: use até duas casas decimais, como 8.990,00.");
   }
   if (centavos <= 0) throw new ModeloPrecoError("Informe um preço maior que zero.");
   return (centavos / 100).toFixed(2);

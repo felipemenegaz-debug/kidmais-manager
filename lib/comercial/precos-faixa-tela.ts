@@ -44,11 +44,19 @@ export function gradesMudaram(grades: GradeForm[], originais: GradeForm[]) {
   return chave(grades) !== chave(originais);
 }
 
-export function erroDasGrades(grades: GradeForm[], originais: GradeForm[], limites: Limites): string | null {
+/** Primeiro preço que não dá para ler, com o horário e a faixa. */
+export function precoInvalido(grades: GradeForm[], horario: CategoriaPreco | "TODOS" = "TODOS"): string | null {
   for (const g of grades) {
-    const vazia = g.faixas.find((f) => !centavosDigitados(f.valor));
-    if (vazia) return `${NOME_HORARIO[g.categoria]}: confira o preço de ${vazia.min || "?"} a ${vazia.max || "?"} convidados.`;
+    if (horario !== "TODOS" && g.categoria !== horario) continue;
+    const ruim = g.faixas.find((f) => !centavosDigitados(f.valor));
+    if (ruim) return `${NOME_HORARIO[g.categoria]}: confira o preço de ${ruim.min || "?"} a ${ruim.max || "?"} convidados.`;
   }
+  return null;
+}
+
+export function erroDasGrades(grades: GradeForm[], originais: GradeForm[], limites: Limites): string | null {
+  const invalido = precoInvalido(grades);
+  if (invalido) return invalido;
   try {
     validarGrades(gradesDaTela(grades), gradesDaTela(originais), limites);
     return null;
@@ -81,7 +89,10 @@ function arredondar(centavos: number, modo: Arredondamento) {
   return Math.round(centavos);
 }
 
-/** Reajuste por % ou por valor (negativo reduz). null quando algum preço ficaria zerado ou negativo. */
+/**
+ * Reajuste por % ou por valor (negativo reduz). null, sem mudar nada, quando algum preço ficaria zerado ou não dá para
+ * ler: pular uma célula faria as outras subirem duas vezes quando a pessoa a corrigisse e reaplicasse.
+ */
 export function reajustarGrades(
   grades: GradeForm[],
   reajuste: { tipo: "%" | "R$"; valor: number; horario: CategoriaPreco | "TODOS"; arredondamento: Arredondamento },
@@ -91,7 +102,7 @@ export function reajustarGrades(
     ...g,
     faixas: g.faixas.map((f) => {
       const atual = centavosDigitados(f.valor);
-      if (atual == null) return f;
+      if (!atual) { invalido = true; return f; }
       // Tudo em inteiros até a última divisão, para meio centavo não se perder (8.001,00 + 0,5% = 8.041,01).
       const bruto = reajuste.tipo === "%"
         ? atual * (1_000_000 + Math.round(reajuste.valor * 10_000)) / 1_000_000

@@ -659,6 +659,25 @@ async function copiarPacoteNaTabela(tx: DbExecutor, origemTabelaId: string, orig
 }
 
 /**
+ * Faixa sem fim só é publicada em pacote sem máximo (047/092). A revisão que define o máximo, sem mexer no preço, fecha
+ * nele a faixa copiada: o valor é o mesmo e o pacote original continua como estava.
+ */
+async function fecharFaixaSemFim(tx: DbExecutor, tabelaId: string, pacoteId: string, maximo: number) {
+  await tx.query(
+    `UPDATE precos_pacote SET convidados_max = $3
+      WHERE tabela_preco_id = $1::uuid AND pacote_id = $2::uuid AND convidados_max IS NULL AND convidados_min <= $3`,
+    [tabelaId, pacoteId, maximo],
+  );
+  await tx.query(
+    `UPDATE tabela_preco_escopo_faixas f SET convidados_max = $3
+       FROM tabela_preco_escopos e
+      WHERE f.escopo_id = e.id AND e.tabela_preco_id = $1::uuid AND e.pacote_id = $2::uuid
+        AND f.convidados_max IS NULL AND f.convidados_min <= $3`,
+    [tabelaId, pacoteId, maximo],
+  );
+}
+
+/**
  * Uma revisão de pacote utilizado e a troca de faixas compartilham a mesma sucessora.
  * O save não pode publicar B e em seguida substituir B por C.
  */
@@ -679,6 +698,7 @@ export async function aplicarPrecoDaRevisao(
     const tabelaId = await criarNaoPublicada(tx, empresaId, origemTabelaId);
     await copiarAgregado(tx, empresaId, origemTabelaId, tabelaId);
     await copiarPacoteNaTabela(tx, origemTabelaId, origemPacoteId, tabelaId, destinoPacoteId);
+    if (linhas.some((l) => l.convidados_max == null)) await fecharFaixaSemFim(tx, tabelaId, destinoPacoteId, limites.maximo);
     await concluirTabela(tx, empresaId, origemTabelaId, tabelaId, ctx, {
       antes: { pacoteOrigemId: origemPacoteId, tabelaCorrenteId: origemTabelaId },
       depois: { pacoteId: destinoPacoteId, precoPreservado: true, sucessoraDe: origemTabelaId },
