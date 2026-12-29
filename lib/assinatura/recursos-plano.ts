@@ -23,6 +23,10 @@ import type { PlanoComercialId } from './planos-comerciais.ts';
  *                         NÃO é conferido por recursoIncluido: o portão do atendimento (lib/whatsapp/atendimento/
  *                         multiempresa.ts) segue a ordem própria de §2.3 (isenção, contrato, teste, legado) e nega sem
  *                         informação. Esta linha é a matriz declarada que aquele portão lê.
+ *   ATENDIMENTO_AUDIO   → nota de voz do cliente vira texto no Atendimento WhatsApp (Wall-e A1). Decisões D-OM-8 e D-WE-2
+ *                         (29/12/2026): Profissional e Premium. É separado do ATENDIMENTO_WHATSAPP para que liberar o
+ *                         atendimento num plano nunca libere o áudio junto. Lido por direitoAudioAtendimento
+ *                         (lib/whatsapp/atendimento/multiempresa.ts), na mesma ordem do portão do atendimento.
  *   EQUIPE_CONVITES     → reservas em ordem e convites com link para a equipe da festa (M02-F2, D-EF-2): Profissional e
  *                         Premium. O Essencial segue com o cadastro e a escala da F1; o histórico continua visível em
  *                         qualquer plano (só criar reserva e convite é barrado). Conferido em lib/equipe/convites.ts.
@@ -35,6 +39,7 @@ export const RECURSOS_POR_PLANO = {
     ORCAMENTO_ONLINE: ['profissional', 'premium'],
     MARKETING: ['profissional', 'premium'],
     ATENDIMENTO_WHATSAPP: ['profissional', 'premium'],
+    ATENDIMENTO_AUDIO: ['profissional', 'premium'],
     EQUIPE_CONVITES: ['profissional', 'premium'],
 } as const satisfies Record<string, readonly PlanoComercialId[]>;
 export type RecursoPlano = keyof typeof RECURSOS_POR_PLANO;
@@ -44,6 +49,7 @@ const RECUSA: Record<RecursoPlano, string> = {
     ORCAMENTO_ONLINE: 'O orçamento online não faz parte do plano contratado.',
     MARKETING: 'Marketing (campanhas, site e automações) não faz parte do plano contratado.',
     ATENDIMENTO_WHATSAPP: 'O Atendimento WhatsApp não faz parte do plano contratado.',
+    ATENDIMENTO_AUDIO: 'A leitura de áudio no Atendimento WhatsApp não faz parte do plano contratado.',
     EQUIPE_CONVITES: 'Reservas e convites com link para a equipe valem nos planos Profissional e Premium com a assinatura confirmada. Por enquanto, continue escalando a equipe direto em cada vaga.',
 };
 
