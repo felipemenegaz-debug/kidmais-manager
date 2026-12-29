@@ -127,9 +127,10 @@ const RESPOSTA = {
   revisaoConcluida: (d: Record<string, unknown>) => texto(d.versaoId) && d.situacao === 'CONCLUIDA' && estadoValido(d.estado),
   detalhe: (d: Record<string, unknown>) => ehUuid(d.id) && typeof d.situacao === 'string' && Array.isArray(d.versoes) && estadoValido(d.estado),
 };
-/** r3: prévia que vale para publicar/aplicar: horário livre, conteúdo e assinatura no formato. */
+/** r3: prévia que vale para publicar/aplicar: horário livre, conteúdo e assinatura no formato (com opções, uma por opção, em sequência). */
 const previaValida = (p: Previa | null): p is Previa & { conteudo: ConteudoCongelado; assinaturaCondicoes: string } =>
-  Boolean(p && p.horario.situacao === 'LIVRE' && p.conteudo && typeof p.assinaturaCondicoes === 'string' && MARCA.test(p.assinaturaCondicoes));
+  Boolean(p && p.horario.situacao === 'LIVRE' && p.conteudo && typeof p.assinaturaCondicoes === 'string'
+    && /^[0-9a-f]+$/.test(p.assinaturaCondicoes) && p.assinaturaCondicoes.length === 64 * (p.opcoes?.length || 1));
 /** r3: prévia nova devolvida no 409 CONDICOES_MUDARAM (detalhes.previa); fora do formato = null. */
 function previaDoConflito(detalhes: unknown): Previa | null {
   const p = detalhes && typeof detalhes === 'object' ? (detalhes as { previa?: unknown }).previa : null;
@@ -842,7 +843,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
             ? <p className={styles.intro} data-adicionais-vazio="">Este pacote não tem adicionais oferecidos para esta data e estes convidados.</p>
             : null}
   </>;
-  return <main className={styles.page}>
+  const botaoPublicar = gestao
+    ? <button type="button" disabled={enviando !== null || bloqueado || falhaLeitura || !podePublicar} data-publicar="" onClick={() => void publicar()}>
+      {condicoesMudaram ? `Confirmar os valores novos: ${rotuloPublicar.charAt(0).toLowerCase()}${rotuloPublicar.slice(1)}` : rotuloPublicar}</button>
+    : <p className={styles.intro} data-publicacao-gestao="">A publicação é feita pela Gestão.</p>;
+  return <main className={opcoesLigadas ? `${styles.page} ${opcoesCss.tela}` : styles.page}>
     {voltar}
     <h1>{titulo}</h1>
     <p className={styles.intro}>
@@ -874,7 +879,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
         <fieldset className={styles.card} disabled={bloqueado}>
           <legend>Cliente e festa</legend>
           {emOpcoes && <p className={styles.intro}>Vale para todas as opções.</p>}
-          <label>Nome de referência da cliente
+          <label className={opcoesCss.cheio}>Nome de referência da cliente
             <input value={form.nomeReferencia} maxLength={200} readOnly={modoConcluida} onChange={(e) => mudar('nomeReferencia', e.target.value)} />
           </label>
           {modoConcluida && opcoesUnidade.length < 2 && detalhe?.vigente?.conteudo.unidade && <p className={styles.intro} data-unidade-travada="">Unidade: {detalhe.vigente.conteudo.unidade.nome} (não muda)</p>}
@@ -943,7 +948,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
                 onClick={() => mudarOpcoes(adicionarOpcao(formRef.current, pacotes))}>+ Adicionar opção</button>}
             </div>
           </>}
-          <div className={emOpcoes ? opcoesCss.dentro : undefined}>
+          <div className={emOpcoes ? `${opcoesCss.dentro} ${opcoesCss.campos}` : opcoesCss.campos}>
             {emOpcoes && <>
               <h3>Opção {LETRAS[form.aberta]}</h3>
               <label>Nome que a família vê
@@ -1007,18 +1012,16 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
           <label>Validade da proposta (horário de Brasília)
             <input type="datetime-local" value={form.validaAte} onChange={(e) => mudar('validaAte', e.target.value)} />
           </label>
-          <label>Motivo interno da exceção (só a equipe vê)
+          <label className={opcoesCss.cheio}>Motivo interno da exceção (só a equipe vê)
             <textarea value={form.motivoInterno} maxLength={2000} onChange={(e) => mudar('motivoInterno', e.target.value)} />
           </label>
         </fieldset>
 
         <div className={styles.actions}>
+          {opcoesLigadas && botaoPublicar}
           <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void verPrevia()}>Ver prévia</button>
           {!modoConcluida && <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void salvarRascunho()}>Salvar rascunho</button>}
-          {gestao
-            ? <button type="button" disabled={enviando !== null || bloqueado || falhaLeitura || !podePublicar} data-publicar="" onClick={() => void publicar()}>
-              {condicoesMudaram ? `Confirmar os valores novos: ${rotuloPublicar.charAt(0).toLowerCase()}${rotuloPublicar.slice(1)}` : rotuloPublicar}</button>
-            : <p className={styles.intro} data-publicacao-gestao="">A publicação é feita pela Gestão.</p>}
+          {!opcoesLigadas && botaoPublicar}
           {gestao && situacao === 'EMITIDA' && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void novoLink(e.currentTarget)}>Gerar novo link</button>}
           {propostaId && (situacao === 'RASCUNHO' || (publicada && gestao)) && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void cancelar(e.currentTarget)}>Cancelar proposta</button>}
         </div>
@@ -1042,9 +1045,9 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
         {previa?.horario.situacao === 'OCUPADO' && <p className={styles.pending} role="status">Horário ocupado: {previa.horario.mensagem ?? 'escolha outro horário.'}</p>}
         {previa?.opcoes?.length ? <>
           {previa.opcoes.map((o, i) => <section key={i} className={opcoesCss.bloco} data-previa-opcao={i}>
-            <h3>{LETRAS[i]}. {o.nome}</h3>
+            <h3><span>{LETRAS[i]}. {o.nome}</span><span>{brl(o.conteudo.composicao.valorContratoCentavos)}</span></h3>
+            <p>{contaDaOpcao(o.conteudo)}</p>
             {o.recomendada && <span className={opcoesCss.selo}>Recomendada</span>}
-            {composicao(o.conteudo)}
           </section>)}
           <p className={styles.pending}>Só a opção escolhida vira pedido. As outras ficam no histórico.</p>
         </> : conteudoPrevia && composicao(conteudoPrevia)}
@@ -1109,6 +1112,12 @@ function quadroConcluida(d: Detalhe, gestao: boolean, botaoRevisar: ReactNode) {
       : <p className={styles.intro} data-revisao-gestao="">A revisão das condições é feita pela Gestão.</p>)}
     {caminho && <div className={styles.actions}><a className={styles.caminhoBotao} href={caminho.href} data-caminho-pedido="">{caminho.titulo}</a></div>}
   </section>;
+}
+
+/** 186: a conta da opção numa linha: pacote + adicionais − desconto da forma de pagamento. */
+function contaDaOpcao(c: ConteudoCongelado) {
+  const k = c.composicao;
+  return `${brl(k.pacoteCentavos)} do pacote${c.cobranca.modo === 'POR_CONVIDADO' ? ` (${k.faturados} convidados)` : ''}${k.adicionaisCentavos ? ` + ${brl(k.adicionaisCentavos)} de adicionais` : ''}${k.descontoCentavos ? ` − ${brl(k.descontoCentavos)} de desconto (${k.descontoPercentual}%)` : ''}`;
 }
 
 function composicao(c: ConteudoCongelado) {

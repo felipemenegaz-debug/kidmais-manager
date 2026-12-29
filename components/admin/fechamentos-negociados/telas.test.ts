@@ -2290,6 +2290,9 @@ test('Valor da tabela: sem preço ou leitura que falha deixa o campo vazio e exp
   }
 });
 
+/** Com opções, a prévia traz uma assinatura por opção, em sequência. */
+const DAS_DUAS = marca(0xa55) + marca(0xb66);
+
 test('Opções: montar duas, ver a prévia de cada uma e a recusa abrir a opção com o problema; trocar de opção mantém a prévia', async () => {
   const enviados: Array<Record<string, unknown>> = [];
   let recusar = true;
@@ -2297,7 +2300,7 @@ test('Opções: montar duas, ver a prévia de cada uma e a recusa abrir a opçã
     if (u.pathname === `${API}/previa`) {
       enviados.push(JSON.parse(String(init?.body)));
       if (recusar) return Response.json({ ok: false, codigo: 'CONVIDADOS_ACIMA_DO_PACOTE', erro: 'Opção A, Pocket: O pacote Pocket comporta até 10 convidados.', detalhes: { opcao: 0 } }, { status: 409 });
-      return ok({ horario: { situacao: 'LIVRE', mensagem: null }, conteudo: DUAS[1].conteudo, assinaturaCondicoes: ASSINATURA, opcoes: DUAS });
+      return ok({ horario: { situacao: 'LIVRE', mensagem: null }, conteudo: DUAS[1].conteudo, assinaturaCondicoes: DAS_DUAS, opcoes: DUAS });
     }
     return precos(u) as Response;
   }, { gestao: true });
@@ -2337,7 +2340,7 @@ test('Opções: rascunho com conjunto reabre com as opções gravadas e publica 
   const base = detalhe('RASCUNHO') as Record<string, unknown> & { rascunho: Record<string, unknown> };
   const { tela } = carregarEditor(async (u, init) => {
     if (u.pathname === `${API}/${ID}`) return ok({ ...base, conjunto: null, rascunho: { ...base.rascunho, conteudo: DUAS[1].conteudo, opcoes: DUAS } });
-    if (u.pathname === `${API}/previa`) return ok({ horario: { situacao: 'LIVRE', mensagem: null }, conteudo: DUAS[1].conteudo, assinaturaCondicoes: ASSINATURA, opcoes: DUAS });
+    if (u.pathname === `${API}/previa`) return ok({ horario: { situacao: 'LIVRE', mensagem: null }, conteudo: DUAS[1].conteudo, assinaturaCondicoes: DAS_DUAS, opcoes: DUAS });
     if (u.pathname === `${API}/${ID}/publicar`) { publicado = JSON.parse(String(init?.body)); return Response.json({ ok: false, codigo: 'X' }, { status: 409 }); }
     return precos(u) as Response;
   }, { gestao: true });
@@ -2353,7 +2356,7 @@ test('Opções: rascunho com conjunto reabre com as opções gravadas e publica 
   const enviado = publicado as Record<string, unknown>;
   assert.deepEqual((enviado.opcoes as Array<{ nome: string }>).map((o) => o.nome), ['Pocket', 'Completa']);
   assert.equal(enviado.recomendada, 1);
-  assert.equal(enviado.assinaturaCondicoes, ASSINATURA);
+  assert.equal(enviado.assinaturaCondicoes, DAS_DUAS);
 });
 
 test('Opções: concluída mostra o que a família escolheu e as não escolhidas; a revisão é só da escolhida', async () => {
