@@ -11,6 +11,7 @@
  *   - pacote que mudou entre a agenda e o orçamento: nada avança em silêncio;
  *   - endereço antigo sem pacote abre a etapa Pacote; endereço com início a mais de 30 minutos volta para a agenda;
  *   - /saloes recebe o pacote (só os salões em que ele é vendido) e o leva ao orçamento;
+ *   - selo do dia e cartões com o Pix à vista somado: até 25% na quinta, até 10% no sábado, sem cobrir o número do dia;
  *   - teclado, 390 px, sem rolagem lateral.
  */
 const assert = require('node:assert/strict');
@@ -155,6 +156,8 @@ async function principal() {
       await client.query('INSERT INTO tabela_preco_escopo_faixas (escopo_id, convidados_min, convidados_max) VALUES ($1, $2, $3)', [escopos.get(k), p.convidados_min, p.convidados_max]);
     }
     await client.query('UPDATE tabelas_preco SET publicada_em = clock_timestamp() WHERE id = $1', [tabela]);
+    // Pix à vista de 10% somado ao desconto do dia (177), como a Kidmais.
+    assert.equal((await client.query('UPDATE empresa_regras_pagamento SET pix_avista_percentual = 10, pix_avista_soma_dia = true WHERE empresa_id = $1', [dona.id])).rowCount, 1);
     // Quinta-feira daqui a pelo menos 20 dias.
     const hoje = new Date();
     const quinta = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() + 20);
@@ -204,6 +207,27 @@ async function principal() {
       await tituloPacotes(page).waitFor();
     }
 
+    // Selo do dia: todo dia à venda tem o selo certo, dia sem venda não tem; dentro da célula e sem tocar no número.
+    async function conferirSelos(page, semana, fimDeSemana) {
+      const dias = await page.locator('button[aria-label]').filter({ has: page.locator('strong') }).evaluateAll((bs) => bs.map((b) => {
+        const faixa = document.createRange();
+        faixa.selectNodeContents(b.querySelector('strong'));
+        const n = faixa.getBoundingClientRect(), c = b.getBoundingClientRect(), em = b.querySelector('em'), e = em?.getBoundingClientRect();
+        return { rotulo: b.getAttribute('aria-label'), selo: em?.textContent ?? null,
+          cobre: e ? e.left < n.right && e.right > n.left && e.top < n.bottom && e.bottom > n.top : false,
+          fora: e ? e.left < c.left - 0.5 || e.right > c.right + 0.5 || e.top < c.top - 0.5 || e.bottom > c.bottom + 0.5 : false };
+      }));
+      const aVenda = dias.filter((x) => /, disponível/.test(x.rotulo));
+      const deSemana = aVenda.filter((x) => /^(segunda|terça|quarta|quinta)/i.test(x.rotulo));
+      const doFim = aVenda.filter((x) => /^(sexta|sábado|domingo)/i.test(x.rotulo));
+      assert.equal(deSemana.length + doFim.length, aVenda.length, JSON.stringify(dias.slice(0, 5)));
+      assert.ok(deSemana.length >= 4 && ['sexta', 'sábado', 'domingo'].every((d) => doFim.some((x) => x.rotulo.toLowerCase().startsWith(d))), 'faltam dias à venda no mês');
+      assert.deepEqual(deSemana.filter((x) => x.selo !== semana), [], `segunda a quinta: ${semana}`);
+      assert.deepEqual(doFim.filter((x) => x.selo !== fimDeSemana), [], `sexta a domingo: ${fimDeSemana}`);
+      assert.deepEqual(dias.filter((x) => !/, disponível/.test(x.rotulo) && x.selo), [], 'dia sem venda não tem selo');
+      assert.deepEqual(dias.filter((x) => x.cobre || x.fora), [], 'selo sobre o número ou fora da célula');
+    }
+
     for (const [nome, viewport] of [['desktop', { width: 1440, height: 1000 }], ['celular', { width: 390, height: 844 }]]) {
       const { contexto, page } = await pagina(viewport);
       await abrirDia(page, '', 60, quinta);
@@ -215,6 +239,14 @@ async function principal() {
       const chips = (n) => cartao(page, n).getByRole('group', { name: /Horários de início/ }).getByRole('button').allInnerTexts();
       assert.deepEqual((await chips('Festa Essencial')).map((t) => t.slice(0, 5)), ['11:00', '18:00'], 'Essencial na Noite 2, nunca às 17:00');
       assert.deepEqual((await chips('Festa Completa')).map((t) => t.slice(0, 5)), ['11:00', '17:00', '18:00', '19:00']);
+
+      await conferirSelos(page, 'até 25%', 'até 10%');
+      assert.match(texto, /Economize 15% escolhendo de segunda a quinta\. Pague à vista no Pix e ganhe mais 10%\./);
+      const essencial = (await cartao(page, 'Festa Essencial').innerText()).replace(/\u00a0/g, ' ');
+      const [, tabelaCheia] = /Valor de tabela: *\s*R\$ ([\d.,]+)/.exec(essencial);
+      const [, valorPix, pctPix] = /À vista no Pix: R\$ ([\d.,]+) \((\d+)% de desconto\)/.exec(essencial);
+      assert.deepEqual([reais(valorPix), pctPix], [Math.round(reais(tabelaCheia) * 75) / 100, '25']);
+      resultados.push(`${nome}: selo até 25% na semana e até 10% no fim de semana; Essencial à vista no Pix R$ ${valorPix}`);
 
       // Todo horário mostrado é aceito pela cotação, com o preço do cartão.
       const dia = (await (await fetch(`${base}/api/disponibilidade?data=${Q}&convidados=60`)).json()).data;
@@ -293,6 +325,19 @@ async function principal() {
       resultados.push(`${nome}: pacote não vendido no horário ou endereço sem pacote → etapa Pacote; início a 60 minutos → volta à agenda`);
       await contexto.close();
     }
+
+    // ===== Sem a opção de somar (padrão): 15% e depois 10% = 23,5%, também na célula estreita =====
+    await client.query('UPDATE empresa_regras_pagamento SET pix_avista_soma_dia = false WHERE empresa_id = $1', [dona.id]);
+    for (const [nome, viewport] of [['desktop', { width: 1440, height: 1000 }], ['celular', { width: 390, height: 844 }]]) {
+      const { contexto, page } = await pagina(viewport);
+      await abrirDia(page, '', 60, quinta);
+      await foto(page, `${nome}-7-cascata`);
+      await conferirSelos(page, 'até 23,5%', 'até 10%');
+      await page.getByText('ganhe mais 10% sobre o valor já com desconto', { exact: false }).waitFor();
+      resultados.push(`${nome}: Pix em cascata → até 23,5% na semana, dentro da célula`);
+      await contexto.close();
+    }
+    await client.query('UPDATE empresa_regras_pagamento SET pix_avista_soma_dia = true WHERE empresa_id = $1', [dona.id]);
 
     // ===== Só com o teclado =====
     {
