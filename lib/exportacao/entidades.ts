@@ -169,6 +169,7 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'contratos/proposta_fechamento_versoes', tabela: 'proposta_fechamento_versoes', grupo: 'Contratos', descricao: 'Versões de cada proposta negociada (condições e valores congelados).', onde: EMP, migracao: '151' },
     { arquivo: 'contratos/proposta_fechamento_versao_adicionais', tabela: 'proposta_fechamento_versao_adicionais', grupo: 'Contratos', descricao: 'Adicionais de cada versão da proposta.', onde: EMP, migracao: '151' },
     { arquivo: 'contratos/proposta_fechamento_versao_buffet', tabela: 'proposta_fechamento_versao_buffet', grupo: 'Contratos', descricao: 'Itens de buffet de cada versão da proposta.', onde: EMP, migracao: '151' },
+    { arquivo: 'contratos/proposta_fechamento_opcoes', tabela: 'proposta_fechamento_opcoes', grupo: 'Contratos', descricao: 'Opções de cada orçamento com 2 ou 3 pacotes (nome, ordem e a recomendada).', onde: EMP, migracao: '186' },
     // Reserva do horário ao liberar o contrato (146, F4a): o histórico inteiro (abertas e encerradas), da empresa dona.
     { arquivo: 'contratos/contrato_reservas_horario', tabela: 'contrato_reservas_horario', grupo: 'Contratos', descricao: 'Reservas do horário feitas ao liberar o contrato (destino, prazo, renovações e encerramento).', onde: EMP, migracao: '146' },
     { arquivo: 'contratos/contratos', tabela: 'contratos', grupo: 'Contratos', descricao: 'Contratos.', onde: em(FECHAMENTOS, 'fechamento_id') },

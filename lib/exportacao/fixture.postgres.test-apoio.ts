@@ -72,6 +72,7 @@ export const RETRATO_176 = "lib/exportacao/colunas-esperadas-176.json";
 export const RETRATO_180 = "lib/exportacao/colunas-esperadas-180.json";
 /** 175 (chamada em lote da equipe): o da 180 com festa_vaga_ofertas.chamada_id (uuid, sem dado pessoal). */
 export const RETRATO_175 = "lib/exportacao/colunas-esperadas-175.json";
+export const RETRATO_186 = "lib/exportacao/colunas-esperadas-186.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).
 export const RETRATO_155_RECORTE = "lib/exportacao/colunas-esperadas-155-recorte.json";
 // Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151, 152 e 153; reconhecido pela tabela das reservas SEM

@@ -115,6 +115,52 @@ export const publicarSchema = z.object({
 }).strict().superRefine(conferir);
 export type EntradaPublicacao = z.infer<typeof publicarSchema>;
 
+/**
+ * Orçamento com 2 ou 3 opções (186): os campos comuns são os da proposta; cada opção tem o nome que a família vê, o pacote, a
+ * cobrança e os adicionais. O término (`fim`) não vem da tela: segue o pacote de cada opção e quem calcula é o servidor.
+ * `recomendada` = posição na lista. As mesmas rotas recebem os dois formatos; a presença de `opcoes` escolhe o esquema.
+ */
+const opcaoSchema = z.object({
+  nome: textoAparado(1, 40, "Nome da opção"),
+  pacote: camposDaProposta.pacote,
+  cobranca: camposDaProposta.cobranca,
+  adicionais: camposDaProposta.adicionais,
+}).strict();
+const camposDoConjunto = {
+  nomeReferencia: camposDaProposta.nomeReferencia, unidadeId: camposDaProposta.unidadeId, data: camposDaProposta.data,
+  configuracaoId: camposDaProposta.configuracaoId, inicio: camposDaProposta.inicio, ajusteMinutos: camposDaProposta.ajusteMinutos,
+  convidados: camposDaProposta.convidados, minimoFaturavel: camposDaProposta.minimoFaturavel, formaPagamento: camposDaProposta.formaPagamento,
+  condicaoPix: camposDaProposta.condicaoPix, salaoId: camposDaProposta.salaoId, validaAte: camposDaProposta.validaAte,
+  motivoInterno: camposDaProposta.motivoInterno,
+  opcoes: z.array(opcaoSchema).min(2, "Monte pelo menos 2 opções.").max(3, "O orçamento leva no máximo 3 opções."),
+  recomendada: z.number().int().min(0).max(2),
+};
+function conferirConjunto(valor: { opcoes: Array<{ nome: string; adicionais: Array<{ codigo: string }> }>; recomendada: number; formaPagamento: string; condicaoPix?: unknown }, ctx: z.RefinementCtx) {
+  conferir({ adicionais: [], formaPagamento: valor.formaPagamento, condicaoPix: valor.condicaoPix }, ctx);
+  const vistos = new Set<string>();
+  valor.opcoes.forEach((o, i) => {
+    const nome = o.nome.toLowerCase();
+    if (vistos.has(nome)) ctx.addIssue({ code: "custom", path: ["opcoes", i, "nome"], message: "Já existe uma opção com este nome." });
+    vistos.add(nome);
+    const codigos = o.adicionais.map((a) => a.codigo);
+    if (new Set(codigos).size !== codigos.length) ctx.addIssue({ code: "custom", path: ["opcoes", i, "adicionais"], message: "Adicional repetido." });
+  });
+  if (valor.recomendada >= valor.opcoes.length) ctx.addIssue({ code: "custom", path: ["recomendada"], message: "Marque uma das opções como recomendada." });
+}
+export const entradaConjuntoSchema = z.object(camposDoConjunto).strict().superRefine(conferirConjunto);
+export type EntradaConjunto = z.infer<typeof entradaConjuntoSchema>;
+export const prepararConjuntoSchema = z.object({ ...camposDoConjunto, chaveIntencao: chaveIntencao.optional() }).strict().superRefine(conferirConjunto);
+export const salvarConjuntoSchema = z.object({ ...camposDoConjunto, estadoEsperado: estadoEsperadoSchema }).strict().superRefine(conferirConjunto);
+export const publicarConjuntoSchema = z.object({
+  ...camposDoConjunto, chavePublicacao, estadoEsperado: estadoEsperadoSchema,
+  assinaturaCondicoes: z.string().regex(/^[0-9a-f]{64}$/, "Confira a prévia antes de publicar."),
+}).strict().superRefine(conferirConjunto);
+
+/** A entrada traz `opcoes`: é um orçamento com opções (o esquema estrito confere o resto). */
+export function temOpcoes(raw: unknown): boolean {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.hasOwn(raw, "opcoes");
+}
+
 export const cancelarSchema = z.object({ motivo: textoAparado(3, 2000, "Motivo"), estadoEsperado: estadoEsperadoSchema }).strict();
 export const novoLinkSchema = z.object({ estadoEsperado: estadoEsperadoSchema }).strict();
 

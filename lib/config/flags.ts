@@ -172,6 +172,7 @@ export const FLAGS = [
   { nome: "CONTRATO_RESERVA_AO_LIBERAR", tipo: "liberacao-gradual", dono: "contratos", convencao: '"on" liga; ausente desliga', leitura: ON, revisarEm: GRADUAL, nota: RENDER },
   { nome: "CONTRATO_ACEITE_DEV_ENABLED", tipo: "desenvolvimento", dono: "contratos", convencao: '"true" liga o aceite de desenvolvimento; ausente desliga', leitura: TRUE, revisarEm: LONGA },
   { nome: "FECHAMENTO_NEGOCIADO_ENABLED", tipo: "liberacao-gradual", dono: "fechamentos", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
+  { nome: "ORCAMENTO_OPCOES_ENABLED", tipo: "liberacao-gradual", dono: "fechamentos", convencao: '"true" liga montar e publicar orçamento com 2 ou 3 opções (exige a 186 e FECHAMENTO_NEGOCIADO_ENABLED); ausente desliga; link já publicado continua abrindo', leitura: TRUE, revisarEm: GRADUAL },
 
   // ---- Comercial, agenda, site, cadastro e pré-reserva ----
   { nome: "COTACAO_PUBLICA_POR_EMPRESA", tipo: "liberacao-gradual", dono: "comercial", convencao: '"true" (com trim) liga; ausente desliga', leitura: TRUE_TRIM, revisarEm: GRADUAL, nota: RENDER },
