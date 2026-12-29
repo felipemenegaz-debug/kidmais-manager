@@ -157,7 +157,8 @@ export const prepararConjuntoSchema = z.object({ ...camposDoConjunto, chaveInten
 export const salvarConjuntoSchema = z.object({ ...camposDoConjunto, estadoEsperado: estadoEsperadoSchema }).strict().superRefine(conferirConjunto);
 export const publicarConjuntoSchema = z.object({
   ...camposDoConjunto, chavePublicacao, estadoEsperado: estadoEsperadoSchema,
-  assinaturaCondicoes: z.string().regex(/^[0-9a-f]{64}$/, "Confira a prévia antes de publicar."),
+  // Uma assinatura por opção, em sequência: a recusa diz qual opção mudou desde a prévia.
+  assinaturaCondicoes: z.string().regex(/^(?:[0-9a-f]{64}){2,3}$/, "Confira a prévia antes de publicar."),
 }).strict().superRefine(conferirConjunto);
 
 /** A entrada traz `opcoes`: é um orçamento com opções (o esquema estrito confere o resto). */

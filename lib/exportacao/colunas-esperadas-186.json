@@ -807,7 +807,8 @@
     "versao_id",
     "ordem",
     "nome",
-    "recomendada"
+    "recomendada",
+    "publicada"
   ],
   "contrato_reservas_horario": [
     "id",

@@ -516,7 +516,7 @@ test('185 segue a 170 no registro, sem portão e sem depender do aplicativo: só
 test('186 segue a 151 no registro, sem portão: só a tabela nova das opções da proposta, sem mudar linha', () => {
   const p = o.ORDEM.at(-1);
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['186', 'PELO_REGISTRO', null, o.REGISTRO, ['186']]);
-  assert.match(p.escopo, /exige a 151 e, no registro, a 151/); assert.match(p.escopo, /nenhuma tabela, coluna, função, gatilho ou linha existente muda/);
+  assert.match(p.escopo, /exige a 151 e, no registro, a 151/); assert.match(p.escopo, /ganha só um índice único, alvo da ligação, e nenhuma coluna, função, gatilho ou linha existente muda/);
   assert.match(p.escopo, /ORCAMENTO_OPCOES_ENABLED, desligada por padrão/); assert.match(p.escopo, /SHARE ROW EXCLUSIVE/); assert.doesNotMatch(p.escopo, /--portao/);
   assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-186-autorizado --backup "<registro-do-backup>" (o genérico recusa)'));
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('186')));

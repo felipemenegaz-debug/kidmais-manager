@@ -291,7 +291,7 @@ test("tudo ou nada: a recusa diz a opção, nada é gravado; entrada estrita; ch
     try {
       await recusa(() => previa(f, conjunto(f)), "OPCOES_DESLIGADAS");
       await recusa(() => preparar(f, conjunto(f)), "OPCOES_DESLIGADAS");
-      await recusa(() => admin().publicarRevisao(executor(a), T(f.gestao), r.propostaId, { ...conjunto(f), estadoEsperado: pub.estado, chavePublicacao: `pub-${randomUUID()}`, assinaturaCondicoes: "0".repeat(64) }, ctx()), "OPCOES_DESLIGADAS");
+      await recusa(() => admin().publicarRevisao(executor(a), T(f.gestao), r.propostaId, { ...conjunto(f), estadoEsperado: pub.estado, chavePublicacao: `pub-${randomUUID()}`, assinaturaCondicoes: "0".repeat(128) }, ctx()), "OPCOES_DESLIGADAS");
       const v = await abrir(f, pub.token!);
       await concluir(f, conclusao(pub.token!, v.opcoes![1]));
       await conferirAdiados();
@@ -306,6 +306,7 @@ test("publicação: repetir a chave devolve a mesma; preço mudado depois da pr�
     const f = await montar();
     const r = await preparar(f, conjunto(f));
     const velha = (await previa(f, conjunto(f))).assinaturaCondicoes;
+    assert.match(velha!, /^[0-9a-f]{128}$/, "uma assinatura por opção");
     const corpo = { ...conjunto(f), estadoEsperado: r.estado, chavePublicacao: `pub-${randomUUID()}`, assinaturaCondicoes: velha };
     await assert.rejects(admin().publicarProposta(executor(a), T(f.equipe), r.propostaId, corpo, ctx()), /Só a Gestão publica/);
     // Trocar só a recomendada também muda o que a Gestão conferiu.
@@ -315,6 +316,14 @@ test("publicação: repetir a chave devolve a mesma; preço mudado depois da pr�
     const nova = e.details!.previa as { assinaturaCondicoes: string; opcoes: Array<{ conteudo: { composicao: { valorContratoCentavos: number } } }> };
     assert.deepEqual(nova.opcoes.map((o) => o.conteudo.composicao.valorContratoCentavos), [160_000, 241_800]);
     assert.ok((await linhas(r.propostaId)).every((l) => !l.publicada));
+    assert.deepEqual([e.details!.opcao, e.details!.opcoes], [0, [0, 1]]);
+    // Só o adicional da B muda de preço: a recusa diz B, sem culpar a A.
+    await a.query("SAVEPOINT so_b");
+    await a.query(`UPDATE precos_adicional pa SET valor = 30 FROM adicionais ad WHERE ad.id = pa.adicional_id AND ad.empresa_id = $1::uuid`, [f.c.empresa]);
+    const soB = await recusa(() => admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo, assinaturaCondicoes: nova.assinaturaCondicoes }, ctx()), "CONDICOES_MUDARAM");
+    assert.match(soB.message!, /^Opção B, Completa: as condições mudaram desde a prévia/);
+    assert.deepEqual([soB.details!.opcao, soB.details!.opcoes], [1, [1]]);
+    await a.query("ROLLBACK TO SAVEPOINT so_b");
     const certo = { ...corpo, assinaturaCondicoes: nova.assinaturaCondicoes };
     const p = await admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, certo, ctx());
     const de_novo = await admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, certo, ctx());
@@ -436,5 +445,19 @@ test("depois da escolha, a revisão vale só para a escolhida; o painel continua
     assert.equal(d.rascunho, null);
     assert.deepEqual(await fechamentos(pub.propostaId, x), [{ versao: r2.versaoId, pacote: f.pacote2, valor: "2200.00" }]);
     assert.equal((await x.query(`SELECT 1 FROM proposta_fechamento_opcoes`)).rowCount, 2);
+  });
+});
+
+test("criação repetida com a mesma chave devolve a mesma opção (a recomendada), em qualquer posição", { skip: !opt(), timeout: 300_000 }, async (t) => {
+  if (!com186) return t.skip("modelo sem a 186");
+  await emTx(async () => {
+    const f = await montar();
+    for (const recomendada of [0, 1]) {
+      const corpo = conjunto(f, { recomendada, chaveIntencao: `intencao-${randomUUID()}` });
+      const r = await preparar(f, corpo), de_novo = await preparar(f, corpo);
+      assert.equal(de_novo.repetida, true);
+      assert.deepEqual([de_novo.propostaId, de_novo.versaoId, de_novo.numero, de_novo.conteudo.pacote.id], [r.propostaId, r.versaoId, r.numero, r.conteudo.pacote.id]);
+      assert.equal(await versoes(r.propostaId), 2);
+    }
   });
 });
