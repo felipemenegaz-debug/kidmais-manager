@@ -57,6 +57,8 @@ export async function painelPacoteAdmin(tx: DbExecutor, empresaId: string, id: s
   if (!pacote.rows[0]) return null;
   const atual = await consultarPacoteAdmin(tx, empresaId, id);
   if (!atual) return null;
+  // Horário removido da Agenda (ativo = false) não aparece na tela: se viesse aqui, ela o devolveria sem mostrar e o
+  // salvamento seria recusado ("Escolha apenas horários que o calendário já usa.").
   const disponibilidade = await tx.query<{ dia_semana: number; configuracao_agenda_id: string }>(
     `SELECT DISTINCT dia_semana, configuracao_agenda_id
        FROM regras_disponibilidade_pacote
@@ -65,6 +67,7 @@ export async function painelPacoteAdmin(tx: DbExecutor, empresaId: string, id: s
         AND estado = 'DISPONIVEL'
         AND vigencia_inicio <= CURRENT_DATE
         AND (vigencia_fim IS NULL OR vigencia_fim >= CURRENT_DATE)
+        AND EXISTS (SELECT 1 FROM configuracao_agenda c WHERE c.id = configuracao_agenda_id AND c.ativo)
       ORDER BY dia_semana, configuracao_agenda_id`,
     [id],
   );
