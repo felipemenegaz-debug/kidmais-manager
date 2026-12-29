@@ -3,6 +3,7 @@ import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
 import { centavosComerciais } from "./condicao-pagamento.ts";
 import { centavosPorPontos } from "./modelo-preco.ts";
 import { exigirVinculoNaEmpresa, sqlPrecoPacoteMesmaEmpresa } from "./integridade-tenant.ts";
+import { sqlPacoteExcluido } from "../db/pacote-excluido.ts";
 import { listarPacotesAdmin, PacoteAdminError } from "./pacotes-admin.ts";
 
 export type ResultadoSimulacao =
@@ -89,6 +90,7 @@ export async function simularTabelaPublicada(
   const pontos = await tx.query<{ convidados: number; valor: string; categoria_horario: string }>(
     `SELECT pp.convidados_min AS convidados, pp.valor::text AS valor, pp.categoria_horario
        FROM tabelas_preco t
+       JOIN pacotes p ON p.id = $3::uuid AND NOT ${sqlPacoteExcluido("p")}
        JOIN precos_pacote pp ON pp.tabela_preco_id = t.id AND pp.ativo AND pp.tipo_calculo = 'PONTO'
       WHERE t.empresa_id = $1::uuid
         AND t.publicada_em IS NOT NULL
@@ -104,7 +106,8 @@ export async function simularTabelaPublicada(
   const categoriaPropria = pontos.rows.some((p) => p.categoria_horario === input.categoriaHorario)
     ? false
     : (await tx.query<{ existe: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM tabelas_preco t JOIN precos_pacote pp ON pp.tabela_preco_id = t.id AND pp.ativo
+      `SELECT EXISTS (SELECT 1 FROM tabelas_preco t JOIN pacotes p ON p.id = $3::uuid AND NOT ${sqlPacoteExcluido("p")}
+       JOIN precos_pacote pp ON pp.tabela_preco_id = t.id AND pp.ativo
         WHERE t.empresa_id = $1::uuid AND t.publicada_em IS NOT NULL AND t.substituida_em IS NULL
           AND t.vigencia_inicio <= $2::date AND (t.vigencia_fim IS NULL OR t.vigencia_fim >= $2::date)
           AND pp.pacote_id = $3::uuid AND pp.categoria_horario = $4 AND pp.tipo_calculo <> 'PONTO') AS existe`,
@@ -119,6 +122,7 @@ export async function simularTabelaPublicada(
   const resultado = await tx.query<{ valor: string | null }>(
     `SELECT pp.valor::text AS valor
        FROM tabelas_preco t
+       JOIN pacotes p ON p.id = $3::uuid AND NOT ${sqlPacoteExcluido("p")}
        JOIN precos_pacote pp ON pp.tabela_preco_id = t.id AND pp.ativo
       WHERE t.empresa_id = $1::uuid
         AND t.publicada_em IS NOT NULL
@@ -373,7 +377,7 @@ export async function consultarQuadroTabelaAdmin(tx: DbExecutor, empresaId: stri
             e.categoria_horario, e.cobertura_continua,
             e.limite_convidados_min, e.limite_convidados_max
        FROM tabela_preco_escopos e
-       JOIN pacotes p ON p.id = e.pacote_id
+       JOIN pacotes p ON p.id = e.pacote_id AND NOT ${sqlPacoteExcluido("p")}
       WHERE e.tabela_preco_id = $1::uuid
         AND p.empresa_id = $2::uuid
       ORDER BY p.codigo, e.categoria_horario`,
@@ -399,7 +403,7 @@ export async function consultarQuadroTabelaAdmin(tx: DbExecutor, empresaId: stri
     `SELECT p.codigo AS pacote_codigo, pp.categoria_horario, pp.convidados_min, pp.convidados_max,
             pp.tipo_calculo, pp.valor::text AS valor, pp.ativo
        FROM precos_pacote pp
-       JOIN pacotes p ON p.id = pp.pacote_id
+       JOIN pacotes p ON p.id = pp.pacote_id AND NOT ${sqlPacoteExcluido("p")}
       WHERE pp.tabela_preco_id = $1::uuid
         AND p.empresa_id = $2::uuid
       ORDER BY p.codigo, pp.categoria_horario, pp.convidados_min`,

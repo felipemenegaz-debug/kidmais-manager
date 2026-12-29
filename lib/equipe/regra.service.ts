@@ -10,6 +10,7 @@ import { abrir, capacidades, schemaInstalado, type Contexto } from './service';
 import { RegraInvalida, salvarRegraSchema, validarRegra, type RegraValidada } from './regra-schema';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 import { donosDaRegra } from '../db/regra-do-pacote';
+import { sqlPacoteExcluido } from '../db/pacote-excluido';
 
 /**
  * Regra de equipe por pacote (M02-F1c.1). Mesma ordem da equipe da festa: sessão (travada quando grava) → tenant comprovado
@@ -61,10 +62,11 @@ async function pacotesDaEmpresa(tx: DbExecutor, empresaId: string) {
 /** UUID canônico (8-4-4-4-12). Outro texto responde como pacote inexistente, sem chegar ao ::uuid (r2, P3-3 do Astra). */
 const UUID_CANONICO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Pacote excluído (D-EX-1) responde como inexistente: uma aba antiga não muda a regra das festas das revisões anteriores. */
 async function pacoteNoTenant(tx: DbExecutor, empresaId: string, pacoteId: string) {
   if (!UUID_CANONICO.test(pacoteId)) return undefined;
   return (await tx.query<{ id: string; nome: string; ativo: boolean }>(
-    'SELECT id::text AS id, nome, ativo FROM pacotes WHERE id = $1::uuid AND empresa_id = $2::uuid', [pacoteId, empresaId])).rows[0];
+    `SELECT id::text AS id, nome, ativo FROM pacotes WHERE id = $1::uuid AND empresa_id = $2::uuid AND NOT ${sqlPacoteExcluido('pacotes')}`, [pacoteId, empresaId])).rows[0];
 }
 
 type RegraLida = RegraValidada & { regraId: string; revisao: number; atualizadoEm: string | null };
