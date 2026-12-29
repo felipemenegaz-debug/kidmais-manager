@@ -408,14 +408,14 @@
       "arquivo": "descontos-e-promocoes.md",
       "id": "descontos-e-promocoes",
       "titulo": "Descontos e promoções",
-      "versao": 1,
-      "vigenteDesde": "2026-12-26",
+      "versao": 2,
+      "vigenteDesde": "2026-12-29",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa"
+      "sha256": "aaf4a3713987268ae8fc9efe4b993d357bbd57dd5b6a0311dd74d87e9b7f134e"
     },
     {
       "arquivo": "fechamento-negociado.md",
