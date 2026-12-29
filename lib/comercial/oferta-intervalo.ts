@@ -198,6 +198,22 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
   return [...pacotes.values()];
 }
 
+/** O que o cliente pode comprar em cada período livre de um dia; só o que o selo de desconto usa. */
+export type VendaDoDia = { data: string; periodos: { configuracaoId: string; status: string; motivoComercial?: string; horarios: { status: string; pacotesVendaveis?: string[] }[] }[] };
+
+/**
+ * Venda ao cliente em cada dia, para a Agenda do painel (28/12/2026). O painel não tem número de convidados: usa 1, que
+ * a oferta trata como "a partir do mínimo de cada pacote", então entram todos os pacotes que algum cliente veria à venda.
+ */
+export async function vendaDosDias(db: DbExecutor, empresa: string, dona: boolean, dias: DisponibilidadeDataPublica[], saloesLivres: ReadonlyMap<HorarioCandidatoPublico, string[]>): Promise<VendaDoDia[]> {
+  if (!dias.length) return [];
+  const ofertas = await ofertasDoIntervalo(db, empresa, dona, dias[0]!.data, dias[dias.length - 1]!.data, 1, saloesLivres.size > 0);
+  return dias.map((dia) => ({ data: dia.data, periodos: aplicarOferta(dia, ofertas, dona, 1, saloesLivres).periodos.map((p) => ({
+    configuracaoId: p.configuracaoId, status: p.status, ...(p.motivoComercial ? { motivoComercial: p.motivoComercial } : {}),
+    horarios: p.horarios.map((h) => ({ status: h.status, ...(h.pacotesVendaveis ? { pacotesVendaveis: h.pacotesVendaveis } : {}) })),
+  })) }));
+}
+
 export function aplicarOferta(dia: DisponibilidadeDataPublica, ofertas: OfertaPeriodo[], kidmais: boolean, n: number, saloesLivres?: ReadonlyMap<HorarioCandidatoPublico, string[]>): DisponibilidadeDataPublica {
   const semRegras = !ofertas.some(p => p.disponibilidade.length);
   const periodos = dia.periodos.map(p => {

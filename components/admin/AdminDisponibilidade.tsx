@@ -18,6 +18,7 @@ import {
   statusLabel,
 } from "@/lib/agenda/disponibilidade";
 import { descontoDoDia } from "@/components/disponibilidade/desconto-tela";
+import type { VendaDoDia } from "@/lib/comercial/oferta-intervalo";
 import { DescontosDoDia, linhasDoDia, type PixAvista } from "./DescontosDoDia";
 import type { BloqueioAgendaRecord } from "@/lib/disponibilidade/repositories";
 import type { UnidadeAgendaGestao } from "@/lib/disponibilidade/unidades-agenda";
@@ -81,6 +82,8 @@ type AdminPayload = DisponibilidadeConfig & {
   unidadeId?: string | null;
   /** D1 P2: no regime de várias unidades, o nome da principal; fora dele, null. */
   regime?: { principalNome: string } | null;
+  /** O que o cliente pode comprar em cada dia: a base do selo de desconto dele. */
+  venda?: VendaDoDia[] | null;
   /** Desconto do Pix à vista que a cotação cobra. */
   pixAvista?: PixAvista;
 };
@@ -107,6 +110,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
   const [operacionalPorData, setOperacionalPorData] = useState<
     Record<string, DisponibilidadeDataPublica>
   >({});
+  const [venda, setVenda] = useState<Record<string, VendaDoDia>>({});
   const [pixAvista, setPixAvista] = useState<PixAvista | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [selecionada, setSelecionada] = useState("");
@@ -202,7 +206,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
     const inicio = iso(anoAlvo, mesAlvo, 1);
     const ultimoDia = new Date(Date.UTC(anoAlvo, mesAlvo + 1, 0)).getUTCDate();
     const fim = iso(anoAlvo, mesAlvo, ultimoDia);
-    const parametros = new URLSearchParams({ inicio, fim, preReservas: "1" });
+    const parametros = new URLSearchParams({ inicio, fim, preReservas: "1", descontos: "1" });
     if (unidadeAlvo) parametros.set("unidadeId", unidadeAlvo);
 
     // Agenda da empresa comprovada pela sessão (não a API pública, que não conhece o tenant).
@@ -233,6 +237,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
         ...(admin.descontosEmpresa ? { descontosEmpresa: admin.descontosEmpresa } : {}),
         ...campoPromocoes(admin.promocoes),
       } satisfies DisponibilidadeConfig,
+      venda: Object.fromEntries((admin.venda ?? []).map((d) => [d.data, d])) as Record<string, VendaDoDia>,
       pixAvista: admin.pixAvista ?? null,
       bloqueios: admin.bloqueios ?? [],
       operacionalPorData: Object.fromEntries(
@@ -259,6 +264,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
       const dados = await buscarDadosMes(alvo.ano, alvo.mes, alvo.unidadeId);
       if (!vigente()) return;
       setConfig(dados.config);
+      setVenda(dados.venda);
       setPixAvista(dados.pixAvista);
       setPreReservas(dados.preReservas);
       setBloqueios(dados.bloqueios);
@@ -284,6 +290,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
     } catch {
       if (!vigente()) return;
       setConfig(CONFIG_SEM_RESPOSTA);
+      setVenda({});
       setPixAvista(null);
       setPreReservas(null);
       setBloqueios([]);
@@ -588,7 +595,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
               <span><i className={`${styles.ponto} ${styles.pontoIndisponivel}`} />Indisponível</span>
             </div>
             {!semPacotes && <p className={styles.legendaDesconto}>
-              O selo de cada dia é o mesmo que o cliente vê: o maior desconto entre todos os pacotes. Toque no dia para ver
+              O selo de cada dia é o mesmo que o cliente vê: o maior desconto entre os pacotes à venda. Toque no dia para ver
               cada pacote.
             </p>}
 
@@ -623,10 +630,10 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                       }
                     : comercial;
 
-                // O MESMO selo da agenda do cliente: qualquer pacote e qualquer horário livre, não só os escolhidos acima.
+                // O MESMO selo da agenda do cliente: qualquer pacote à venda em qualquer horário livre, não só os escolhidos acima.
                 const mostraDesconto = !semDados && !semPacotes && !passado;
-                const desconto = mostraDesconto ? descontoDoDia(config.descontosEmpresa, operacionalPorData[data], config.promocoes) : null;
-                const linhas = mostraDesconto && operacionalPorData[data]!.periodos.some((p) => p.status === "DISPONIVEL") ? linhasDoDia(desconto, pixAvista) : [];
+                const desconto = mostraDesconto ? descontoDoDia(config.descontosEmpresa, venda[data], config.promocoes) : null;
+                const linhas = mostraDesconto && venda[data]?.periodos.some((p) => p.status === "DISPONIVEL") ? linhasDoDia(desconto, pixAvista) : [];
 
                 const cls = semDados
                   ? styles.loadingDay
@@ -925,9 +932,9 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                 </div>
                 )}
 
-                {!semPacotes && config.descontosEmpresa && periodoEmFoco && selecionada >= hojeIso && operacionalPorData[selecionada]?.periodos.some((p) => p.configuracaoId === idHorario) && (
+                {!semPacotes && config.descontosEmpresa && periodoEmFoco && selecionada >= hojeIso && operacionalPorData[selecionada]?.periodos.some((p) => p.configuracaoId === idHorario && p.status === "DISPONIVEL") && (
                   <DescontosDoDia data={selecionada} configuracaoId={idHorario} horarioNome={rotuloPeriodo(periodoEmFoco)} pacoteId={pacote}
-                    pacotes={opcoesPacote} descontos={config.descontosEmpresa} promocoes={config.promocoes} pix={pixAvista} />
+                    pacotes={opcoesPacote} descontos={config.descontosEmpresa} promocoes={config.promocoes} pix={pixAvista} venda={venda[selecionada]} />
                 )}
 
                 {!semPacotes && config.descontosEmpresa && periodoEmFoco && periodosDaData.some((p) => p.configuracaoId === idHorario) && selecionada >= hojeIso && (

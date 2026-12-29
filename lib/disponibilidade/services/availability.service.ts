@@ -617,8 +617,8 @@ function calcularPeriodoPublico(
       status: indisponivel ? ("INDISPONIVEL" as const) : ("DISPONIVEL" as const),
       ...(capacidade ? { capacidade } : {}),
     };
-    if (saloesLivres && convidados && regra?.capacidadeTipo === "POR_SALAO") {
-      const situacoes = situacaoPorSalao(regra, config.id, candidato, ocupacoesConfirmadas, saloesDoPacote, convidados, bloqueado);
+    if (saloesLivres && regra?.capacidadeTipo === "POR_SALAO") {
+      const situacoes = situacaoPorSalao(regra, config.id, candidato, ocupacoesConfirmadas, saloesDoPacote, convidados ?? 1, bloqueado);
       saloesLivres.set(horario, situacoes?.filter(s => s.situacao === "livre").map(s => s.salaoId) ?? []);
     }
     return horario;

@@ -101,10 +101,13 @@ export const TETO_SOMA_PACOTE = 50;
  * `calcularCondicaoComercial`: com `soma`, os percentuais se somam até o teto; sem ela, o Pix incide sobre o valor já com desconto.
  */
 export function descontoTotalComPix(pontosPacote: number, percentualPix: number, soma: boolean): number {
-  const pacote = Math.min(100, Math.max(0, pontosPacote));
+  // Em centésimos de ponto inteiros, com um arredondamento só (11,7% e 5% em cascata = 16,115% = 16,12%).
+  const pacote = Math.round(Math.min(100, Math.max(0, pontosPacote)) * 100);
   const pix = Math.max(0, percentualPix);
-  const total = soma && pacote > 0 ? pacote + Math.min(pix, Math.max(0, TETO_SOMA_PACOTE - pacote)) : pacote + ((100 - pacote) * pix) / 100;
-  return Math.round(total * 100) / 100;
+  const total = soma && pacote > 0
+    ? pacote + Math.min(pix * 100, Math.max(0, TETO_SOMA_PACOTE * 100 - pacote))
+    : Math.round((pacote * 100 + (10000 - pacote) * pix) / 100);
+  return total / 100;
 }
 
 /**

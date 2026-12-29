@@ -15,7 +15,7 @@
  * (teto de 50%; duas valendo = só a maior). Vale para todos os pacotes, então entra igual em todos os períodos livres.
  */
 import { avisoEconomize, regraDoDia, textoPercentual, type DescontosEmpresaPublicos } from "../../lib/comercial/descontos-dia.ts";
-import type { DisponibilidadeDataPublica, PeriodoDisponibilidadePublica } from "../../lib/disponibilidade/services/models.ts";
+import type { VendaDoDia } from "../../lib/comercial/oferta-intervalo.ts";
 import { PACOTES_CONTRATAVEIS_V1 } from "../../lib/comercial/pacotes-v1.ts";
 import { descricaoPromocao, promocaoDoDia, somarDescontos, type PromocaoPacotePublica, type PromocoesPublicas } from "../../lib/comercial/promocoes-pacote.ts";
 
@@ -71,7 +71,7 @@ const CODIGO_POR_ID_V1 = new Map<string, string>(PACOTES_CONTRATAVEIS_V1.map(({ 
  * Pacotes que o período vende (P3-1 da F2, 10/12/2026): a oferta marca em cada horário livre os pacotes vendáveis para
  * os convidados e o salão (`pacotesVendaveis`). Sem a marca (oferta não aplicada), vale todo pacote do mapa.
  */
-function vendeNoPeriodo(periodo: PeriodoDisponibilidadePublica): (chave: string) => boolean {
+export function vendeNoPeriodo(periodo: VendaDoDia["periodos"][number]): (chave: string) => boolean {
   const horarios = (periodo.horarios ?? []).filter((h) => h.status === "DISPONIVEL");
   if (!horarios.length || horarios.some((h) => !h.pacotesVendaveis)) return () => true;
   const codigos = new Set(horarios.flatMap((h) => h.pacotesVendaveis ?? []));
@@ -79,7 +79,7 @@ function vendeNoPeriodo(periodo: PeriodoDisponibilidadePublica): (chave: string)
 }
 
 /** Desconto da data nos períodos que o cliente pode escolher (livres e sem bloqueio comercial). */
-export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefined, dia: DisponibilidadeDataPublica | undefined,
+export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefined, dia: VendaDoDia | undefined,
   promocoes?: PromocoesPublicas | null): DescontoDoDia | null {
   if (!dia || (!regras && !promocoes)) return null;
   const livres = dia.periodos.filter((p) => p.status === "DISPONIVEL" && !p.motivoComercial);

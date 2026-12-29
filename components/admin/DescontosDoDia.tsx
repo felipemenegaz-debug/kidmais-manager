@@ -1,4 +1,5 @@
-import { descontoDoPacote, type DescontoDoDia, type PartesDoDesconto } from "@/components/disponibilidade/desconto-tela";
+import type { VendaDoDia } from "@/lib/comercial/oferta-intervalo";
+import { descontoDoPacote, vendeNoPeriodo, type DescontoDoDia, type PartesDoDesconto } from "@/components/disponibilidade/desconto-tela";
 import { descontoTotalComPix } from "@/lib/comercial/condicao-pagamento";
 import { textoPercentual, type DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
 import { promocaoDoDia, type PromocoesPublicas } from "@/lib/comercial/promocoes-pacote";
@@ -30,10 +31,13 @@ export function linhasDoDia(desconto: DescontoDoDia | null, pix: PixAvista | nul
 type Props = {
   data: string; configuracaoId: string; horarioNome: string; pacoteId: string; pacotes: readonly { id: string; nome: string }[];
   descontos: DescontosEmpresaPublicos; promocoes?: PromocoesPublicas | null; pix: PixAvista | null;
+  venda: VendaDoDia | undefined;
 };
 
 /** Painel da data: os descontos do pacote escolhido, um por linha, e o total de cada um dos outros pacotes. */
-export function DescontosDoDia({ data, configuracaoId, horarioNome, pacoteId, pacotes, descontos, promocoes, pix }: Props) {
+export function DescontosDoDia({ data, configuracaoId, horarioNome, pacoteId, pacotes, descontos, promocoes, pix, venda }: Props) {
+  const periodo = venda?.periodos.find((p) => p.configuracaoId === configuracaoId);
+  const aVenda = (id: string) => !periodo || (periodo.status === "DISPONIVEL" && vendeNoPeriodo(periodo)(id));
   const promocao = promocoes ? promocaoDoDia(promocoes.lista, data, promocoes.hoje) : null;
   const doPacote = (id: string) => descontoDoPacote(descontos[id] ?? [], data, configuracaoId, promocao);
   const percentualPix = pix?.percentual ?? 0;
@@ -48,15 +52,18 @@ export function DescontosDoDia({ data, configuracaoId, horarioNome, pacoteId, pa
     <section className={styles.descontosDoDia} aria-labelledby="descontos-do-dia-titulo">
       <h3 id="descontos-do-dia-titulo">Descontos nesta data</h3>
       <p className={styles.helpText}>{pacotes.find((p) => p.id === pacoteId)?.nome ?? "Pacote escolhido"}, {horarioNome}</p>
+      {!aVenda(pacoteId) && <p className={styles.helpText}>O cliente não vê este pacote à venda neste horário. Os descontos abaixo só valem se ele for liberado.</p>}
       {itens.length === 0
         ? <p className={styles.helpText}>Sem desconto neste pacote.</p>
         : <dl>{itens.map((l) => <div key={l.rotulo} className={l.total ? styles.descontosTotal : undefined}><dt>{l.rotulo}</dt><dd>{l.valor}</dd></div>)}</dl>}
       {pixDepois && <p className={styles.helpText}>O desconto do Pix é calculado sobre o valor que já tem os outros descontos.</p>}
-      {limitado && <p className={styles.helpText}>A soma dos descontos no pacote para em 50%.</p>}
+      {limitado && <p className={styles.helpText}>Os descontos somados no pacote chegam no máximo a 50%. O que passaria disso não entra.</p>}
       {atual.partes.data > 0 && promocao && <p className={styles.helpText}>A promoção {promocao.nome} não soma com o desconto colocado nesta data.</p>}
       {outros.length > 0 && <>
         <h4>Outros pacotes neste horário</h4>
-        <dl>{outros.map((p) => <div key={p.id}><dt>{p.nome}</dt><dd>{p.pontos > 0 ? pct(p.pontos) : "Sem desconto"}{percentualPix > 0 && <small>{pct(total(p.pontos))} à vista</small>}</dd></div>)}</dl>
+        <dl>{outros.map((p) => <div key={p.id}><dt>{p.nome}</dt>{aVenda(p.id)
+          ? <dd>{p.pontos > 0 ? pct(p.pontos) : "Sem desconto"}{percentualPix > 0 && <small>{pct(total(p.pontos))} à vista</small>}</dd>
+          : <dd><small>Fora de venda neste horário</small></dd>}</div>)}</dl>
       </>}
     </section>
   );

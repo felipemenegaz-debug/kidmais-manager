@@ -434,5 +434,5 @@
   .partesDia { display: none; }
   .day { padding: 6px 3px; }
   .dayTop { flex-direction: column; align-items: flex-start; }
-  .dayTop em { padding: 3px 2px; font-size: 8px; }
+  .dayTop em { max-width: 100%; padding: 3px 2px; font-size: 8px; white-space: normal; }
 }

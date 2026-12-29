@@ -171,4 +171,5 @@ test("total com Pix à vista: a mesma conta do valor cobrado, somando ou em casc
   }
   assert.equal(descontoTotalComPix(20, 10, true), 30);
   assert.equal(descontoTotalComPix(20, 10, false), 28);
+  assert.equal(descontoTotalComPix(11.7, 5, false), 16.12, "meio centésimo não se perde em ponto flutuante");
 });
