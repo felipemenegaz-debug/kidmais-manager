@@ -73,6 +73,78 @@ test('8b/7: schema comercial ausente, plano desconhecido ou erro de leitura = tr
   }
 });
 
+test('D-WE-2: o áudio tem direito próprio, na mesma ordem do atendimento', async () => {
+  for (const [op, direito] of [[{ plano: 'ESSENCIAL' }, false], [{ plano: 'PROFISSIONAL' }, true], [{ plano: 'premium' }, true], [{ isenta: true, plano: 'essencial' }, true],
+    [{ assinatura: { teste: true } }, true], [{ plano: 'essencial', assinatura: { teste: true } }, false], [{ assinatura: { teste: false } }, false], [{}, false]] as const)
+    assert.equal(await me.direitoAudioAtendimento(comercial(op).tx, 'b'), direito, JSON.stringify(op));
+  await assert.rejects(me.direitoAudioAtendimento(comercial({ plano: 'diamante' }).tx, 'b'), (e: unknown) => me.eTransitorio(e));
+  // Liberar o atendimento no Essencial (F4) não pode liberar o áudio: cada recurso lê a própria linha da matriz.
+  const { RECURSOS_POR_PLANO } = await import('../../assinatura/recursos-plano.ts');
+  const matriz = RECURSOS_POR_PLANO as unknown as Record<string, readonly string[]>;
+  const antes = matriz.ATENDIMENTO_WHATSAPP;
+  matriz.ATENDIMENTO_WHATSAPP = ['essencial', 'profissional', 'premium'];
+  try {
+    assert.equal(await me.direitoAtendimentoWhatsApp(comercial({ plano: 'essencial' }).tx, 'b'), true);
+    assert.equal(await me.direitoAudioAtendimento(comercial({ plano: 'essencial' }).tx, 'b'), false);
+  } finally { matriz.ATENDIMENTO_WHATSAPP = antes; }
+});
+
+test('D-WE-1: teto de IA só no contrato Essencial; falha de leitura é transitória, nunca "sem teto"', async () => {
+  const teto = { moeda: 'USD', custoDiario: 0.4, custoMensal: 2 };
+  for (const [op, esperado] of [[{ plano: 'ESSENCIAL' }, teto], [{ plano: 'essencial', assinatura: { teste: true } }, teto], [{ plano: 'profissional' }, null], [{ plano: 'premium' }, null],
+    [{ isenta: true, plano: 'essencial' }, null], [{ assinatura: { teste: true } }, null], [{}, null]] as const)
+    assert.deepEqual(await me.tetoIaDoPlano(comercial(op).tx, 'b'), esperado, JSON.stringify(op));
+  for (const op of [{ schema: false }, { plano: 'diamante' }, { falha: 'JOIN assinatura_contratacoes' }])
+    await assert.rejects(me.tetoIaDoPlano(comercial(op).tx, 'b'), (e: unknown) => me.eTransitorio(e), JSON.stringify(op));
+});
+
+test('D-WE-1: o teto do plano só restringe o orçamento do ambiente e chega à reserva', async (t) => {
+  const modelo = await import(new URL('../../../app/api/admin/inteligencia/whatsapp/modelo.ts', import.meta.url).href) as typeof import('../../../app/api/admin/inteligencia/whatsapp/modelo.ts');
+  const teto = me.TETO_IA_POR_PLANO.essencial!;
+  const base = { moeda: 'USD', porEmpresa: { custoDiario: 0.6, custoMensal: 6 }, porCapacidade: { whatsapp_atendimento: { custoDiario: 5, custoMensal: 60, tokensDiario: 900 }, copiloto: { custoDiario: 1 } } };
+  assert.equal(modelo.orcamentoComTetoDoPlano(base, null), base, 'sem teto no plano: o mesmo orçamento');
+  assert.deepEqual(modelo.orcamentoComTetoDoPlano(base, teto), { ...base, porCapacidade: { ...base.porCapacidade, whatsapp_atendimento: { custoDiario: 0.4, custoMensal: 2, tokensDiario: 900 } } });
+  assert.deepEqual(modelo.orcamentoComTetoDoPlano({ moeda: 'USD', porCapacidade: { whatsapp_atendimento: { custoDiario: 0.1, custoMensal: 1 } } }, teto).porCapacidade, { whatsapp_atendimento: { custoDiario: 0.1, custoMensal: 1 } }, 'o menor vale');
+  assert.deepEqual(modelo.orcamentoComTetoDoPlano({ moeda: 'USD', porEmpresa: { custoMensal: 6 } }, teto).porCapacidade, { whatsapp_atendimento: { custoDiario: 0.4, custoMensal: 2 } });
+  for (const moeda of ['BRL', undefined]) assert.throws(() => modelo.orcamentoComTetoDoPlano({ ...base, moeda }, teto), /ATENDIMENTO_ORCAMENTO_MOEDA_DO_PLANO/);
+  // Pelo entendimento real: os limites que chegam ao registro são os do plano; o Profissional segue com os do ambiente.
+  const ambiente = { WHATSAPP_ATENDIMENTO_MULTIEMPRESA: 'true', AI_BUDGET_JSON: JSON.stringify(base), AI_PROVIDER_PRIMARY: 'OPENAI', AI_OPENAI_MODEL_ECONOMY: 'modelo-economy', OPENAI_API_KEY: 'chave-sintetica-somente-teste',
+    AI_PRICING_JSON: JSON.stringify({ moeda: 'USD', modelos: Object.fromEntries(['economy', 'standard', 'strong'].map((m) => [`OPENAI:modelo-${m}`, { entrada: 0.1, saida: 0.4 }])) }) } as unknown as NodeJS.ProcessEnv;
+  const reservas: { empresa: string; limites: [string, string, number | null][] }[] = [];
+  const periodos: unknown[] = [];
+  const registro = { reservar: async (p: { empresaId: string; periodos: unknown; limites: { escopo: string; periodo: { tipo: string }; custoMaxMicros: number | null }[] }) => {
+    periodos.push(p.periodos); reservas.push({ empresa: p.empresaId, limites: p.limites.map((l) => [l.escopo, l.periodo.tipo, l.custoMaxMicros]) }); return { ok: false, motivo: 'ORCAMENTO' }; }, recuperarOrfas: async () => 0, registrar: async () => {} } as never;
+  const contexto = {} as never, catalogos = { hoje: '2026-12-29', pacotes: [], unidades: [], turnos: [], perguntas: [] } as never;
+  const entender = modelo.entenderPeloRoteador(registro, ambiente, async (empresa) => empresa === 'essencial' ? teto : null);
+  for (const empresa of ['essencial', 'profissional']) await assert.rejects(entender(empresa, 'quanto custa?', contexto, catalogos), /ATENDIMENTO_MODELO_INDISPONIVEL:ORCAMENTO/);
+  assert.deepEqual(reservas, [
+    { empresa: 'essencial', limites: [['EMPRESA', 'DIA', 600_000], ['EMPRESA', 'MES', 6_000_000], ['CAPACIDADE', 'DIA', 400_000], ['CAPACIDADE', 'MES', 2_000_000]] },
+    { empresa: 'profissional', limites: [['EMPRESA', 'DIA', 600_000], ['EMPRESA', 'MES', 6_000_000], ['CAPACIDADE', 'DIA', 5_000_000], ['CAPACIDADE', 'MES', 60_000_000]] },
+  ]);
+  // Astra r1 (P2): orçamento que só cobre outra capacidade já recusava o atendimento; o teto do plano não pode autorizá-lo.
+  const outras: Record<string, { custoDiario?: number }>[] = [{ copiloto: { custoDiario: 1 } }, { copiloto: { custoDiario: 1 }, whatsapp_atendimento: {} }];
+  for (const porCapacidade of outras) {
+    const so = { moeda: 'USD', porCapacidade };
+    assert.equal(modelo.orcamentoComTetoDoPlano(so, teto), so);
+    const piloto = { ...ambiente, WHATSAPP_ATENDIMENTO_MULTIEMPRESA: 'false', AI_BUDGET_JSON: JSON.stringify(so) } as unknown as NodeJS.ProcessEnv;
+    await assert.rejects(modelo.entenderPeloRoteador(registro, piloto, async () => teto)('essencial', 'quanto custa?', contexto, catalogos), /ATENDIMENTO_MODELO_INDISPONIVEL:ORCAMENTO/);
+  }
+  assert.equal(reservas.length, 2, 'nenhuma reserva aberta');
+  // Astra r1 (P2): o dia e o mês contábeis são os de Brasília (às 21h30 de 31/12 ainda é dezembro).
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-01T00:30:00Z') });
+  await assert.rejects(entender('essencial', 'quanto custa?', contexto, catalogos), /ATENDIMENTO_MODELO_INDISPONIVEL:ORCAMENTO/);
+  t.mock.timers.reset();
+  assert.deepEqual(periodos.at(-1), { dia: '2026-12-31', mes: '2026-12' });
+  reservas.pop();
+  const { readFileSync } = await import('node:fs');
+  const fonte = readFileSync('app/api/admin/inteligencia/whatsapp/modelo.ts', 'utf8');
+  assert.doesNotMatch(fonte, /toISOString\(\)\.slice/, 'nenhum caminho do atendimento conta o dia em UTC');
+  assert.equal(fonte.match(/correlationId: randomUUID\(\), hoje: hojeBrasilia\(new Date\(\)\)/g)?.length, 3, 'áudio, Wall-e e fase B');
+  // Sem conseguir ler o plano, o modelo não é chamado (nada é reservado).
+  await assert.rejects(modelo.entenderPeloRoteador(registro, ambiente, async () => { throw new me.ErroTransitorioAtendimento('LEITURA_COMERCIAL'); })('b', 'quanto custa?', contexto, catalogos), (e: unknown) => me.eTransitorio(e));
+  assert.equal(reservas.length, 2);
+});
+
 test('§3: a piloto opera sem nenhuma consulta (regras de antes); outra empresa só no MULTI com C2 e C4', async () => {
   const nada = executor(() => { throw new Error('não deveria consultar'); });
   assert.equal(await me.empresaOperaAtendimento(nada.tx, 'A0', { piloto: 'a0', ambiente: 'staging', env: env('true') }), true);

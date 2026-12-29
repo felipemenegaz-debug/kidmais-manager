@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import { tetoDoMes } from "./teto-mensal.ts";
-import { situacaoDireitoAtendimento } from "./multiempresa.ts";
+import { direitoAudioAtendimento, situacaoDireitoAtendimento, tetoIaDoPlano } from "./multiempresa.ts";
 import { aplicar135, carregarMultiempresa, cod, fixturesMultiempresa, flags, semGanchos, SENHA } from "./harness-multiempresa.ts";
 import type { AlvoEnvio, DependenciasWorker, PortaWallE } from "./worker.ts";
 
@@ -116,9 +116,13 @@ test("P3: teto mensal pelo worker, com o portão de plano do MULTI, para Essenci
     const ctE = contato();
     await receber(E, ctE);
     assert.equal(await situacaoDireitoAtendimento(cx(), E), "TESTE", "E: ainda no teste grátis");
+    assert.deepEqual([await direitoAudioAtendimento(cx(), E), await tetoIaDoPlano(cx(), E)], [true, null], "E: no teste grátis, áudio e sem teto próprio");
     assert.equal(await entradaDe(E, ctE), "PENDENTE", "E: entrada gravada no teste grátis");
     await contratar(E, "ESSENCIAL");
     assert.equal(await situacaoDireitoAtendimento(cx(), E), "PLANO_NAO_INCLUI", "E: com o contrato vale o Essencial");
+    // Wall-e no Essencial, F1 (29/12/2026): direito ao áudio e teto de IA pelo contrato real, cada um pelo próprio plano.
+    assert.deepEqual([await direitoAudioAtendimento(cx(), E), await direitoAudioAtendimento(cx(), P), await direitoAudioAtendimento(cx(), R)], [false, true, true], "áudio: só Profissional e Premium");
+    assert.deepEqual([await tetoIaDoPlano(cx(), E), await tetoIaDoPlano(cx(), P), await tetoIaDoPlano(cx(), R)], [{ moeda: "USD", custoDiario: 0.4, custoMensal: 2 }, null, null], "teto de IA: só o Essencial");
     await processar();
     assert.equal(await entradaDe(E, ctE), "PENDENTE", "E: o worker não reserva a entrada de empresa sem o recurso no plano");
     assert.equal(chamadasWallE.filter((x) => x === E).length, 0, "E: o Wall-e não é chamado");
