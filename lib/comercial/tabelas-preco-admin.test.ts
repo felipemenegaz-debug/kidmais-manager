@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import type { DbExecutor, DbQueryResult } from "../db/contracts.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
 import { criarTabelaPrecoAdmin, incluirPrecoPacoteAdmin, publicarTabelaPrecoAdmin, simularPrecoPacote, simularTabelaPublicada } from "./tabelas-preco-admin.ts";
+import { sqlPacoteExcluido } from "../db/pacote-excluido.ts";
 
 test("simulação distingue preço, vazio e sob consulta", () => {
   assert.deepEqual(simularPrecoPacote({ valor: "10.50", sobConsulta: false }), { tipo: "PRECO", centavos: 1050 });
@@ -55,7 +56,8 @@ test("a simulação da empresa usa a tabela publicada na data da festa", async (
       assert.match(text, /t\.publicada_em IS NOT NULL/);
       assert.match(text, /t\.substituida_em IS NULL/);
       assert.match(text, /t\.vigencia_inicio <= \$2::date/);
-      assert.equal(text.includes("fechamentos"), false);
+      // Só o critério de pacote excluído (D-EX-1) consulta uso; o preço nunca vem de fechamento.
+      assert.equal(text.replace(sqlPacoteExcluido("p"), "").includes("fechamentos"), false);
       assert.equal(values?.[0], empresa);
       // 092: a primeira leitura procura pontos (quantidades cheias); sem pontos, vale a faixa.
       if (text.includes("tipo_calculo = 'PONTO'")) return { rows: [], rowCount: 0 };

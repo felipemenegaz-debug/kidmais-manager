@@ -7,6 +7,7 @@ import { pacoteDaEmpresa, pacotesDaEmpresa } from "../contratos/integracao-impor
 import { salvarPacoteComercial } from "./pacote-comercial.ts";
 import { gravarPrecoAdicional, lerPrecosCorrentes, publicarTabelaSucessora, substituirPrecosAdicionalNaTabela } from "./pacote-precos.ts";
 import { alterarSituacaoPacoteAdmin, duplicarPacoteAdmin, consultarPacoteAdmin, excluirPacoteArquivadoAdmin, historicoPacoteAdmin, listarPacotesAdmin } from "./pacotes-admin.ts";
+import { consultarQuadroTabelaAdmin, incluirPrecoPacoteAdmin, simularTabelaPublicada, substituirEscopoTabelaAdmin } from "./tabelas-preco-admin.ts";
 import { conectarDescartavel, encerrarDescartavel } from "./postgres-descartavel.ts";
 
 /**
@@ -111,6 +112,21 @@ prova("E1/E2: com preço publicado some das telas, guarda o preço e não volta 
   await recusa(() => excluir(d, erro), "NAO_ENCONTRADO");
   for (const s of ["ativar", "arquivar"] as const) await recusa(() => emTransacao(() => alterarSituacaoPacoteAdmin(tx, erro, s, ctx(d))), "NAO_ENCONTRADO");
   await recusa(() => emTransacao(() => duplicarPacoteAdmin(tx, erro, undefined, ctx(d))), "NAO_ENCONTRADO");
+
+  // A API de tabelas de preço também não mostra, não simula e não recebe de volta o pacote excluído.
+  const hoje = (await client.query<{ d: string }>("SELECT CURRENT_DATE::text AS d")).rows[0].d;
+  const simular = (pacoteId: string, categoriaHorario: string) => simularTabelaPublicada(tx, { empresaId: d.empresa, data: hoje, pacoteId, convidados: 40, categoriaHorario, sobConsulta: false });
+  const { tabelaId } = await lerPrecosCorrentes(tx, d.empresa);
+  assert.ok(await n("precos_pacote WHERE tabela_preco_id = $1::uuid AND pacote_id = $2::uuid", [tabelaId, erro]) > 0, "a tabela de hoje ainda guarda o preço dele");
+  assert.equal((await simular(fica, "GERAL")).tipo, "PRECO");
+  assert.equal((await simular(erro, "GERAL")).tipo, "AUSENTE");
+  const quadro = JSON.stringify((await consultarQuadroTabelaAdmin(tx, d.empresa, tabelaId)).quadro);
+  assert.ok(quadro.includes("Festa que fica") && !quadro.includes("Aluguel criado com erro"));
+  const rascunho = await id(`INSERT INTO tabelas_preco (empresa_id, codigo, nome, vigencia_inicio, ativa) VALUES ($1::uuid, $2, 'Rascunho', CURRENT_DATE + 30, false) RETURNING id::text AS id`, [d.empresa, cod("T").toUpperCase()]);
+  await recusa(() => emTransacao(() => incluirPrecoPacoteAdmin(tx, { empresaId: d.empresa, tabelaId: rascunho, pacoteId: erro, convidadosMin: 30, convidadosMax: 80, tipoCalculo: "FIXO", valor: "1000.00", categoriaHorario: "GERAL" } as never)), "NAO_ENCONTRADO");
+  await recusa(() => emTransacao(() => substituirEscopoTabelaAdmin(tx, { empresaId: d.empresa, tabelaId: rascunho, combinacoes: [{ pacoteId: erro, categoriaHorario: "GERAL", coberturaContinua: true, limiteMin: 30, limiteMax: 80, faixas: [{ min: 30, max: 80 }] }] } as never)), "NAO_ENCONTRADO");
+  assert.equal(await n("precos_pacote WHERE tabela_preco_id = $1::uuid", [rascunho]), 0);
+  assert.equal(await n("tabela_preco_escopos WHERE tabela_preco_id = $1::uuid", [rascunho]), 0);
 
   // E2: o limite do pacote excluído já não combina com o preço dele. Copiado, travaria a publicação da empresa inteira.
   await client.query(`UPDATE pacotes SET convidados_maximos = 50 WHERE id = $1::uuid`, [erro]);
