@@ -17,7 +17,7 @@ import {
   statusDataPacote,
   statusLabel,
 } from "@/lib/agenda/disponibilidade";
-import { descontoDoDia } from "@/components/disponibilidade/desconto-tela";
+import { descontoDoDia, pixAvistaDoJson, seloDoCliente } from "@/components/disponibilidade/desconto-tela";
 import type { VendaDoDia } from "@/lib/comercial/oferta-intervalo";
 import { DescontosDoDia, linhasDoDia, type PixAvista } from "./DescontosDoDia";
 import type { BloqueioAgendaRecord } from "@/lib/disponibilidade/repositories";
@@ -238,7 +238,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
         ...campoPromocoes(admin.promocoes),
       } satisfies DisponibilidadeConfig,
       venda: Object.fromEntries((admin.venda ?? []).map((d) => [d.data, d])) as Record<string, VendaDoDia>,
-      pixAvista: admin.pixAvista ?? null,
+      pixAvista: pixAvistaDoJson(admin.pixAvista),
       bloqueios: admin.bloqueios ?? [],
       operacionalPorData: Object.fromEntries(
         dias.map((item) => [item.data, item]),
@@ -595,8 +595,8 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
               <span><i className={`${styles.ponto} ${styles.pontoIndisponivel}`} />Indisponível</span>
             </div>
             {!semPacotes && <p className={styles.legendaDesconto}>
-              O selo de cada dia é o mesmo que o cliente vê: o maior desconto entre os pacotes à venda. Toque no dia para ver
-              cada pacote.
+              O selo de cada dia é o mesmo que o cliente vê: o maior desconto entre os pacotes à venda{pixAvista ? ", já com o Pix à vista" : ""}.
+              Toque no dia para ver cada pacote.
             </p>}
 
             <div className={styles.week}>
@@ -633,7 +633,10 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                 // O MESMO selo da agenda do cliente: qualquer pacote à venda em qualquer horário livre, não só os escolhidos acima.
                 const mostraDesconto = !semDados && !semPacotes && !passado;
                 const desconto = mostraDesconto ? descontoDoDia(config.descontosEmpresa, venda[data], config.promocoes) : null;
-                const linhas = mostraDesconto && venda[data]?.periodos.some((p) => p.status === "DISPONIVEL") ? linhasDoDia(desconto, pixAvista) : [];
+                const aVenda = venda[data]?.periodos.some((p) => p.status === "DISPONIVEL") === true;
+                const selo = mostraDesconto ? seloDoCliente(desconto, aVenda, pixAvista) : null;
+                // As linhas somam o Pix por conta própria: recebem o desconto sem ele.
+                const linhas = mostraDesconto && aVenda ? linhasDoDia(desconto, pixAvista) : [];
 
                 const cls = semDados
                   ? styles.loadingDay
@@ -663,7 +666,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                   >
                     <div className={styles.dayTop}>
                       <span>{i + 1}</span>
-                      {desconto && <em>{desconto.selo}</em>}
+                      {selo && <em>{selo.selo}</em>}
                     </div>
                     {linhas.length > 0 && (
                       <span className={styles.partesDia}>

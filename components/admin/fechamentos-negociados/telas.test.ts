@@ -55,7 +55,7 @@ function carregarAgenda(daData: (u: URL) => Promise<Response>, pedidas: string[]
     './CausasDaIndisponibilidade': { CausasDetalhadas: () => null, resumoDasCausas: () => '', useCausasDoDia: () => () => null },
     './DescontoDaData': { default: () => null },
     './DescontosDoDia': { DescontosDoDia: () => null, linhasDoDia: () => [] },
-    '@/components/disponibilidade/desconto-tela': { descontoDoDia: () => null },
+    '@/components/disponibilidade/desconto-tela': { descontoDoDia: () => null, seloDoCliente: () => null, pixAvistaDoJson: () => null },
     './AdminDisponibilidade.module.css': cssFalso,
     '@/components/fechamento/data': { PACOTES: [] },
     '@/components/fechamento/periodos': periodos,
