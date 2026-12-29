@@ -57,8 +57,8 @@ export type PixSemDesfecho = 'SEM_RESPOSTA' | 'DESCONECTADO' | 'CONFERIDO_SEM_BA
  *    consulta não concluiu;
  *  - DESCONECTADO: havia QR aberto quando a conta foi desligada. Vale também depois de reconectar: a releitura da cobrança
  *    encerrada não deixa prova de que concluiu (consultado_em avança antes da consulta), então segura até uma pessoa resolver;
- *  - CONFERIDO_SEM_BAIXA: a equipe clicou em "Já conferi" (que nunca grava dinheiro) e nenhum recebimento confirmado da
- *    parcela veio depois. Prevalece: já houve uma pessoa olhando.
+ *  - CONFERIDO_SEM_BAIXA: a equipe clicou em "Já conferi" (que nunca grava dinheiro) e nenhum recebimento da parcela
+ *    foi confirmado depois (vale a hora da confirmação, não a do registro). Prevalece: já houve uma pessoa olhando.
  * Não prova que a parcela não foi paga: quem for enviar precisa consultar o provedor e reler o saldo na hora.
  */
 export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string): Promise<Map<string, PixSemDesfecho>> {
@@ -75,7 +75,7 @@ export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string
        SELECT l.parcela_id, 3 FROM pix_a_conferir l
         WHERE l.empresa_id = $1::uuid AND l.estado = 'RESOLVIDO' AND l.resolucao = 'VISTO'
           AND NOT EXISTS (SELECT 1 FROM pagamento_recebimento_alocacoes a JOIN pagamento_recebimentos rec ON rec.id = a.recebimento_id
-                           WHERE a.parcela_id = l.parcela_id AND rec.status = 'CONFIRMADO' AND rec.criado_em > l.resolvido_em)
+                           WHERE a.parcela_id = l.parcela_id AND rec.status = 'CONFIRMADO' AND coalesce(rec.confirmado_em, rec.criado_em) > l.resolvido_em)
      ) x GROUP BY parcela_id`, [empresaId]);
   return new Map(r.rows.map((l) => [l.parcela_id, (['SEM_RESPOSTA', 'DESCONECTADO', 'CONFERIDO_SEM_BAIXA'] as const)[Number(l.peso) - 1]] as const));
 }

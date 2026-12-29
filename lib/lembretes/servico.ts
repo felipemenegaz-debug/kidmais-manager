@@ -5,7 +5,7 @@ import { listarRecebiveis, type Recebivel } from "../financeiro/servico.ts";
 import { normalizarEmail, saidasDosContatos } from "../guarda/saidas-contato.ts";
 import { automacoesInstaladas, bloqueiosWhatsappDosDestinos, destinosDoCadastro } from "../marketing/automacoes/preferencias.ts";
 import { contaPixConectada, pixAConfirmarPorParcela, pixSemDesfechoPorParcela, type PixSemDesfecho } from "../pagamentos/pix/parcela/bloqueio.ts";
-import { CONTEXTO_DIAS, DIAS_FESTA, DIAS_PARCELA_ANTES, HORIZONTE_DIAS, montarLista, type Familia, type FestaProxima, type Lembrete, type Motivo, type ParcelaAberta } from "./regras.ts";
+import { DIAS_FESTA, DIAS_PARCELA_ANTES, HORIZONTE_DIAS, montarLista, type Familia, type FestaProxima, type Lembrete, type Motivo, type ParcelaAberta } from "./regras.ts";
 import { textoDaMensagem } from "./textos.ts";
 
 /**
@@ -52,8 +52,8 @@ const dataValida = (d: string | null): d is string => d !== null && /^\d{4}-\d{2
 
 type LinhaFesta = { festa_id: string; contrato_id: string; contrato_status: string; cliente_id: string; data: string; inicio: string | null; fim: string | null; convidados: unknown };
 
-/** Festas do período pela versão vigente do contrato (o que a família vê), inclusive as canceladas, para mostrar o motivo. */
-async function lerFestas(tx: DbExecutor, empresaId: string, de: string, ate: string): Promise<FestaProxima[]> {
+/** Festas até a data pela versão vigente do contrato (o que a família vê), inclusive as canceladas, para mostrar o motivo. */
+async function lerFestas(tx: DbExecutor, empresaId: string, ate: string): Promise<FestaProxima[]> {
   const r = await tx.query<LinhaFesta>(
     `SELECT f.id::text AS festa_id, c.id::text AS contrato_id, c.status AS contrato_status, fe.cliente_id::text AS cliente_id,
             left(v.snapshot#>>'{evento,data}', 10) AS data, v.snapshot#>>'{evento,horarioInicio}' AS inicio,
@@ -63,7 +63,7 @@ async function lerFestas(tx: DbExecutor, empresaId: string, de: string, ate: str
        JOIN fechamentos fe ON fe.id = c.fechamento_id AND fe.empresa_id = $1::uuid
        JOIN contrato_fluxos cf ON cf.contrato_id = c.id
        JOIN contrato_versoes v ON v.id = cf.versao_vigente_id AND v.contrato_id = c.id
-      WHERE f.invalidada_em IS NULL AND left(v.snapshot#>>'{evento,data}', 10) BETWEEN $2::text AND $3::text`, [empresaId, de, ate]);
+      WHERE f.invalidada_em IS NULL AND left(v.snapshot#>>'{evento,data}', 10) <= $2::text`, [empresaId, ate]);
   const hora = (h: string | null) => (h && /^\d{2}:\d{2}/.test(h) ? h.slice(0, 5) : null);
   return r.rows.filter((l) => dataValida(l.data)).map((l) => ({
     festaId: l.festa_id, contratoId: l.contrato_id, clienteId: l.cliente_id, data: l.data, inicio: hora(l.inicio), fim: hora(l.fim),
@@ -110,7 +110,8 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
   const recebiveis = (await listarRecebiveis(tx, empresaId, hoje)).filter((r) => r.origem !== "ENTRADA_MANUAL");
   // Até 5 dias a mais que a janela: 3 da regra e 2 do fim de semana antecipado.
   const ate = somarDias(inicio, HORIZONTE_DIAS + DIAS_PARCELA_ANTES + 2);
-  const noPeriodo = recebiveis.filter((r) => r.clienteId && r.vencimento >= somarDias(inicio, -CONTEXTO_DIAS) && r.vencimento <= ate
+  const noPeriodo = recebiveis.filter((r) => r.clienteId && r.vencimento <= ate
+    // Sem corte no passado: as antigas não aparecem, mas mantêm a distribuição igual de um dia para o outro.
     // Cancelada depois de paga não é impedimento: não havia mais nada a lembrar.
     && (r.saldoCentavos > 0 || (r.status === "Cancelado" && r.recebidoCentavos < r.valorCentavos)));
   const detalhes = await lerParcelas(tx, empresaId, noPeriodo.map((r) => r.id));
@@ -127,7 +128,7 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
       dataFesta: dataValida(d.data_festa) ? d.data_festa : r.data.slice(0, 10),
       bloqueio: bloqueioDaParcela(d, aberto.get(r.id), semDesfecho.get(r.id)) });
   }
-  const festas = await lerFestas(tx, empresaId, somarDias(inicio, -CONTEXTO_DIAS), somarDias(inicio, HORIZONTE_DIAS + DIAS_FESTA[0] + 2));
+  const festas = await lerFestas(tx, empresaId, somarDias(inicio, HORIZONTE_DIAS + DIAS_FESTA[0] + 2));
   const familias = await lerFamilias(tx, empresaId, [...new Set([...parcelas, ...festas].map((x) => x.clienteId))]);
   const buffet = (await tx.query<{ nome: string }>("SELECT nome FROM empresas WHERE id = $1::uuid", [empresaId])).rows[0]?.nome ?? "buffet";
   const lista = montarLista({ inicio, familias, parcelas, festas });

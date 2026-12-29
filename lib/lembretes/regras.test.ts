@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { somarDias } from "../financeiro/calculos.ts";
 import { anteciparDiaUtil, montarLista, type Familia, type FestaProxima, type ParcelaAberta } from "./regras.ts";
 import { MOTIVOS, textoDaMensagem } from "./textos.ts";
 
@@ -99,6 +100,20 @@ test("avançar o dia mantém o plano: o limite de 7 dias não recomeça do zero"
   for (const inicio of ["2027-01-08", "2027-01-11", "2027-01-12", "2027-01-13"]) {
     assert.deepEqual(resumo(lista({ inicio, parcelas }).livres), base.filter((x) => x.split(" ")[1] >= inicio), inicio);
   }
+});
+
+test("consulta diária por meses: nunca libera 4 em 7 dias e o plano não muda (Astra r2)", () => {
+  // Mesmo telefone, parcela toda segunda e quinta desde 04/01, abertas o tempo todo.
+  const parcelas = Array.from({ length: 24 }, (_, i) => parcela(`p${i}`, somarDias("2027-01-04", Math.floor(i / 2) * 7 + (i % 2) * 3)));
+  const plano = resumo(lista({ inicio: "2027-01-01", parcelas }).livres);
+  const enviados: string[] = [];
+  for (let dia = "2027-01-01"; dia <= "2027-03-20"; dia = somarDias(dia, 1)) {
+    const livres = resumo(lista({ inicio: dia, parcelas }).livres);
+    if (dia <= "2027-01-30") assert.deepEqual(livres.filter((x) => x.split(" ")[1] <= "2027-01-30"), plano.filter((x) => x.split(" ")[1] >= dia), dia);
+    enviados.push(...livres.filter((x) => x.split(" ")[1] === dia).map(() => dia));
+  }
+  assert.ok(enviados.length > 20);
+  for (const d of enviados) assert.ok(enviados.filter((x) => x <= d && x > somarDias(d, -7)).length <= 3, d);
 });
 
 test("segundo pedido só com o primeiro na lista", () => {

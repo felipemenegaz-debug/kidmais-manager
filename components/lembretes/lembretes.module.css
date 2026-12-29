@@ -26,6 +26,7 @@
 .botoes{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .texto{grid-column:1/-1;margin-top:6px!important;padding:14px 16px;border:1px solid rgba(255,255,255,.09);border-radius:12px;background:#0d1222;overflow-wrap:anywhere;user-select:text}
 .copiado{grid-column:1/-1;color:#5DE3B0;font-size:13px}
+.pagina button:disabled{opacity:.5;cursor:not-allowed}
 .pagina .oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .vazio{padding:26px 16px;text-align:center;color:#B8C2D8}
 @media(max-width:800px){

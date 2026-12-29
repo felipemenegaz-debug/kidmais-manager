@@ -8,8 +8,6 @@ import { somarDias } from "../financeiro/calculos.ts";
  * no fim de semana é ANTECIPADA, nunca adiada. No máximo 1 mensagem por dia e 3 em 7 dias por telefone.
  */
 export const HORIZONTE_DIAS = 30;
-/** Dias anteriores ao início que entram só na conta do limite e das mensagens remarcadas, sem aparecer na tela. */
-export const CONTEXTO_DIAS = 30;
 export const DIAS_PARCELA_ANTES = 3;
 export const DIAS_FESTA = [10, 5] as const;
 /** A confirmação só vale até este tanto de dias antes da festa; depois, a equipe liga. */
@@ -103,9 +101,11 @@ function distribuir(livres: Candidato[], fim: string): Candidato[] {
   const saida: Candidato[] = [];
   let espera: Candidato[] = [];
   const inicio = livres.reduce((m, c) => (c.envio < m ? c.envio : m), fim);
+  const porDia = new Map<string, Candidato[]>();
+  for (const c of livres) porDia.set(c.envio, [...(porDia.get(c.envio) ?? []), c]);
   for (let dia = inicio; dia <= fim; dia = somarDias(dia, 1)) {
     if (!util(dia)) continue;
-    const doDia = [...espera, ...livres.filter((c) => c.envio === dia)]
+    const doDia = [...espera, ...(porDia.get(dia) ?? [])]
       .sort((a, b) => a.prioridade - b.prioridade || a.validade.localeCompare(b.validade) || a.chave.localeCompare(b.chave));
     espera = [];
     for (const c of doDia) {
@@ -140,8 +140,8 @@ const limpo = ({ validade: _v, prioridade: _p, ...l }: Candidato): Lembrete => {
 
 /**
  * `inicio`: primeiro dia que ainda serve (hoje, ou amanhã depois das 18h). Nada anterior a ele aparece: o passado não sai.
- * A distribuição, porém, parte dos dias anteriores recebidos na entrada (CONTEXTO_DIAS): sem isso, a mensagem remarcada para
- * hoje sumiria hoje, e o limite de 7 dias recomeçaria do zero a cada dia.
+ * A distribuição, porém, parte da parcela ou festa mais antiga da entrada, sem corte móvel: com um corte que anda junto com o
+ * dia, o mesmo cadastro daria um plano diferente a cada manhã e o limite de 7 dias não valeria.
  */
 export function montarLista(entrada: { inicio: string; familias: readonly Familia[]; parcelas: readonly ParcelaAberta[]; festas: readonly FestaProxima[] }) {
   const { inicio } = entrada;

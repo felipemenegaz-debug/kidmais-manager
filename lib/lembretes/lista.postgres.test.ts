@@ -314,6 +314,18 @@ test("lembretes: a lista acompanha o Pix do Asaas do começo ao fim, sem gravar 
     const visto = await jaConferi(deps(), A.sessao as never, { linhaId: l2.id, revisao: l2.revisao });
     assert.equal(visto.ok, true, JSON.stringify(visto));
     assert.equal(situacao(await lista(db, A.id), outra.parcelas[0]), "PIX_CONFERIDO_SEM_BAIXA");
+    // Recebimento parcial registrado antes do clique: vale a hora em que foi confirmado, não a do registro.
+    await db.query("SAVEPOINT parcial");
+    await db.query("SET LOCAL session_replication_role = replica");
+    const rec = await umId(db, `INSERT INTO pagamento_recebimentos (pagamento_id, valor_bruto, meio_pagamento, recebido_em, status, criado_em, confirmado_em)
+      SELECT pl.pagamento_id, 100, 'PIX', now(), 'CONFIRMADO', now() - interval '1 day', now() - interval '1 day' FROM pagamento_parcelas pp JOIN pagamento_planos pl ON pl.id = pp.plano_id WHERE pp.id = $1::uuid RETURNING id`, [outra.parcelas[0]]);
+    await db.query("INSERT INTO pagamento_recebimento_alocacoes (recebimento_id, parcela_id, valor_alocado) VALUES ($1::uuid, $2::uuid, 100)", [rec, outra.parcelas[0]]);
+    assert.equal(situacao(await lista(db, A.id), outra.parcelas[0]), "PIX_CONFERIDO_SEM_BAIXA", "confirmado antes do clique não libera");
+    await db.query("UPDATE pagamento_recebimentos SET confirmado_em = clock_timestamp() WHERE id = $1::uuid", [rec]);
+    const saldo = await lista(db, A.id);
+    assert.equal(situacao(saldo, outra.parcelas[0]), "LIVRE");
+    assert.equal(saldo.livres.find((x) => x.parcelas[0]?.parcelaId === outra.parcelas[0])!.parcelas[0].saldoCentavos, 20_000, "só o que falta");
+    await db.query("ROLLBACK TO SAVEPOINT parcial");
 
     // Conta desligada com QR aberto: ninguém perceberia o pagamento. Segura também depois de reconectar, antes da conciliação.
     const terceira = await contrato(db, A, [{ valor: 100, vencimento: VENCE }]);

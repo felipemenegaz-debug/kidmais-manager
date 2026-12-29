@@ -90,7 +90,8 @@ export default function ListaLembretes() {
       const r = await ler();
       lendo = false;
       lidoEm = Date.now();
-      if (vivo) setLido(r);
+      // Releitura que falhou não apaga a lista: fica na tela, com o aviso e sem poder copiar até ler de novo.
+      if (vivo) setLido((antes) => (r.podeTentar && antes?.dados ? { ...r, dados: antes.dados, erro: 'Não foi possível atualizar. A lista pode estar desatualizada.' } : r));
     };
     const voltou = () => { if (document.visibilityState === 'visible' && Date.now() - lidoEm > RELER_AO_VOLTAR_MS) void atualizar(); };
     void atualizar();
@@ -102,8 +103,9 @@ export default function ListaLembretes() {
 
   async function copiar(l: LembreteDaTela) {
     try {
+      setAviso(null); // Esvazia antes: copiar a mesma linha de novo também é anunciado.
       await navigator.clipboard.writeText(l.texto ?? '');
-      setAviso({ chave: l.chave, texto: 'Texto copiado. Cole na conversa da família.' });
+      setAviso({ chave: l.chave, texto: `Texto de ${l.familia} copiado. Cole na conversa da família.` });
     } catch {
       setAberta(l.chave);
       setAviso({ chave: l.chave, texto: 'Não foi possível copiar. Selecione o texto e copie.' });
@@ -156,7 +158,7 @@ export default function ListaLembretes() {
                   {l.motivo && <><p className={styles.motivo}>{MOTIVOS[l.motivo].titulo}</p><p>{MOTIVOS[l.motivo].acao}</p></>}</div>
                 <div className={styles.botoes}>
                   {l.texto && <><button type="button" className={styles.leve} aria-expanded={mostra} onClick={() => setAberta(mostra ? null : l.chave)}>{mostra ? 'Fechar texto' : 'Ver texto'}</button>
-                    <button type="button" onClick={() => void copiar(l)}>Copiar texto</button></>}
+                    <button type="button" disabled={Boolean(lido?.erro)} onClick={() => void copiar(l)}>Copiar texto</button></>}
                   {ir && <Link href={ir.href}>{ir.rotulo}</Link>}
                 </div>
                 {mostra && l.texto && <p className={styles.texto}>{l.texto}</p>}
