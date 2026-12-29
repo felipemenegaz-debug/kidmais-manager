@@ -227,8 +227,14 @@ test("selo com o Pix usa o melhor pacote do dia, também quando o teto da soma c
 });
 
 test("faixa não promete o Pix inteiro quando o teto corta e explica a cascata", () => {
-  const alto = kidmais.map((r) => ({ ...r, percentual: 45 }));
-  assert.equal(avisoDescontoAgenda({ a: alto }, "2026-11-20", null, pixSoma), "Economize 45% escolhendo de segunda a quinta. Pague à vista no Pix e aumente o desconto no pacote.");
+  // 45% ganha só 5 pontos e 50% não ganha nada: a faixa não promete aumento, aponta o selo, que mostra o total.
+  for (const percentual of [45, 50]) {
+    const alto = kidmais.map((r) => ({ ...r, percentual }));
+    assert.equal(avisoDescontoAgenda({ a: alto }, "2026-11-20", null, pixSoma), `Economize ${percentual}% escolhendo de segunda a quinta. Veja no selo de cada data o desconto à vista no Pix.`);
+    assert.equal(seloDoCliente(descontoDoDia({ a: alto }, dia("2026-11-24", [{}])), true, pixSoma)?.selo, "até 50%");
+  }
+  // No limite exato (40% + 10%) o Pix entra inteiro.
+  assert.equal(avisoDescontoAgenda({ a: kidmais.map((r) => ({ ...r, percentual: 40 })) }, "2026-11-20", null, pixSoma), "Economize 40% escolhendo de segunda a quinta. Pague à vista no Pix e ganhe mais 10%.");
   assert.equal(avisoDescontoAgenda({ a: kidmais }, "2026-11-20", null, { percentual: 10, somaDia: false }),
     "Economize 15% escolhendo de segunda a quinta. Pague à vista no Pix e ganhe mais 10% sobre o valor já com desconto.");
   assert.equal(avisoDescontoAgenda({}, "2026-11-20", null, { percentual: 60, somaDia: true }), "Pague à vista no Pix e ganhe 60% de desconto.");

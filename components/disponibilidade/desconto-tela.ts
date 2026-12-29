@@ -158,13 +158,13 @@ export function pacoteNoPix(preco: { base: number; liquido: number; percentual: 
 
 const MAX_PROMOCOES_NO_AVISO = 2;
 
-/** Frase do Pix na faixa: só promete "mais X%" quando nenhuma combinação à frente bate no teto da soma. */
+/** Frase do Pix na faixa: só promete "mais X%" quando nenhuma combinação à frente bate no teto da soma; se bate, aponta o selo, que tem o total. */
 function fraseDoPix(pix: PixAvista, regras: DescontosEmpresaPublicos | null | undefined, hojeIso: string, promocoes: readonly PromocaoPacotePublica[], comOutro: boolean): string {
   const pct = textoPercentual(pix.percentual);
   if (!pix.somaDia) return comOutro ? `Pague à vista no Pix e ganhe mais ${pct}% sobre o valor já com desconto.` : `Pague à vista no Pix e ganhe ${pct}% de desconto.`;
   const validas = Object.values(regras ?? {}).flat().filter((r) => aindaPodeValer(r, hojeIso));
   const outros = Math.max(0, ...validas.map((r) => r.percentual)) + Math.max(0, ...promocoes.map((p) => p.percentual));
-  if (outros > 0 && outros + pix.percentual > TETO_SOMA_PACOTE) return "Pague à vista no Pix e aumente o desconto no pacote.";
+  if (outros > 0 && outros + pix.percentual > TETO_SOMA_PACOTE) return "Veja no selo de cada data o desconto à vista no Pix.";
   return `Pague à vista no Pix e ganhe ${comOutro ? `mais ${pct}%` : `${pct}% de desconto`}.`;
 }
 
