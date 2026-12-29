@@ -324,6 +324,12 @@ test("publicação: repetir a chave devolve a mesma; preço mudado depois da pr�
     assert.match(soB.message!, /^Opção B, Completa: as condições mudaram desde a prévia/);
     assert.deepEqual([soB.details!.opcao, soB.details!.opcoes], [1, [1]]);
     await a.query("ROLLBACK TO SAVEPOINT so_b");
+    // Opção acrescentada ou retirada depois da prévia: a recusa aponta a posição.
+    const tres = conjunto(f, { opcoes: [essencial(f), completa(f), essencial(f, { nome: "Leve" })] });
+    const comC = await recusa(() => admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo, ...tres, assinaturaCondicoes: nova.assinaturaCondicoes }, ctx()), "CONDICOES_MUDARAM");
+    assert.match(comC.message!, /^Opção C, Leve: as condições mudaram/); assert.deepEqual(comC.details!.opcoes, [2]);
+    const semC = await recusa(async () => admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo, assinaturaCondicoes: (await previa(f, tres)).assinaturaCondicoes }, ctx()), "CONDICOES_MUDARAM");
+    assert.match(semC.message!, /^Opção C: retirada depois da prévia\. Confira/); assert.equal(semC.details!.opcoes, undefined);
     const certo = { ...corpo, assinaturaCondicoes: nova.assinaturaCondicoes };
     const p = await admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, certo, ctx());
     const de_novo = await admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, certo, ctx());
@@ -424,21 +430,29 @@ test("duas pessoas com o mesmo link escolhem opções diferentes ao mesmo tempo:
 
 test("depois da escolha, a revisão vale só para a escolhida; o painel continua mostrando o conjunto enviado e qual foi", { skip: !opt(), timeout: 600_000 }, async (t) => {
   if (!com186) return t.skip("modelo sem a 186");
-  await comBancoExclusivo(async (x) => {
+  await comBancoExclusivo(async (x, y) => {
     const { f, pub } = await emCommit(x, async () => { const f = await montar(x); return { f, pub: await emitida(f, conjunto(f), x) }; });
     // Um rascunho de revisão com opções, em aberto quando a família conclui: some na revisão do pedido, sem deixar resto.
     await emCommit(x, () => salvar(f, pub.propostaId, conjunto(f, { recomendada: 0 }), pub.estado, x));
     const v = await abrir(f, pub.token, x), escolhida = v.opcoes![0];
+    // A transação da primeira revisão começa ANTES da conclusão: o horário dela é mais antigo que o da escolha.
+    await y.query("BEGIN"); await y.query("SELECT now()");
     await emCommit(x, () => concluir(f, conclusao(pub.token, escolhida), x));
     const corpo = umPacote(f, { pacote: f.segundo, adicionais: [], cobranca: { modo: "VALOR_FECHADO", valorCentavos: 210_000 } });
-    const revisar = async (extra: Corpo) => {
+    const revisar = async (extra: Corpo, db: Client = x) => {
       const estadoEsperado = (await detalhe(f, pub.propostaId, x)).estado;
       const envio = { ...corpo, ...extra };
       const assinatura = (await pos().previaRevisaoConcluidaNoTenant(executor(x), T(f.gestao), pub.propostaId, envio)).assinaturaCondicoes;
-      return emCommit(x, () => pos().revisarPropostaConcluida(executor(x), T(f.gestao), pub.propostaId, { ...envio, estadoEsperado, chavePublicacao: `pub-${randomUUID()}`, assinaturaCondicoes: assinatura }, ctx()));
+      const gravarRevisao = () => pos().revisarPropostaConcluida(executor(db), T(f.gestao), pub.propostaId, { ...envio, estadoEsperado, chavePublicacao: `pub-${randomUUID()}`, assinaturaCondicoes: assinatura }, ctx());
+      if (db === x) return emCommit(x, gravarRevisao);
+      const r = await gravarRevisao();
+      await db.query("COMMIT");
+      return r;
     };
     await assert.rejects(pos().revisarPropostaConcluida(executor(x), T(f.gestao), pub.propostaId, { ...conjunto(f), chavePublicacao: `pub-${randomUUID()}`, estadoEsperado: pub.estado, assinaturaCondicoes: "0".repeat(64) }, ctx()), (e: Error) => e.name === "ZodError");
-    const r1 = await revisar({}), r2 = await revisar({ cobranca: { modo: "VALOR_FECHADO", valorCentavos: 220_000 } });
+    const r1 = await revisar({}, y);
+    assert.equal((await detalhe(f, pub.propostaId, x)).conjunto!.escolhidaId, escolhida.versaoId, "revisão com horário anterior à escolha");
+    const r2 = await revisar({ cobranca: { modo: "VALOR_FECHADO", valorCentavos: 220_000 } });
     const d = await detalhe(f, pub.propostaId, x);
     assert.equal(d.vigente!.id, r2.versaoId); assert.notEqual(r1.versaoId, r2.versaoId);
     assert.equal(d.conjunto!.escolhidaId, escolhida.versaoId); assert.deepEqual(d.conjunto!.opcoes.map((o) => o.nome), ["Essencial", "Completa"]);

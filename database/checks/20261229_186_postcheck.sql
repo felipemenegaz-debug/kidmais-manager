@@ -33,7 +33,7 @@ BEGIN
   END IF;
   SELECT encode(sha256(convert_to(string_agg(replace(pg_get_functiondef(oid), chr(13), ''), E'\n' ORDER BY proname), 'UTF8')), 'hex')
     INTO achado FROM pg_proc WHERE proname LIKE 'kidmais186\_%';
-  IF achado IS DISTINCT FROM '17c8a5a41f0fdc919db6c3f6b7a01d5e52b2707e7a84dd9b3da526e8c2dff075' THEN
+  IF achado IS DISTINCT FROM '1e913d02f12b4903c04e93aa6c6ab1b59d19baf55e7b679e50722878d722db92' THEN
     RAISE EXCEPTION '186: funções divergentes: %', achado;
   END IF;
   IF (SELECT pg_get_indexdef(i.indexrelid) || '|' || i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass('public.kidmais186_versao_publicada_uk'))

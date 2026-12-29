@@ -482,11 +482,15 @@ function assinaturaDasPartes(partes: Parte[]): string {
 function conferirAssinaturaDasPartes(partes: Parte[], conferida: string) {
   const atual = assinaturaDasPartes(partes);
   if (atual === conferida) return;
-  const mudaram = conferida.length === atual.length ? partes.flatMap((_, i) => atual.slice(i * 64, i * 64 + 64) === conferida.slice(i * 64, i * 64 + 64) ? [] : [i]) : [];
+  // Por posição: a opção acrescentada depois da prévia também aparece; a retirada não tem mais nome, só a letra.
+  const mudaram = partes.flatMap((_, i) => atual.slice(i * 64, i * 64 + 64) === conferida.slice(i * 64, i * 64 + 64) ? [] : [i]);
   const quais = mudaram.map((i) => `${LETRAS[i]}, ${partes[i].nome}`);
-  const mensagem = quais.length === 1 ? `Opção ${quais[0]}: as condições mudaram desde a prévia.`
-    : quais.length ? `Opções ${quais.join("; ")}: as condições mudaram desde a prévia.` : "As condições mudaram desde a prévia.";
-  recusar("CONDICOES_MUDARAM", `${mensagem} Confira os valores novos e confirme de novo.`, 409,
+  const retiradas = LETRAS.slice(partes.length, conferida.length / 64);
+  const frases = [
+    ...(quais.length ? [`${quais.length === 1 ? "Opção" : "Opções"} ${quais.join("; ")}: as condições mudaram desde a prévia.`] : []),
+    ...retiradas.map((letra) => `Opção ${letra}: retirada depois da prévia.`),
+  ];
+  recusar("CONDICOES_MUDARAM", `${frases.join(" ")} Confira os valores novos e confirme de novo.`, 409,
     { previa: previaDasPartes(partes), ...(mudaram.length ? { opcao: mudaram[0], opcoes: mudaram } : {}) });
 }
 
@@ -1142,17 +1146,17 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
   propostaId = idCanonico(propostaId);
   await exigirPropostasInstaladas(tx);
   const p = (await tx.query<{ id: string; situacao: string; nome_referencia: string; versao_vigente_id: string | null; token_emitido_em: string | null;
-    criado_em: string; cancelado_em: string | null; concluida_em: string | null }>(
+    criado_em: string; cancelado_em: string | null }>(
     `SELECT id::text AS id, situacao, nome_referencia, versao_vigente_id::text AS versao_vigente_id, token_emitido_em::text AS token_emitido_em,
-            criado_em::text AS criado_em, cancelado_em::text AS cancelado_em, to_char(concluida_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS concluida_em
+            criado_em::text AS criado_em, cancelado_em::text AS cancelado_em
        FROM propostas_fechamento WHERE id = $1::uuid AND empresa_id = $2::uuid`, [propostaId, tenant.empresaComprovada])).rows[0];
   if (!p) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
   const versoes = (await tx.query<{ id: string; numero: number; publicada: boolean; versao_base_id: string | null; conteudo: ConteudoProposta & { entrada?: unknown };
     conteudo_hash: string | null; valida_ate: string | null; motivo_interno: string | null; publicado_em: string | null; estabelecimento_id: string | null;
-    publicado_por_nome: string | null; publicado_utc: string | null }>(
+    publicado_por_nome: string | null }>(
     `SELECT v.id::text AS id, v.numero, v.publicada, v.versao_base_id::text AS versao_base_id, v.conteudo, v.conteudo_hash,
             to_char(v.valida_ate AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS valida_ate, v.motivo_interno,
-            v.publicado_em::text AS publicado_em, to_char(v.publicado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS publicado_utc,
+            v.publicado_em::text AS publicado_em,
             v.estabelecimento_id::text AS estabelecimento_id, u.nome AS publicado_por_nome
        FROM proposta_fechamento_versoes v
        LEFT JOIN usuarios_administrativos u ON u.id = v.publicado_por
@@ -1163,14 +1167,15 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
   const opcaoDe = new Map(opcoes.map((o) => [o.versaoId, o]));
   const emPreparacao = versoes.filter((v) => !v.publicada);
   const rascunho = emPreparacao.find((v) => opcaoDe.get(v.id)?.recomendada) ?? emPreparacao[0] ?? null;
-  // Opção escolhida pela família: a versão da CONCLUSÃO. A revisão depois da conclusão troca a vigente por outra versão, com base na
-  // anterior; volta-se pela base até a publicada antes da conclusão. O conjunto mostrado é o dela.
-  let concluida = p.situacao === "CONCLUIDA" ? vigente : null;
-  while (concluida?.versao_base_id && p.concluida_em && concluida.publicado_utc && concluida.publicado_utc > p.concluida_em) {
-    const baseId: string = concluida.versao_base_id;
-    concluida = versoes.find((v) => v.id === baseId) ?? null;
-  }
-  const escolhidaId = concluida?.id ?? null;
+  // Opção escolhida pela família: a versão que a CONCLUSÃO gravou no próprio evento (a revisão do pedido troca a vigente depois, e
+  // os horários são os do início de cada transação, então não servem para ordenar). O conjunto mostrado é o dela.
+  const daConclusao = p.situacao === "CONCLUIDA" && opcoes.length
+    ? (await tx.query<{ versao: string | null }>(
+      `SELECT dados_depois->>'versaoVigenteId' AS versao FROM auditoria
+        WHERE entidade_tipo = 'PROPOSTA_FECHAMENTO' AND entidade_id = $1::uuid AND acao = 'PROPOSTA_FECHAMENTO_CONCLUIDA'
+          AND dados_antes->>'empresaId' = $2 ORDER BY criado_em LIMIT 1`, [propostaId, tenant.empresaComprovada])).rows[0]?.versao ?? null
+    : null;
+  const escolhidaId = p.situacao === "CONCLUIDA" ? daConclusao ?? vigente?.id ?? null : null;
   const detalhar = (conjunto: LinhaOpcao[] | null) => conjunto?.map((o) => {
     const v = versoes.find((x) => x.id === o.versaoId)!;
     return { versaoId: o.versaoId, numero: v.numero, nome: o.nome, recomendada: o.recomendada, conteudo: v.conteudo };
