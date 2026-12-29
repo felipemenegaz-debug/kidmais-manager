@@ -2,11 +2,10 @@ import type { DbExecutor } from "../db/contracts";
 import { flagLigada } from "../config/ler.ts";
 import { hojeBrasilia, somarDias } from "../financeiro/calculos.ts";
 import { listarRecebiveis, type Recebivel } from "../financeiro/servico.ts";
-import { saidasDoCliente } from "../guarda/saidas-contato.ts";
-import { automacoesInstaladas, bloqueioWhatsappDoDestino, destinosDoCadastro, lerDescadastro } from "../marketing/automacoes/preferencias.ts";
-import { pixAConfirmarPorParcela, pixSemDesfechoPorParcela, type PixSemDesfecho } from "../pagamentos/pix/parcela/bloqueio.ts";
-import { modoPixDaEmpresa } from "../pagamentos/pix/parcela/conexao.ts";
-import { DIAS_FESTA, DIAS_PARCELA_ANTES, HORIZONTE_DIAS, montarLista, type Familia, type FestaProxima, type Lembrete, type Motivo, type ParcelaAberta } from "./regras.ts";
+import { normalizarEmail, saidasDosContatos } from "../guarda/saidas-contato.ts";
+import { automacoesInstaladas, bloqueiosWhatsappDosDestinos, destinosDoCadastro } from "../marketing/automacoes/preferencias.ts";
+import { contaPixConectada, pixAConfirmarPorParcela, pixSemDesfechoPorParcela, type PixSemDesfecho } from "../pagamentos/pix/parcela/bloqueio.ts";
+import { CONTEXTO_DIAS, DIAS_FESTA, DIAS_PARCELA_ANTES, HORIZONTE_DIAS, montarLista, type Familia, type FestaProxima, type Lembrete, type Motivo, type ParcelaAberta } from "./regras.ts";
 import { textoDaMensagem } from "./textos.ts";
 
 /**
@@ -25,7 +24,7 @@ export function primeiroDia(agora = new Date()) {
   return hora >= HORA_LIMITE ? somarDias(hoje, 1) : hoje;
 }
 
-type LinhaParcela = { parcela_id: string; contrato_id: string; contrato_status: string; total: number; festa_removida: boolean; avisou: boolean };
+type LinhaParcela = { parcela_id: string; contrato_id: string; contrato_status: string; total: number; festa_removida: boolean; avisou: boolean; data_festa: string | null };
 
 /** Contrato, total de parcelas e "Já paguei" de cada parcela; a empresa vai na própria cadeia. */
 async function lerParcelas(tx: DbExecutor, empresaId: string, ids: string[]) {
@@ -36,6 +35,8 @@ async function lerParcelas(tx: DbExecutor, empresaId: string, ids: string[]) {
             (SELECT count(*)::int FROM pagamento_parcelas x WHERE x.plano_id = pp.plano_id) AS total,
             (EXISTS (SELECT 1 FROM festas f WHERE f.contrato_id = c.id)
               AND NOT EXISTS (SELECT 1 FROM festas f WHERE f.contrato_id = c.id AND f.invalidada_em IS NULL)) AS festa_removida,
+            (SELECT left(vv.snapshot#>>'{evento,data}', 10) FROM contrato_fluxos cf JOIN contrato_versoes vv ON vv.id = cf.versao_vigente_id AND vv.contrato_id = c.id
+              WHERE cf.contrato_id = c.id) AS data_festa,
             ${comAviso ? "EXISTS (SELECT 1 FROM area_familia_avisos_pagamento a WHERE a.empresa_id = $1::uuid AND a.parcela_id = pp.id AND a.estado = 'PENDENTE')" : "false"} AS avisou
        FROM pagamento_parcelas pp
        JOIN pagamento_planos pl ON pl.id = pp.plano_id
@@ -46,6 +47,8 @@ async function lerParcelas(tx: DbExecutor, empresaId: string, ids: string[]) {
       WHERE pp.id = ANY ($2::uuid[])`, [empresaId, ids]);
   return new Map(r.rows.map((l) => [l.parcela_id, l]));
 }
+
+const dataValida = (d: string | null): d is string => d !== null && /^\d{4}-\d{2}-\d{2}$/.test(d) && somarDias(d, 0) === d;
 
 type LinhaFesta = { festa_id: string; contrato_id: string; contrato_status: string; cliente_id: string; data: string; inicio: string | null; fim: string | null; convidados: unknown };
 
@@ -62,39 +65,43 @@ async function lerFestas(tx: DbExecutor, empresaId: string, de: string, ate: str
        JOIN contrato_versoes v ON v.id = cf.versao_vigente_id AND v.contrato_id = c.id
       WHERE f.invalidada_em IS NULL AND left(v.snapshot#>>'{evento,data}', 10) BETWEEN $2::text AND $3::text`, [empresaId, de, ate]);
   const hora = (h: string | null) => (h && /^\d{2}:\d{2}/.test(h) ? h.slice(0, 5) : null);
-  return r.rows.filter((l) => /^\d{4}-\d{2}-\d{2}$/.test(l.data) && somarDias(l.data, 0) === l.data).map((l) => ({
+  return r.rows.filter((l) => dataValida(l.data)).map((l) => ({
     festaId: l.festa_id, contratoId: l.contrato_id, clienteId: l.cliente_id, data: l.data, inicio: hora(l.inicio), fim: hora(l.fim),
     convidados: typeof l.convidados === "number" && Number.isInteger(l.convidados) && l.convidados > 0 ? l.convidados : null,
     bloqueio: l.contrato_status === "CANCELADO" ? "CONTRATO_CANCELADO" : l.contrato_status === "ASSINADO" ? null : "CONTRATO_SEM_ASSINATURA",
   }));
 }
 
-/** Cadastro e pedidos de parar (D-LA-3: quem saiu das campanhas também não recebe). Erro de consulta sobe: nunca vira "pode". */
+/**
+ * Cadastro e pedidos de parar (D-LA-3: quem saiu das campanhas também não recebe), em lote: o número de consultas não cresce
+ * com as famílias. Erro de consulta sobe: nunca vira "pode".
+ */
 async function lerFamilias(tx: DbExecutor, empresaId: string, ids: string[]): Promise<Familia[]> {
   if (!ids.length) return [];
   const comPreferencias = await automacoesInstaladas(tx);
-  const clientes = (await tx.query<{ id: string; nome: string; status: string; whatsapp: string | null; telefone: string | null }>(
-    `SELECT id::text, nome_completo AS nome, status, whatsapp, telefone FROM clientes WHERE empresa_id = $1::uuid AND id = ANY ($2::uuid[])`, [empresaId, ids])).rows;
-  const familias: Familia[] = [];
-  for (const c of clientes) {
+  const clientes = (await tx.query<{ id: string; nome: string; status: string; whatsapp: string | null; telefone: string | null; email: string | null }>(
+    `SELECT id::text, nome_completo AS nome, status, whatsapp, telefone, email FROM clientes WHERE empresa_id = $1::uuid AND id = ANY ($2::uuid[])`, [empresaId, ids])).rows;
+  const descadastrados = new Set(comPreferencias ? (await tx.query<{ id: string }>(
+    "SELECT cliente_id::text AS id FROM marketing_contato_preferencias WHERE empresa_id = $1::uuid AND cliente_id = ANY ($2::uuid[]) AND descadastrado_em IS NOT NULL",
+    [empresaId, ids])).rows.map((l) => l.id) : []);
+  const saidas = new Set((await saidasDosContatos(tx, empresaId, { telefones: clientes.flatMap((c) => [c.whatsapp, c.telefone]), emails: clientes.map((c) => c.email) }))
+    .map((s) => `${s.tipo}:${s.valor}`));
+  const bloqueados = await bloqueiosWhatsappDosDestinos(tx, empresaId, [...new Set(clientes.flatMap(destinosDoCadastro))]);
+  return clientes.map((c) => {
     const destinos = destinosDoCadastro(c);
-    let bloqueio: Motivo | null = c.status === "ATIVO" ? null : "CLIENTE_INATIVO";
-    if (!bloqueio) {
-      let parou = comPreferencias && (await lerDescadastro(tx, empresaId, c.id)).descadastradoEm !== null;
-      parou ||= (await saidasDoCliente(tx, empresaId, c.id)).length > 0;
-      // PARAR em qualquer número do cadastro vale para a família: não se tenta o outro número.
-      for (const d of destinos) parou ||= await bloqueioWhatsappDoDestino(tx, empresaId, d);
-      if (parou) bloqueio = "PEDIU_PARA_PARAR";
-    }
-    familias.push({ clienteId: c.id, nome: c.nome, telefone: destinos[0] ?? null, bloqueio });
-  }
-  return familias;
+    // PARAR em qualquer contato do cadastro vale para a família: não se tenta o outro número.
+    const parou = descadastrados.has(c.id) || saidas.has(`EMAIL:${normalizarEmail(c.email)}`) || destinos.some((d) => saidas.has(`TELEFONE:${d}`) || bloqueados.has(d));
+    const bloqueio: Motivo | null = c.status !== "ATIVO" ? "CLIENTE_INATIVO" : parou ? "PEDIU_PARA_PARAR" : null;
+    return { clienteId: c.id, nome: c.nome, telefone: destinos[0] ?? null, bloqueio };
+  });
 }
 
 export type LembreteDaTela = Lembrete & { texto: string | null };
+/** LIGADO: percebe os Pix novos. SO_ANTIGOS: conta conectada com a emissão desligada, só acompanha os já gerados. */
+export type AcompanhamentoPix = "LIGADO" | "SO_ANTIGOS" | "DESLIGADO";
 export type ListaLembretes = {
   hoje: string; inicio: string; fim: string; livres: LembreteDaTela[]; impedidas: LembreteDaTela[];
-  vencidas: { quantidade: number; totalCentavos: number }; pixPercebido: boolean;
+  vencidas: { quantidade: number; totalCentavos: number }; pix: AcompanhamentoPix;
 };
 
 export async function listarLembretes(tx: DbExecutor, empresaId: string, agora = new Date()): Promise<ListaLembretes> {
@@ -103,8 +110,9 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
   const recebiveis = (await listarRecebiveis(tx, empresaId, hoje)).filter((r) => r.origem !== "ENTRADA_MANUAL");
   // Até 5 dias a mais que a janela: 3 da regra e 2 do fim de semana antecipado.
   const ate = somarDias(inicio, HORIZONTE_DIAS + DIAS_PARCELA_ANTES + 2);
-  const noPeriodo = recebiveis.filter((r) => r.clienteId && r.vencimento >= inicio && r.vencimento <= ate
-    && (r.saldoCentavos > 0 || r.status === "Cancelado"));
+  const noPeriodo = recebiveis.filter((r) => r.clienteId && r.vencimento >= somarDias(inicio, -CONTEXTO_DIAS) && r.vencimento <= ate
+    // Cancelada depois de paga não é impedimento: não havia mais nada a lembrar.
+    && (r.saldoCentavos > 0 || (r.status === "Cancelado" && r.recebidoCentavos < r.valorCentavos)));
   const detalhes = await lerParcelas(tx, empresaId, noPeriodo.map((r) => r.id));
   const aberto = await pixAConfirmarPorParcela(tx, empresaId);
   const semDesfecho = await pixSemDesfechoPorParcela(tx, empresaId);
@@ -114,10 +122,12 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
     // Parcela cancelada de um contrato que segue valendo (plano trocado) não é impedimento: é linha antiga.
     if (!d || (r.saldoCentavos <= 0 && d.contrato_status !== "CANCELADO")) continue;
     parcelas.push({ parcelaId: r.id, contratoId: d.contrato_id, festaId: r.festaId, clienteId: r.clienteId!, numero: r.parcela, total: Number(d.total),
-      saldoCentavos: r.saldoCentavos > 0 ? r.saldoCentavos : r.valorCentavos, vencimento: r.vencimento, dataFesta: r.data.slice(0, 10),
+      saldoCentavos: r.saldoCentavos, vencimento: r.vencimento,
+      // A data da versão vigente do contrato, como na confirmação: os dois textos nunca divergem depois de uma remarcação.
+      dataFesta: dataValida(d.data_festa) ? d.data_festa : r.data.slice(0, 10),
       bloqueio: bloqueioDaParcela(d, aberto.get(r.id), semDesfecho.get(r.id)) });
   }
-  const festas = await lerFestas(tx, empresaId, inicio, somarDias(inicio, HORIZONTE_DIAS + DIAS_FESTA[0] + 2));
+  const festas = await lerFestas(tx, empresaId, somarDias(inicio, -CONTEXTO_DIAS), somarDias(inicio, HORIZONTE_DIAS + DIAS_FESTA[0] + 2));
   const familias = await lerFamilias(tx, empresaId, [...new Set([...parcelas, ...festas].map((x) => x.clienteId))]);
   const buffet = (await tx.query<{ nome: string }>("SELECT nome FROM empresas WHERE id = $1::uuid", [empresaId])).rows[0]?.nome ?? "buffet";
   const lista = montarLista({ inicio, familias, parcelas, festas });
@@ -128,7 +138,7 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
     // Impedida não leva texto pronto: ninguém copia por engano a cobrança de quem já pagou.
     impedidas: lista.impedidas.map((l) => ({ ...l, texto: null })),
     vencidas: { quantidade: vencidas.length, totalCentavos: vencidas.reduce((s, r) => s + r.saldoCentavos, 0) },
-    pixPercebido: await modoPixDaEmpresa(tx, empresaId) === "ASAAS",
+    pix: !await contaPixConectada(tx, empresaId) ? "DESLIGADO" : flagLigada("PIX_PARCELA_PROVEDOR_ENABLED") ? "LIGADO" : "SO_ANTIGOS",
   };
 }
 

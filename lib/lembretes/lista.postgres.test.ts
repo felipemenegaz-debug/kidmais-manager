@@ -243,7 +243,7 @@ test("lembretes: a lista acompanha o Pix do Asaas do começo ao fim, sem gravar 
 
     // Sem conta no Asaas: a lista funciona e a tela sabe avisar que o Pix não é percebido.
     const antes = await lista(db, A.id);
-    assert.equal(antes.pixPercebido, false);
+    assert.equal(antes.pix, "DESLIGADO");
     assert.equal(situacao(antes, c.parcelas[0]), "LIVRE");
     assert.equal(situacao(antes, c.parcelas[1]), null, "fora dos 30 dias");
     assert.deepEqual(await lista(db, A.id), antes, "repetir dá a mesma lista");
@@ -254,7 +254,10 @@ test("lembretes: a lista acompanha o Pix do Asaas do começo ao fim, sem gravar 
     assert.deepEqual([deB.livres, deB.impedidas, deB.vencidas.quantidade], [[], [], 0], "outra empresa não vê nada");
 
     await conectarProvedorPix(deps(), A.sessao as never, A.id, { credencial: "cred-lb", provedor: "FALSO" }, { requestId: randomUUID() });
-    assert.equal((await lista(db, A.id)).pixPercebido, true);
+    assert.equal((await lista(db, A.id)).pix, "LIGADO");
+    process.env.PIX_PARCELA_PROVEDOR_ENABLED = "off";
+    assert.equal((await lista(db, A.id)).pix, "SO_ANTIGOS", "emissão desligada não é conta desligada");
+    process.env.PIX_PARCELA_PROVEDOR_ENABLED = "on";
 
     // Pix gerado e não pago: ainda pode lembrar.
     const emitir = async (parcela: string) => {
@@ -264,6 +267,22 @@ test("lembretes: a lista acompanha o Pix do Asaas do começo ao fim, sem gravar 
     };
     const e1 = await emitir(c.parcelas[0]);
     assert.equal(situacao(await lista(db, A.id), c.parcelas[0]), "LIVRE", "P4: gerado e não pago");
+
+    // Emissão cuja resposta se perdeu: segura já, antes de qualquer conciliação.
+    const incerta = await contrato(db, A, [{ valor: 100, vencimento: VENCE }]);
+    // A resposta do POST se perde e nenhuma consulta depois dele conclui.
+    let postou = false;
+    const perdida = async (...a: Parameters<typeof sim.fetch>) => {
+      if (postou) throw new Error("sem rede");
+      const r = await sim.fetch(...a);
+      if (a[1]?.method === "POST" && /\/payments$/.test(String(a[0]))) { postou = true; throw new Error("resposta perdida"); }
+      return r;
+    };
+    await emitirPixDaParcela({ ...deps(), fetch: perdida as typeof fetch }, A.id, incerta.parcelas[0]).catch(() => null);
+    assert.ok(postou);
+    const estado = (await db.query<{ estado: string; marca: string | null }>("SELECT estado, sem_conclusao_desde::text AS marca FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid", [incerta.parcelas[0]])).rows;
+    assert.deepEqual(estado, [{ estado: "INCERTA", marca: null }]);
+    assert.equal(situacao(await lista(db, A.id), incerta.parcelas[0]), "PIX_SEM_RESPOSTA");
 
     // Provedor sem resposta (P5) e, voltando, livre de novo.
     await db.query("UPDATE parcela_cobrancas_pix SET sem_conclusao_desde = clock_timestamp() WHERE id = $1::uuid", [e1.id]);
@@ -296,16 +315,19 @@ test("lembretes: a lista acompanha o Pix do Asaas do começo ao fim, sem gravar 
     assert.equal(visto.ok, true, JSON.stringify(visto));
     assert.equal(situacao(await lista(db, A.id), outra.parcelas[0]), "PIX_CONFERIDO_SEM_BAIXA");
 
-    // Conta desligada com QR aberto: ninguém perceberia o pagamento, então segura; reconectada a mesma conta, volta.
+    // Conta desligada com QR aberto: ninguém perceberia o pagamento. Segura também depois de reconectar, antes da conciliação.
     const terceira = await contrato(db, A, [{ valor: 100, vencimento: VENCE }]);
-    await emitir(terceira.parcelas[0]);
+    const e3 = await emitir(terceira.parcelas[0]);
     await desconectarProvedorPix(deps(), A.sessao as never, A.id, { requestId: randomUUID() });
     const desligada = await lista(db, A.id);
     assert.equal(situacao(desligada, terceira.parcelas[0]), "PIX_DESCONECTADO");
     assert.equal(situacao(desligada, outra.parcelas[0]), "PIX_CONFERIDO_SEM_BAIXA", "o que uma pessoa já olhou prevalece");
-    assert.equal(desligada.pixPercebido, false);
+    assert.equal(desligada.pix, "DESLIGADO");
+    sim.pagar("cred-lb", e3.externo, { liquido: 98 });
     await conectarProvedorPix(deps(), A.sessao as never, A.id, { credencial: "cred-lb", provedor: "FALSO" }, { requestId: randomUUID() });
-    assert.equal(situacao(await lista(db, A.id), terceira.parcelas[0]), "LIVRE");
+    assert.equal(situacao(await lista(db, A.id), terceira.parcelas[0]), "PIX_DESCONECTADO", "pago enquanto desligada: não libera ao reconectar");
+    assert.equal(await conciliarCobranca(deps(), A.id, e3.id), "CONFERIR");
+    assert.equal(situacao(await lista(db, A.id), terceira.parcelas[0]), "PIX_CONFERIR");
   } finally {
     if (flag === undefined) delete process.env.PIX_PARCELA_PROVEDOR_ENABLED; else process.env.PIX_PARCELA_PROVEDOR_ENABLED = flag;
     delete (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool;
@@ -338,6 +360,8 @@ test("lembretes: baixa manual, cancelamento, PARAR, sem telefone, 'Já paguei', 
     assert.match(meio.texto!, /60,00/);
     await baixar(60);
     assert.equal(situacao(await lista(db, A.id), parcial.parcelas[0]), null, "quitada à mão some");
+    await semGatilhos("UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE id = $1::uuid", [parcial.contrato]);
+    assert.equal(situacao(await lista(db, A.id), parcial.parcelas[0]), null, "paga e depois cancelada não volta como impedida");
 
     const cancelado = await um({ evento: somarDias(HOJE, 20) });
     await semGatilhos("UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE id = $1::uuid", [cancelado.contrato]);
@@ -357,6 +381,7 @@ test("lembretes: baixa manual, cancelamento, PARAR, sem telefone, 'Já paguei', 
 
     const l = await lista(db, A.id);
     assert.equal(situacao(l, cancelado.parcelas[0]), "CONTRATO_CANCELADO");
+    assert.equal(l.impedidas.find((x) => x.parcelas[0]?.parcelaId === cancelado.parcelas[0])!.parcelas[0].saldoCentavos, 0, "sem inventar saldo");
     assert.equal(situacao(l, semAssinatura.parcelas[0]), "CONTRATO_SEM_ASSINATURA");
     assert.equal(situacao(l, semTelefone.parcelas[0]), "SEM_TELEFONE");
     assert.equal(situacao(l, parou.parcelas[0]), "PEDIU_PARA_PARAR");
@@ -372,6 +397,27 @@ test("lembretes: baixa manual, cancelamento, PARAR, sem telefone, 'Já paguei', 
     await semGatilhos("UPDATE contrato_versoes SET snapshot = jsonb_set(snapshot, '{evento,data}', to_jsonb($2::text)) WHERE id = $1::uuid", [comFesta.versao, somarDias(HOJE, 28)]);
     const depois = (await lista(db, A.id)).livres.filter((x) => x.festa?.contratoId === comFesta.contrato);
     assert.deepEqual(depois.map((x) => x.festa!.data), [somarDias(HOJE, 28), somarDias(HOJE, 28)]);
+    const comParcela = await um({ evento: somarDias(HOJE, 50) });
+    await semGatilhos("UPDATE contrato_versoes SET snapshot = jsonb_set(snapshot, '{evento,data}', to_jsonb($2::text)) WHERE id = $1::uuid", [comParcela.versao, somarDias(HOJE, 55)]);
+    const remarcada = (await lista(db, A.id)).livres.find((x) => x.parcelas[0]?.parcelaId === comParcela.parcelas[0])!;
+    assert.ok(remarcada.texto!.includes(somarDias(HOJE, 55).split("-").reverse().join("/")), "a parcela usa a data nova da festa");
+
+    // PARAR do atendimento, descadastro e e-mail; e o número de consultas não cresce com as famílias.
+    const contar = async () => { let n = 0; const x = executor(db); await listarLembretes({ query: (t, v) => { n += 1; return x.query(t, v); } }, A.id); return n; };
+    const consultas = await contar();
+    const descadastrou = await um(), porEmail = await um(), noAtendimento = await um({ telefone: "11955990002" });
+    await db.query("SET LOCAL session_replication_role = replica");
+    await db.query("INSERT INTO marketing_contato_preferencias (empresa_id, cliente_id, descadastrado_em, descadastro_origem) VALUES ($1::uuid, $2::uuid, now(), 'EQUIPE')", [A.id, descadastrou.cliente]);
+    // Só na conversa, sem DDI e sem a marca de saída: a leitura em lote também alcança.
+    await db.query("INSERT INTO whatsapp_atendimento_conversas (empresa_id, ambiente, contato, nao_contatar) VALUES ($1::uuid, 'staging', '11955990002', true)", [A.id]);
+    await db.query("SET LOCAL session_replication_role = origin");
+    await db.query("UPDATE clientes SET email = 'Parou@Exemplo.test' WHERE id = $1::uuid", [porEmail.cliente]);
+    await db.query("INSERT INTO marketing_saidas_contato (empresa_id, tipo, valor, origem) VALUES ($1::uuid, 'EMAIL', 'parou@exemplo.test', 'EQUIPE')", [A.id]);
+    const fim = await lista(db, A.id);
+    assert.equal(situacao(fim, descadastrou.parcelas[0]), "PEDIU_PARA_PARAR");
+    assert.equal(situacao(fim, porEmail.parcelas[0]), "PEDIU_PARA_PARAR");
+    assert.equal(situacao(fim, noAtendimento.parcelas[0]), "PEDIU_PARA_PARAR");
+    assert.equal(await contar(), consultas);
   } finally {
     delete (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool;
     await encerrarDescartavel(db);

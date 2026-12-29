@@ -39,7 +39,10 @@ test("nada do passado entra, inclusive o que foi antecipado para antes de hoje",
 test("janela de 30 dias pela data do envio", () => {
   const r = lista({ parcelas: [parcela("p1", "2027-02-04"), parcela("p2", "2027-03-01", { clienteId: "c2" })] });
   assert.deepEqual(resumo(r.livres), ["PARCELA_ANTES 2027-02-01"], "vencimento em 04/02 fica fora, mas o aviso de 01/02 entra");
-  assert.equal(r.fim, "2027-02-03");
+  assert.equal(r.fim, "2027-02-02", "30 datas, contando a primeira");
+  // 02/02 é a 30ª data; 03/02, a 31ª.
+  assert.deepEqual(resumo(lista({ parcelas: [parcela("p1", "2027-02-02")] }).livres), ["PARCELA_ANTES 2027-01-29", "PARCELA_NO_DIA 2027-02-02"]);
+  assert.deepEqual(resumo(lista({ parcelas: [parcela("p1", "2027-02-03")] }).livres), ["PARCELA_ANTES 2027-01-29"]);
 });
 
 test("mesmo vencimento na mesma família vira uma mensagem com a soma; a impedida não segura a outra", () => {
@@ -76,6 +79,32 @@ test("uma por dia: a parcela do dia tem preferência e a confirmação passa par
   assert.ok(resumo(r.livres).includes("PARCELA_NO_DIA 2027-01-15"));
   const c = r.livres.find((l) => l.tipo === "FESTA")!;
   assert.deepEqual([c.envio, c.previsto], ["2027-01-18", "2027-01-15"]);
+  // Abrir a lista no dia remarcado não a faz sumir (Astra r1), nem muda o resto do que já estava planejado.
+  const depois = lista({ inicio: "2027-01-18", parcelas: [parcela("p1", "2027-01-15")], festas: [festa("f1", "2027-01-25")] });
+  assert.deepEqual(resumo(depois.livres), resumo(r.livres).filter((x) => x.split(" ")[1] >= "2027-01-18"));
+  assert.ok(resumo(depois.livres).includes("FESTA 2027-01-18"));
+});
+
+test("antecipada pelo fim de semana que perde a vaga de sexta não vai para segunda (Astra r1)", () => {
+  const r = lista({ parcelas: [parcela("p1", "2027-01-08")], festas: [festa("f1", "2027-01-19")] });
+  assert.ok(resumo(r.livres).includes("PARCELA_NO_DIA 2027-01-08"));
+  assert.ok(!r.livres.some((l) => l.tipo === "FESTA"));
+  assert.deepEqual(r.impedidas.map((l) => [l.tipo, l.motivo]), [["FESTA", "LIMITE_DE_MENSAGENS"]]);
+  assert.equal(r.livres.find((l) => l.tipo === "FESTA_SEGUNDA")!.temPrimeiro, false);
+});
+
+test("avançar o dia mantém o plano: o limite de 7 dias não recomeça do zero", () => {
+  const parcelas = ["2027-01-11", "2027-01-12", "2027-01-13", "2027-01-14", "2027-01-15"].map((v, i) => parcela(`p${i}`, v));
+  const base = resumo(lista({ parcelas }).livres);
+  for (const inicio of ["2027-01-08", "2027-01-11", "2027-01-12", "2027-01-13"]) {
+    assert.deepEqual(resumo(lista({ inicio, parcelas }).livres), base.filter((x) => x.split(" ")[1] >= inicio), inicio);
+  }
+});
+
+test("segundo pedido só com o primeiro na lista", () => {
+  const seg = (data: string) => lista({ festas: [festa("f1", data)] }).livres.find((l) => l.tipo === "FESTA_SEGUNDA")!.temPrimeiro;
+  assert.equal(seg("2027-01-22"), true);
+  assert.equal(seg("2027-01-12"), false, "o primeiro cairia antes de hoje");
 });
 
 test("limite por telefone: nunca mais de 1 por dia nem de 3 em 7 dias, e quem não cabe fica com o motivo", () => {

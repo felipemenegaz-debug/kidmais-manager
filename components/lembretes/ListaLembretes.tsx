@@ -23,18 +23,34 @@ export function rotuloDoDia(dia: string, hoje: string) {
 export function detalheDoLembrete(l: LembreteDaTela) {
   if (l.festa) {
     const horario = l.festa.inicio && l.festa.fim ? `, das ${l.festa.inicio} às ${l.festa.fim}` : '';
-    return `${l.tipo === 'FESTA_SEGUNDA' ? 'Segundo pedido de confirmação' : 'Confirmação'} da festa de ${diaBr(l.festa.data)}${horario}`;
+    return `${l.tipo === 'FESTA_SEGUNDA' && l.temPrimeiro ? 'Segundo pedido de confirmação' : 'Confirmação'} da festa de ${diaBr(l.festa.data)}${horario}`;
   }
   const nomes = l.parcelas.map((p) => `${p.numero} de ${p.total}`);
   const soma = l.parcelas.reduce((s, p) => s + p.saldoCentavos, 0);
-  return `${nomes.length === 1 ? `Parcela ${nomes[0]}` : `Parcelas ${nomes.join(' e ')}`}, ${reais(soma)}, vence em ${diaBr(l.vencimento!)}`;
+  // Cancelada vem sem saldo: não mostra valor.
+  return `${nomes.length === 1 ? `Parcela ${nomes[0]}` : `Parcelas ${nomes.join(' e ')}`}${soma > 0 ? `, ${reais(soma)}` : ''}, vence em ${diaBr(l.vencimento!)}`;
 }
-/** Por que a mensagem está num dia diferente do que a regra pediria. */
-export function notaDoDia(l: LembreteDaTela) {
-  if (l.tipo === 'FESTA_SEGUNDA' && !l.motivo) return 'Só mande se a família não respondeu à primeira.';
-  if (!l.previsto || l.motivo) return null;
-  return l.envio < l.previsto ? 'Antecipado por causa do fim de semana.' : 'Passou para este dia para a família não receber duas mensagens juntas.';
+/** Quando não mandar, e por que a mensagem está num dia diferente do que a regra pediria. */
+export function notasDaLinha(l: LembreteDaTela): string[] {
+  if (l.motivo) return [];
+  const notas: string[] = [];
+  if (l.tipo === 'FESTA_SEGUNDA') notas.push(l.temPrimeiro ? 'Só mande se a família não respondeu à primeira.' : 'Se a família já confirmou, não precisa mandar.');
+  if (l.previsto) notas.push(l.envio < l.previsto ? 'Antecipado por causa do fim de semana.' : 'Passou para este dia para respeitar o limite de mensagens.');
+  return notas;
 }
+/** 5511955000001 → (11) 95500-0001; formato desconhecido aparece como está. */
+export function telefoneBr(d: string) {
+  const m = /^55(\d{2})(\d{4,5})(\d{4})$/.exec(d);
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : d;
+}
+const TEXTO_PIX: Record<Lista['pix'], string> = {
+  LIGADO: 'O Pix gerado na Área da Família aparece sozinho em Contas a receber. Depois que alguém confirma lá, a parcela sai desta lista.',
+  SO_ANTIGOS: 'O sistema só acompanha os Pix já gerados pelo Asaas. Os outros pagamentos precisam ser registrados antes de mandar um lembrete.',
+  DESLIGADO: 'Sua conta do Asaas não está ligada, então o sistema não percebe o Pix sozinho. Registre os pagamentos antes de mandar um lembrete.',
+};
+/** A tela aberta por horas não pode oferecer a cobrança de quem já pagou: relê ao voltar para a aba e a cada 5 minutos. */
+const RELER_MS = 5 * 60_000;
+const RELER_AO_VOLTAR_MS = 30_000;
 export function atalho(l: LembreteDaTela): { href: string; rotulo: string } | null {
   if (!l.motivo) return null;
   const contrato = l.festa?.contratoId ?? l.parcelas[0]?.contratoId;
@@ -67,9 +83,21 @@ export default function ListaLembretes() {
   const [aviso, setAviso] = useState<{ chave: string; texto: string } | null>(null);
   const abas = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let vivo = true;
-    void ler().then((r) => { if (vivo) setLido(r); });
-    return () => { vivo = false; };
+    let vivo = true, lendo = false, lidoEm = 0;
+    const atualizar = async () => {
+      if (lendo) return;
+      lendo = true;
+      const r = await ler();
+      lendo = false;
+      lidoEm = Date.now();
+      if (vivo) setLido(r);
+    };
+    const voltou = () => { if (document.visibilityState === 'visible' && Date.now() - lidoEm > RELER_AO_VOLTAR_MS) void atualizar(); };
+    void atualizar();
+    const relogio = setInterval(() => { if (document.visibilityState === 'visible') void atualizar(); }, RELER_MS);
+    document.addEventListener('visibilitychange', voltou);
+    window.addEventListener('focus', voltou);
+    return () => { vivo = false; clearInterval(relogio); document.removeEventListener('visibilitychange', voltou); window.removeEventListener('focus', voltou); };
   }, [tentativa]);
 
   async function copiar(l: LembreteDaTela) {
@@ -90,6 +118,8 @@ export default function ListaLembretes() {
 
   return <main className={styles.pagina}>
     <h1>Lembretes</h1>
+    {/* Região viva única e sempre presente: o leitor de tela anuncia a cópia; na linha, o mesmo aviso é só visual. */}
+    <p className={styles.oculto} role="status">{aviso?.texto ?? ''}</p>
     <p className={styles.intro}>Quem lembrar nos próximos 30 dias. O sistema ainda não envia: copie o texto e mande pelo WhatsApp do buffet.</p>
     {!lido && <p className={styles.vazio} role="status">Carregando os lembretes…</p>}
     {lido?.erro && <div className={styles.aviso} role="alert"><p>{lido.erro}</p>
@@ -101,9 +131,7 @@ export default function ListaLembretes() {
       {dados.vencidas.quantidade > 0 && <div className={styles.aviso}>
         <p><b>{plural(dados.vencidas.quantidade, 'parcela já venceu', 'parcelas já venceram')}, {reais(dados.vencidas.totalCentavos)}.</b> {dados.vencidas.quantidade === 1 ? 'Ela não entra nesta lista. Confira se já foi paga antes de falar com a família.' : 'Elas não entram nesta lista. Confira se alguma já foi paga antes de falar com a família.'}</p>
         <Link href="/admin/financeiro/contas-receber">Ver parcelas</Link></div>}
-      <p className={styles.pix}>{dados.pixPercebido
-        ? 'O Pix gerado na Área da Família aparece sozinho em Contas a receber. Depois que alguém confirma lá, a parcela sai desta lista.'
-        : 'Sua conta do Asaas não está ligada, então o sistema não percebe o Pix sozinho. Registre os pagamentos antes de mandar um lembrete.'}</p>
+      <p className={styles.pix}>{TEXTO_PIX[dados.pix]}</p>
       <section className={styles.card}>
         <div ref={abas} className={styles.abas} role="tablist" aria-label="Lembretes" onKeyDown={(e) => {
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -120,10 +148,11 @@ export default function ListaLembretes() {
           {dias.map((dia) => <section key={dia} aria-label={rotuloDoDia(dia, dados.hoje)}>
             <h2 className={styles.dia}>{rotuloDoDia(dia, dados.hoje)}</h2>
             <ul className={styles.linhas}>{lista.filter((l) => l.envio === dia).map((l) => {
-              const nota = notaDoDia(l), ir = atalho(l), mostra = aberta === l.chave;
+              const ir = atalho(l), mostra = aberta === l.chave;
               return <li key={l.chave}>
                 <div className={styles.quem}><strong>{l.familia}</strong><p>{detalheDoLembrete(l)}</p>
-                  {nota && <p>{nota}</p>}
+                  {!l.motivo && l.telefone && <p>WhatsApp {telefoneBr(l.telefone)}</p>}
+                  {notasDaLinha(l).map((n) => <p key={n}>{n}</p>)}
                   {l.motivo && <><p className={styles.motivo}>{MOTIVOS[l.motivo].titulo}</p><p>{MOTIVOS[l.motivo].acao}</p></>}</div>
                 <div className={styles.botoes}>
                   {l.texto && <><button type="button" className={styles.leve} aria-expanded={mostra} onClick={() => setAberta(mostra ? null : l.chave)}>{mostra ? 'Fechar texto' : 'Ver texto'}</button>
@@ -131,7 +160,7 @@ export default function ListaLembretes() {
                   {ir && <Link href={ir.href}>{ir.rotulo}</Link>}
                 </div>
                 {mostra && l.texto && <p className={styles.texto}>{l.texto}</p>}
-                <p className={styles.copiado} role="status">{aviso?.chave === l.chave ? aviso.texto : ''}</p>
+                {aviso?.chave === l.chave && <p className={styles.copiado}>{aviso.texto}</p>}
               </li>;
             })}</ul>
           </section>)}

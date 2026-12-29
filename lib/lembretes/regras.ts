@@ -8,6 +8,8 @@ import { somarDias } from "../financeiro/calculos.ts";
  * no fim de semana é ANTECIPADA, nunca adiada. No máximo 1 mensagem por dia e 3 em 7 dias por telefone.
  */
 export const HORIZONTE_DIAS = 30;
+/** Dias anteriores ao início que entram só na conta do limite e das mensagens remarcadas, sem aparecer na tela. */
+export const CONTEXTO_DIAS = 30;
 export const DIAS_PARCELA_ANTES = 3;
 export const DIAS_FESTA = [10, 5] as const;
 /** A confirmação só vale até este tanto de dias antes da festa; depois, a equipe liga. */
@@ -42,6 +44,8 @@ export type Lembrete = {
   festa: { festaId: string; contratoId: string; data: string; inicio: string | null; fim: string | null; convidados: number | null } | null;
   /** Data que a regra pediria, quando a mensagem mudou de dia. */
   previsto: string | null;
+  /** Só na FESTA_SEGUNDA: o primeiro pedido da mesma festa também está nesta lista. */
+  temPrimeiro: boolean;
   motivo: Motivo | null;
 };
 
@@ -67,7 +71,9 @@ const PRIORIDADE: Record<TipoLembrete, number> = { PARCELA_NO_DIA: 1, FESTA: 2, 
 function candidato(tipo: TipoLembrete, alvo: string, referencia: string, ideal: string, validade: string, familia: Familia,
   resto: Pick<Lembrete, "parcelas" | "vencimento" | "festa" | "motivo">): Candidato {
   const envio = anteciparDiaUtil(ideal);
-  return { chave: `${tipo}:${alvo}:${referencia}`, tipo, envio, previsto: envio === ideal ? null : ideal, validade, prioridade: PRIORIDADE[tipo],
+  return { chave: `${tipo}:${alvo}:${referencia}`, tipo, envio, previsto: envio === ideal ? null : ideal, temPrimeiro: false,
+    // Antecipada pelo fim de semana só serve na própria sexta: passar para segunda seria adiar.
+    validade: envio === ideal ? validade : envio, prioridade: PRIORIDADE[tipo],
     clienteId: familia.clienteId, familia: familia.nome, telefone: familia.telefone, ...resto };
 }
 
@@ -92,10 +98,11 @@ function juntar(lista: Candidato[]): Candidato[] {
  * Distribui as livres pelos dias, respeitando o limite por telefone. Quem não coube passa para o próximo dia útil enquanto
  * servir; passou da validade, fica com LIMITE_DE_MENSAGENS.
  */
-function distribuir(livres: Candidato[], inicio: string, fim: string): Candidato[] {
+function distribuir(livres: Candidato[], fim: string): Candidato[] {
   const enviadas = new Map<string, string[]>();
   const saida: Candidato[] = [];
   let espera: Candidato[] = [];
+  const inicio = livres.reduce((m, c) => (c.envio < m ? c.envio : m), fim);
   for (let dia = inicio; dia <= fim; dia = somarDias(dia, 1)) {
     if (!util(dia)) continue;
     const doDia = [...espera, ...livres.filter((c) => c.envio === dia)]
@@ -110,7 +117,7 @@ function distribuir(livres: Candidato[], inicio: string, fim: string): Candidato
       } else if (proximoDiaUtil(dia) <= c.validade) {
         espera.push(c);
       } else {
-        saida.push({ ...c, motivo: "LIMITE_DE_MENSAGENS" });
+        saida.push({ ...c, envio: dia, motivo: "LIMITE_DE_MENSAGENS" });
       }
     }
   }
@@ -131,10 +138,14 @@ function umaPorAlvo(impedidas: Candidato[]): Candidato[] {
 const porData = (a: Lembrete, b: Lembrete) => a.envio.localeCompare(b.envio) || a.familia.localeCompare(b.familia, "pt-BR") || a.chave.localeCompare(b.chave);
 const limpo = ({ validade: _v, prioridade: _p, ...l }: Candidato): Lembrete => { void _v; void _p; return l; };
 
-/** `inicio`: primeiro dia que ainda serve (hoje, ou amanhã depois das 18h). Nada anterior a ele entra: o passado não sai. */
+/**
+ * `inicio`: primeiro dia que ainda serve (hoje, ou amanhã depois das 18h). Nada anterior a ele aparece: o passado não sai.
+ * A distribuição, porém, parte dos dias anteriores recebidos na entrada (CONTEXTO_DIAS): sem isso, a mensagem remarcada para
+ * hoje sumiria hoje, e o limite de 7 dias recomeçaria do zero a cada dia.
+ */
 export function montarLista(entrada: { inicio: string; familias: readonly Familia[]; parcelas: readonly ParcelaAberta[]; festas: readonly FestaProxima[] }) {
   const { inicio } = entrada;
-  const fim = somarDias(inicio, HORIZONTE_DIAS);
+  const fim = somarDias(inicio, HORIZONTE_DIAS - 1);
   const familias = new Map(entrada.familias.map((f) => [f.clienteId, f]));
   const motivoDe = (f: Familia, proprio: Motivo | null) => proprio ?? f.bloqueio ?? (f.telefone ? null : "SEM_TELEFONE");
   const todos: Candidato[] = [];
@@ -158,11 +169,14 @@ export function montarLista(entrada: { inicio: string; familias: readonly Famili
     todos.push(candidato("FESTA", e.festaId, e.data, primeira, somarDias(anteciparDiaUtil(segunda), -1), f, resto()));
     todos.push(candidato("FESTA_SEGUNDA", e.festaId, e.data, segunda, somarDias(e.data, -DIAS_FESTA_LIMITE), f, resto()));
   }
-  const naJanela = juntar(todos.filter((c) => c.envio >= inicio && c.envio <= fim));
-  const distribuidas = distribuir(naJanela.filter((c) => !c.motivo), inicio, fim);
+  const candidatos = juntar(todos.filter((c) => c.envio <= fim));
+  const naJanela = (c: Candidato) => c.envio >= inicio;
+  const distribuidas = distribuir(candidatos.filter((c) => !c.motivo), fim).filter(naJanela);
+  const primeiros = new Set(distribuidas.filter((c) => c.tipo === "FESTA" && !c.motivo).map((c) => c.festa!.festaId));
   return {
     inicio, fim,
-    livres: distribuidas.filter((c) => !c.motivo).sort(porData).map(limpo),
-    impedidas: umaPorAlvo([...naJanela.filter((c) => c.motivo), ...distribuidas.filter((c) => c.motivo)]).map(limpo),
+    livres: distribuidas.filter((c) => !c.motivo).sort(porData).map(limpo)
+      .map((l) => (l.tipo === "FESTA_SEGUNDA" ? { ...l, temPrimeiro: primeiros.has(l.festa!.festaId) } : l)),
+    impedidas: umaPorAlvo([...candidatos.filter((c) => c.motivo && naJanela(c)), ...distribuidas.filter((c) => c.motivo)]).map(limpo),
   };
 }
