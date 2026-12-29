@@ -508,6 +508,45 @@ test('P3 (g) de 28/12: depois de um comando, o aviso verde diz "Atualizando a eq
   });
 });
 
+test('releitura que falha depois de um comando certo: o aviso verde fica, o erro diz que não recarregou e "Recarregar a equipe" lê de novo', async () => {
+  await comJanela(async () => {
+    let falhar = false;
+    const eq = () => (falhar ? Promise.reject(new Error('rede')) : equipe);
+    const m = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES })], eq);
+    await pronto(m);
+    falhar = true;
+    let a = await clicar(m, 'Remover Ana Souza');
+    assert.ok(elementos(a).some(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.'), 'o comando deu certo e o aviso fica, sem "Atualizando"');
+    const alerta = elementos(a).find(e => e.props.role === 'alert');
+    assert.ok(alerta); assert.match(texto(alerta), /O comando foi salvo, mas não foi possível recarregar a equipe/);
+    assert.ok(botao(alerta, 'Recarregar a equipe'), 'a saída fica à mão, dentro do alerta');
+    a = await clicar(m, 'Recarregar a equipe');
+    const alerta2 = elementos(a).find(e => e.props.role === 'alert');
+    assert.ok(alerta2 && botao(alerta2, 'Recarregar a equipe'), 'falhou de novo: erro e botão continuam');
+    assert.match(texto(alerta2!), /Não foi possível recarregar a equipe agora/);
+    assert.ok(elementos(a).some(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.'), 'e o aviso que confirma o salvo também');
+    falhar = false;
+    a = await clicar(m, 'Recarregar a equipe');
+    assert.equal(elementos(a).some(e => e.props.role === 'alert'), false, 'recarregou: o erro some');
+    assert.equal(botao(a, 'Recarregar a equipe'), undefined);
+    assert.equal(elementos(a).some(e => texto(e) === 'Reserva removida.'), false, 'o aviso antigo não volta ao lado da recarga');
+  });
+  // P2 da Fable r2: o erro que some (abrir um formulário) não rola a tela até o aviso antigo.
+  await comJanela(async () => {
+    const m2 = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES })], (() => { let n = 0; return () => (n++ ? Promise.reject(new Error('rede')) : equipe); })());
+    await pronto(m2);
+    let a = await clicar(m2, 'Remover Ana Souza');
+    assert.ok(elementos(a).some(e => e.props.role === 'alert'));
+    const avisoP = elementos(a).find(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.')!;
+    const b = blocoFalso();
+    (avisoP.props.ref as { current: unknown }).current = b.el;
+    a = await clicar(m2, 'Convidar Ana Souza');
+    m2.t.efeitos(); a = m2.render(); m2.t.efeitos();
+    assert.equal(elementos(a).some(e => e.props.role === 'alert'), false, 'abrir o formulário limpa o erro');
+    assert.equal(b.rolou.length, 0, 'e não rola até o aviso que já estava na tela');
+  });
+});
+
 test('usabilidade (item 6): a Gestão lê "aguardando sua aprovação" e "depois que você aprovar"; o operador continua lendo "da Gestão"', async () => {
   await comJanela(async () => {
     const pendente = () => { const c = convites(false); Object.assign(c.vagas[0].reservas[0], { aprovada: false, aprovacaoVale: false, jaConvidado: false }); return c; };
