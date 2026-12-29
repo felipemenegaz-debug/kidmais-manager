@@ -3,7 +3,7 @@ import type { DbExecutor } from '../../../db/contracts.ts';
 import { buscarClientesPorContatoExato } from '../../../clientes/repositories/cliente.repository';
 import { listarContratacoes } from '../../../fechamentos/contratacoes.ts';
 import { dadoSensivel, ocultarDadosPessoais } from '../core.ts';
-import { direitoAtendimentoWhatsApp } from '../multiempresa.ts';
+import { direitoAtendimentoWhatsApp, direitoAudioAtendimento, tetoIaDoPlano } from '../multiempresa.ts';
 import { entendimentoSoRegras, modoEntendimento, type ModoEntendimento } from '../configuracao.ts';
 import { motivoSeguro } from '../motivo-falha.ts';
 import { registrar } from '../../../log/registro.ts';
@@ -54,6 +54,14 @@ export function pedidoEntendimentoWallE(texto: string, contexto: ContextoWallE, 
  */
 export async function direitoModeloAtendimento(empresaId: string, ex: DbExecutor = db()) {
   return direitoAtendimentoWhatsApp(ex, empresaId).catch(() => false);
+}
+/** D-WE-2: o direito à nota de voz em texto, à parte do atendimento. Sem direito, ou leitura que falha: a equipe ouve. */
+export async function direitoAudioModeloAtendimento(empresaId: string, ex: DbExecutor = db()) {
+  return direitoAudioAtendimento(ex, empresaId).catch(() => false);
+}
+/** D-WE-1: teto de IA do plano. A leitura que falha LANÇA: sem saber o plano, o modelo não é chamado (segue por regras). */
+export async function tetoIaAtendimento(empresaId: string, ex: DbExecutor = db()) {
+  return tetoIaDoPlano(ex, empresaId);
 }
 
 /**

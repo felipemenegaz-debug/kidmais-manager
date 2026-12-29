@@ -103,7 +103,7 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
       // A fase B entrega ao modelo o pacote da conversa (JSON); a suíte guarda só a mensagem atual.
       interpretar: async (_e, pacote) => { chamadas.interpretar.push(String(JSON.parse(pacote).mensagemAtual)); return { intencao: "OUTRO" as const, perguntaId: null, data: null, convidados: null }; },
       enviar: async (contato: string, conteudo: ConteudoSaida) => { envios.push({ contato, conteudo }); return cod("gs-"); },
-      wallE: porta, direitoModelo: async () => direito,
+      wallE: porta, direitoModelo: async () => direito, direitoAudio: async () => true,
       baixarAudio: async (e, midiaId) => { chamadas.baixar.push([e, midiaId]); return baixar(e, midiaId); },
       transcrever: async (e, audio) => { assert.deepEqual([...audio.bytes], [...AUDIO.bytes], "a porta recebe os bytes baixados (só em memória)"); chamadas.transcrever.push(e); return roteiro(e); },
     } as DependenciasWorker;

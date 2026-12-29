@@ -1,6 +1,6 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { planoComercialValido, type PlanoComercialId } from '../../assinatura/planos-comerciais.ts';
-import { RECURSOS_POR_PLANO } from '../../assinatura/recursos-plano.ts';
+import { planoIncluiRecurso, RECURSOS_POR_PLANO } from '../../assinatura/recursos-plano.ts';
 import { registrar } from '../../log/registro.ts';
 
 /**
@@ -109,6 +109,16 @@ export async function lerPortao<T>(motivo: string, ler: () => Promise<T>): Promi
  */
 export const PLANOS_ATENDIMENTO_WHATSAPP: readonly PlanoComercialId[] = RECURSOS_POR_PLANO.ATENDIMENTO_WHATSAPP;
 
+/**
+ * Teto de IA do atendimento por plano (D-WE-1, Felipe, 29/12/2026): no Essencial, US$ 2 por mês e US$ 0,40 por dia, por
+ * empresa. Plano ausente daqui = só os tetos de AI_BUDGET_JSON. O teto só RESTRINGE: a composition root usa o menor entre
+ * este e o do ambiente (orcamentoComTetoDoPlano). Atingido, o Wall-e segue pelas regras fixas, sem modelo.
+ */
+export type TetoIaDoPlano = { moeda: 'USD'; custoDiario: number; custoMensal: number };
+export const TETO_IA_POR_PLANO: Readonly<Partial<Record<PlanoComercialId, TetoIaDoPlano>>> = {
+  essencial: { moeda: 'USD', custoDiario: 0.4, custoMensal: 2 },
+};
+
 export type SituacaoDireito = 'PLANO_INCLUI' | 'PLANO_NAO_INCLUI' | 'ISENCAO' | 'TESTE' | 'LEGADO' | 'SEM_INFORMACAO';
 /** D-ME-1: isenção e teste grátis SIM; legado e nenhuma informação NÃO. */
 const DIREITO: Record<SituacaoDireito, boolean> = { PLANO_INCLUI: true, PLANO_NAO_INCLUI: false, ISENCAO: true, TESTE: true, LEGADO: false, SEM_INFORMACAO: false };
@@ -124,7 +134,14 @@ const DIREITO: Record<SituacaoDireito, boolean> = { PLANO_INCLUI: true, PLANO_NA
  *  7. nada → NÃO.
  * Erro de consulta → transitório.
  */
-export async function situacaoDireitoAtendimento(tx: DbExecutor, empresaId: string): Promise<SituacaoDireito> {
+export async function situacaoDireitoAtendimento(tx: DbExecutor, empresaId: string, recurso: RecursoAtendimento = 'ATENDIMENTO_WHATSAPP'): Promise<SituacaoDireito> {
+  const comercial = await situacaoComercial(tx, empresaId);
+  if (typeof comercial === 'string') return comercial;
+  return planoIncluiRecurso(comercial.plano, recurso) ? 'PLANO_INCLUI' : 'PLANO_NAO_INCLUI';
+}
+export type RecursoAtendimento = 'ATENDIMENTO_WHATSAPP' | 'ATENDIMENTO_AUDIO';
+/** A leitura comum da ordem acima: o plano do contrato confirmado atual ou a situação sem contrato. */
+async function situacaoComercial(tx: DbExecutor, empresaId: string): Promise<{ plano: PlanoComercialId } | Exclude<SituacaoDireito, 'PLANO_INCLUI' | 'PLANO_NAO_INCLUI'>> {
   try {
     if (!(await catalogo(tx)).comercial) throw new ErroTransitorioAtendimento('SCHEMA_COMERCIAL_INDISPONIVEL');
     if ((await tx.query<{ isenta: boolean }>('SELECT EXISTS (SELECT 1 FROM assinatura_isencoes WHERE empresa_id = $1::uuid) AS isenta', [empresaId])).rows[0]?.isenta === true) return 'ISENCAO';
@@ -134,7 +151,7 @@ export async function situacaoDireitoAtendimento(tx: DbExecutor, empresaId: stri
     if (contrato) {
       const plano = contrato.plano.toLowerCase();
       if (!planoComercialValido(plano)) throw new ErroTransitorioAtendimento('PLANO_DESCONHECIDO');
-      return PLANOS_ATENDIMENTO_WHATSAPP.includes(plano) ? 'PLANO_INCLUI' : 'PLANO_NAO_INCLUI';
+      return { plano };
     }
     const assinatura = (await tx.query<{ teste: boolean }>("SELECT situacao='TESTE' AND teste_fim > clock_timestamp() AS teste FROM empresa_assinaturas WHERE empresa_id=$1::uuid", [empresaId])).rows[0];
     if (assinatura?.teste) return 'TESTE';
@@ -147,6 +164,15 @@ export async function situacaoDireitoAtendimento(tx: DbExecutor, empresaId: stri
 }
 export async function direitoAtendimentoWhatsApp(tx: DbExecutor, empresaId: string) {
   return DIREITO[await situacaoDireitoAtendimento(tx, empresaId)];
+}
+/** Nota de voz vira texto (D-WE-2): mesma ordem e mesmas situações do atendimento, pela linha ATENDIMENTO_AUDIO da matriz. */
+export async function direitoAudioAtendimento(tx: DbExecutor, empresaId: string) {
+  return DIREITO[await situacaoDireitoAtendimento(tx, empresaId, 'ATENDIMENTO_AUDIO')];
+}
+/** Teto de IA do plano contratado, ou null (isenção, teste, legado ou plano sem teto próprio). Falha de leitura: transitória. */
+export async function tetoIaDoPlano(tx: DbExecutor, empresaId: string): Promise<TetoIaDoPlano | null> {
+  const comercial = await situacaoComercial(tx, empresaId);
+  return typeof comercial === 'string' ? null : TETO_IA_POR_PLANO[comercial.plano] ?? null;
 }
 
 /** C2 de empresa não piloto: conexão Meta CONFIGURADA dela neste ambiente. */
