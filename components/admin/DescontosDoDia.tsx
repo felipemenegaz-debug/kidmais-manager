@@ -48,6 +48,9 @@ export function DescontosDoDia({ data, configuracaoId, horarioNome, pacoteId, pa
   // O Pix só tem o que explicar quando há outro desconto junto.
   const pixDepois = percentualPix > 0 && atual.pontos > 0 && !pix!.somaDia;
   const limitado = atual.partes.limitado || (!!pix?.somaDia && atual.pontos > 0 && total(atual.pontos) < atual.pontos + percentualPix);
+  const avisoLimite = percentualPix > 0 && pix!.somaDia
+    ? atual.pontos > 50 ? "O Pix não soma: o desconto deste pacote já passa de 50%." : "Os descontos somados no pacote chegam no máximo a 50%. O que passaria disso não entra."
+    : "O desconto do dia da semana somado com a promoção chega no máximo a 50%.";
   return (
     <section className={styles.descontosDoDia} aria-labelledby="descontos-do-dia-titulo">
       <h3 id="descontos-do-dia-titulo">Descontos nesta data</h3>
@@ -57,7 +60,7 @@ export function DescontosDoDia({ data, configuracaoId, horarioNome, pacoteId, pa
         ? <p className={styles.helpText}>Sem desconto neste pacote.</p>
         : <dl>{itens.map((l) => <div key={l.rotulo} className={l.total ? styles.descontosTotal : undefined}><dt>{l.rotulo}</dt><dd>{l.valor}</dd></div>)}</dl>}
       {pixDepois && <p className={styles.helpText}>O desconto do Pix é calculado sobre o valor que já tem os outros descontos.</p>}
-      {limitado && <p className={styles.helpText}>{total(atual.pontos) > 50 ? "O Pix não soma: o desconto deste pacote já passa de 50%." : "Os descontos somados no pacote chegam no máximo a 50%. O que passaria disso não entra."}</p>}
+      {limitado && <p className={styles.helpText}>{avisoLimite}</p>}
       {atual.partes.data > 0 && promocao && <p className={styles.helpText}>A promoção {promocao.nome} não soma com o desconto colocado nesta data.</p>}
       {outros.length > 0 && <>
         <h4>Outros pacotes neste horário</h4>
