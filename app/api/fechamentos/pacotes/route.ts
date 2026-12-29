@@ -10,6 +10,7 @@ import { lerRegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import { lerRegrasDisponibilidadePacote } from "@/lib/comercial/disponibilidade-pacote-publica";
 import { pacoteExtraDaDona } from "@/lib/comercial/pacotes-v1";
 import { convidadosDaConsulta, pacoteComporta } from "@/lib/fechamentos/convidados-consulta";
+import { horariosEfetivosDaData } from "@/lib/disponibilidade/horarios-efetivos";
 import { pacotesElegiveisDoSalao } from "@/lib/agenda/salao-pacotes";
 import { rota } from "@/lib/log/rota";
 
@@ -65,8 +66,10 @@ export const GET = rota("/api/fechamentos/pacotes", async function GET(request: 
     const precos = await precosPublicosDeHoje(db(), escopo.empresaId);
     const ofertas = data ? await ofertasDoIntervalo(db(), escopo.empresaId, !enderecoDaEmpresa, data, data, undefined, false, configuracao ?? undefined, convidados ?? undefined) : null;
     // Agenda do cliente: preço de cada pacote em cada horário pedido, pelo mesmo cálculo do cartão (`precoData`). Só vale
-    // o horário que aparece nas regras do próprio pacote: um id de outro buffet volta sem preço e sem consulta.
-    const usaHorario = (o: NonNullable<typeof ofertas>[number] | undefined, id: string) => Boolean(o?.disponibilidade.some((regra) => regra.configuracaoId?.toLowerCase() === id));
+    // o horário que a agenda do endereço usa na data E que aparece nas regras do próprio pacote: um id de outro buffet, ou
+    // o global já substituído pelos horários do buffet, volta sem preço e sem consulta.
+    const naAgenda = data && configuracoes.length ? await horariosEfetivosDaData(db(), { empresaId: escopo.empresaId, estabelecimentoId: escopo.estabelecimentoId }, data) : null;
+    const usaHorario = (o: NonNullable<typeof ofertas>[number] | undefined, id: string) => Boolean(naAgenda?.has(id) && o?.disponibilidade.some((regra) => regra.configuracaoId?.toLowerCase() === id));
     const precosPorHorario = new Map<string, Awaited<ReturnType<typeof ofertasDoIntervalo>>>();
     if (data) for (const id of configuracoes) if (ofertas?.some((o) => usaHorario(o, id)))
       precosPorHorario.set(id, await ofertasDoIntervalo(db(), escopo.empresaId, !enderecoDaEmpresa, data, data, undefined, false, id, convidados));

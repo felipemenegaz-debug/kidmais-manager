@@ -248,17 +248,19 @@ export async function listarSaloesPublicos(
   if (consulta.pacote) {
     for (const s of prontos.filter((x) => porId.has(x.id)))
       if (!(await salaoRecebePacote(db, escopo.empresaId!, s.id, consulta.pacote))) porId.delete(s.id);
-    // Nenhum salão publicado e livre recebe o pacote (o livre dele não tem página pronta): a etapa não se aplica.
-    if (!prontos.some((s) => porId.get(s.id) === "livre")) naoPublicado();
   }
   // E2b (D-E2b-4, P2-E2b-2): o combinado só aparece com pacote no universo efetivo — catálogo do endereço ∩ pacotes que
   // o servem ∩ comportam N (o mesmo da etapa de pacotes); a faixa usa o menor preço publicado não nulo desse universo.
   // Data, horário e tabela ficam fora (limite declarado: a cotação seguinte explica).
   const precoDoCombinado = new Map<string, string | null>();
   if (comCombinados && prontos.some((s) => s.combinado && porId.has(s.id))) {
+    // Pacote já escolhido: o universo é só ele, com a regra da agenda (abaixo do mínimo, cobra o mínimo; só o máximo
+    // impede), e a faixa fica sem preço: o cliente já viu o valor da data e do horário no cartão do pacote.
     const catalogo = (await pacotesDaOfertaPublica(db, escopo.empresaId!, oferta.enderecoDaEmpresa))
-      .filter((p) => pacoteComporta(p, consulta.convidados));
-    const precos = await precosPublicosDeHoje(db, escopo.empresaId!);
+      .filter((p) => consulta.pacote
+        ? p.codigo === consulta.pacote && pacoteComporta({ ...p, convidadosMinimos: null }, consulta.convidados)
+        : pacoteComporta(p, consulta.convidados));
+    const precos = consulta.pacote ? [] : await precosPublicosDeHoje(db, escopo.empresaId!);
     for (const s of prontos.filter((x) => x.combinado && porId.has(x.id))) {
       const servem = new Set(await pacotesElegiveisDoSalao(db, escopo.empresaId!, s.id));
       const universo = catalogo.filter((p) => servem.has(p.id));
@@ -268,6 +270,8 @@ export async function listarSaloesPublicos(
     }
   }
   const visiveis = prontos.filter((s) => porId.has(s.id) && (!s.combinado || precoDoCombinado.has(s.id)));
+  // Nenhum salão visível e livre recebe o pacote (o livre dele não tem página pronta): a etapa não se aplica.
+  if (consulta.pacote && !visiveis.some((s) => porId.get(s.id) === "livre")) naoPublicado();
   const papeis = papeisDosSaloes(visiveis.map((s) => ({
     id: s.id, ordem: s.ordem, capacidade: s.capacidade_convidados, situacao: porId.get(s.id)!, combinado: s.combinado,
   })));
@@ -298,7 +302,7 @@ export async function listarSaloesPublicos(
       // Nomes na ordem do cadastro (ativos = ORDER BY ordem, id), nunca na dos ids guardados em `membros`.
       dto.combinado = s.combinado ? { membros: ativos.filter((a) => membros.includes(a.id)).map((a) => a.nome) } : null;
       dto.papel = papeis.recomendado === s.id ? "recomendado" : papeis.alternativas.has(s.id) ? "alternativa" : null;
-      dto.precoAPartirDe = s.combinado ? precoDoCombinado.get(s.id) ?? null : null;
+      if (!consulta.pacote) dto.precoAPartirDe = s.combinado ? precoDoCombinado.get(s.id) ?? null : null;
       if (s.combinado) dto.convivencia = convivenciaDoCombinado(membros, ativos);
     }
     saloes.push(dto);

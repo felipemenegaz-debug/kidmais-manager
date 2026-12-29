@@ -161,6 +161,8 @@ test('E2b: faixa do combinado — dois salões, capacidade e "a partir de" pelo 
     assert.equal(faixaCombinado(combinado('ab', ['Salão 1', 'Salão 2'], 100, '4990.00')), 'Os dois salões juntos · até 100 pessoas · a partir de R$\u00a04.990,00');
     assert.equal(faixaCombinado(combinado('abc', ['Salão 1', 'Salão 2', 'Salão 3'], 150, '5000.00')), 'Os salões Salão 1 + Salão 2 + Salão 3 juntos · até 150 pessoas · a partir de R$\u00a05.000,00');
     assert.equal(faixaCombinado(combinado('ab', ['Salão 1', 'Salão 2'], null, null)), 'Os dois salões juntos · valores na escolha do pacote', 'sem preço legível');
+    const comPacote = { ...combinado('ab', ['Salão 1', 'Salão 2'], 100, null), precoAPartirDe: undefined };
+    assert.equal(faixaCombinado(comPacote), 'Os dois salões juntos · até 100 pessoas', 'pacote já escolhido na agenda: sem valor');
     for (const ilegivel of ['0.00', '-10.00', 'NaN', 'abc', '']) {
         assert.match(faixaCombinado(combinado('ab', ['Salão 1', 'Salão 2'], 100, ilegivel)) ?? '', /valores na escolha do pacote$/, ilegivel);
     }

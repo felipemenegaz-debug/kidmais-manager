@@ -218,21 +218,30 @@ async function principal() {
 
       // Todo horário mostrado é aceito pela cotação, com o preço do cartão.
       const dia = (await (await fetch(`${base}/api/disponibilidade?data=${Q}&convidados=60`)).json()).data;
-      const IDS = { 'Festa Essencial': 'essencial', 'Festa Completa': 'completa', 'Festa Premium': 'premium' };
+      const catalogo = (await (await fetch(`${base}/api/fechamentos/pacotes?convidados=60&data=${Q}`)).json()).pacotes;
+      const verMais = page.getByRole('button', { name: /^Ver mais/ });
+      if (await verMais.count()) await verMais.click();
+      const cotar = async (codigo, periodo, h) => {
+        const r = await fetch(`${base}/api/fechamentos/cotacao`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          pacote: codigo.toLowerCase(), dataFesta: Q, configuracaoId: periodo.configuracaoId, ajusteHorario: String(h.ajusteMinutos), horarioInicio: h.inicio, horarioFim: h.fim,
+          convidados: 60, adicionaisSelecionados: [], adicionaisQuantidades: {} }) });
+        const corpo = await r.json();
+        assert.equal(r.status, 200, `${codigo} ${h.inicio}: ${JSON.stringify(corpo)}`);
+        return corpo.data.valor;
+      };
+      // Todos os cartões com horário, inclusive os de "Ver mais".
+      const titulos = await page.getByRole('listitem').filter({ has: page.getByRole('group', { name: /Horários de início/ }) }).getByRole('heading').allInnerTexts();
+      assert.deepEqual([...titulos].sort(), ['Festa Completa', 'Festa Essencial', 'Festa Premium'], 'a Compacta não comporta 60');
       let conferidos = 0;
-      for (const [titulo, id] of Object.entries(IDS)) {
+      for (const titulo of titulos) {
+        const { codigo } = catalogo.find((p) => p.nome === titulo) ?? assert.fail(titulo);
         const rotulos = await cartao(page, titulo).getByRole('group', { name: /Horários de início/ }).getByRole('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
         assert.ok(rotulos.length > 0, titulo);
         for (const rotulo of rotulos) {
           const [, inicio, valor] = /início às (\d\d:\d\d), (.+)$/.exec(rotulo);
           const periodo = dia.periodos.find((p) => p.horarioInicioPadrao === inicio);
           const h = periodo.horarios.find((x) => x.inicio === inicio);
-          const r = await fetch(`${base}/api/fechamentos/cotacao`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-            pacote: id, dataFesta: Q, configuracaoId: periodo.configuracaoId, ajusteHorario: String(h.ajusteMinutos), horarioInicio: h.inicio, horarioFim: h.fim,
-            convidados: 60, adicionaisSelecionados: [], adicionaisQuantidades: {} }) });
-          const corpo = await r.json();
-          assert.equal(r.status, 200, `${rotulo}: ${JSON.stringify(corpo)}`);
-          assert.equal(reais(valor), corpo.data.valor, rotulo);
+          assert.equal(reais(valor), await cotar(codigo, periodo, h), rotulo);
           conferidos++;
         }
       }
@@ -251,6 +260,8 @@ async function principal() {
       await continuar.click();
       await page.waitForURL((u) => u.pathname === '/fechamento');
       const url = new URL(page.url());
+      const ajustado = dia.periodos.find((p) => p.configuracaoId === url.searchParams.get('configuracaoId'));
+      assert.equal(precoNaTela, await cotar('ESSENCIAL', ajustado, ajustado.horarios.find((h) => h.inicio === '18:30' && String(h.ajusteMinutos) === url.searchParams.get('ajuste'))), 'início ajustado: mesmo preço na cotação');
       assert.deepEqual([url.searchParams.get('pacote'), url.searchParams.get('inicio'), url.searchParams.get('convidados')], ['ESSENCIAL', '18:30', '60']);
       await naEtapaExtras(page);
       await foto(page, `${nome}-3-extras`);
@@ -321,6 +332,20 @@ async function principal() {
       resultados.push(`${nome}: buffet com salões → Compacta mostra só o Médio e o orçamento abre nos extras`);
       await contexto.close();
     }
+    // Horário global com regra e preço: sem preço depois de substituído pelos do buffet; com preço enquanto é herdado.
+    const global = (await um("SELECT c.id::text AS id FROM configuracao_agenda c WHERE c.codigo='TURNO_1' AND c.empresa_id IS NULL")).id;
+    await client.query(`INSERT INTO regras_disponibilidade_pacote (pacote_id, dia_semana, configuracao_agenda_id, estado, vigencia_inicio)
+      SELECT p.id, 4, $1, 'DISPONIVEL', '2020-01-01' FROM pacotes p WHERE p.codigo='COMPLETA' AND p.empresa_id=$2
+       AND NOT EXISTS (SELECT 1 FROM regras_disponibilidade_pacote r WHERE r.pacote_id=p.id AND r.dia_semana=4 AND r.configuracao_agenda_id=$1 AND r.ativo)`, [global, dona.id]);
+    const precoGlobal = async () => (await (await fetch(`${base}/api/fechamentos/pacotes?convidados=60&data=${Q}&configuracoes=${global},${h1}`)).json()).pacotes.find((p) => p.codigo === 'COMPLETA').precosPorHorario;
+    const substituido = await precoGlobal();
+    assert.equal(substituido[global], null);
+    assert.ok(substituido[h1].liquido > 0);
+    await client.query('UPDATE configuracao_agenda SET ativo = false WHERE id = ANY($1::uuid[])', [[h1, h2, h3, h4]]);
+    const herdado = await precoGlobal();
+    assert.ok(herdado[global].liquido > 0);
+    assert.equal(herdado[h1], null);
+    resultados.push('rota de pacotes: horário global só tem preço enquanto é herdado');
     assert.deepEqual(errosDaTela, [], 'nenhum erro de JavaScript nas telas');
     fs.writeFileSync(path.join(relatorios, 'resultados.json'), JSON.stringify({ quinta: Q, saloes: { pequeno, medio, grande }, resultados }, null, 2));
     for (const r of resultados) console.log(`OK ${r}`);
