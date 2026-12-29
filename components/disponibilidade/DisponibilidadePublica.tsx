@@ -18,7 +18,7 @@ import PacotesDaData, { type OpcoesDaData } from "./PacotesDaData";
 import type { DisponibilidadeDataPublica } from "@/lib/disponibilidade/services/models";
 import type { FatosPacote } from "@/components/fechamento/pacotes-tela";
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
-import { avisoDescontoAgenda, descontoDoDia, promocoesNaLegenda } from "./desconto-tela";
+import { avisoDescontoAgenda, descontoDoDia, pixAvistaDoJson, promocoesNaLegenda, seloDoCliente, type PixAvista } from "./desconto-tela";
 import { promocoesPublicasDoJson, type PromocoesPublicas } from "@/lib/comercial/promocoes-pacote";
 import { agendarConsulta, esperaDaConsulta, mensagemDoServidor, mudaDeMes, type ChaveConsulta } from "./consulta-adiada";
 import styles from "./DisponibilidadePublica.module.css";
@@ -88,6 +88,8 @@ async function buscarDisponibilidadeMes(ano: number, mes: number, empresa: strin
     descontos: descontos && typeof descontos === "object" && !Array.isArray(descontos) ? (descontos as DescontosEmpresaPublicos) : null,
     // Promoções de pacote (154): somadas ao desconto do dia; sem o campo, nenhuma.
     promocoes: promocoesPublicasDoJson(json?.comercial?.promocoes),
+    // Pix à vista (29/12/2026): entra no selo, na faixa e nos cartões; sem o campo, só os descontos do pacote.
+    pix: pixAvistaDoJson(json?.comercial?.pixAvista),
   };
 }
 
@@ -136,6 +138,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const [porData, setPorData] = useState<Record<string, DisponibilidadeDataPublica>>({});
   const [descontos, setDescontos] = useState<DescontosEmpresaPublicos | null>(null);
   const [promocoes, setPromocoes] = useState<PromocoesPublicas | null>(null);
+  const [pix, setPix] = useState<PixAvista | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [dataSelecionada, setDataSelecionada] = useState("");
@@ -185,10 +188,11 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
     ultimaConsulta.current = atual;
     return agendarConsulta((signal) => buscarDisponibilidadeMes(ano, mes, empresa, convidados, signal), {
       esperaMs,
-      aoResultado: ({ dias, descontos: regras, promocoes: promos }) => {
+      aoResultado: ({ dias, descontos: regras, promocoes: promos, pix: pixDaEmpresa }) => {
         setPorData(Object.fromEntries(dias.map((item) => [item.data, item])));
         setDescontos(regras);
         setPromocoes(promos);
+        setPix(pixDaEmpresa);
         setErro("");
       },
       aoErro: (falha) => {
@@ -258,9 +262,10 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const minimoPublicado = Math.min(...Object.values(porData).map(d => d.minimoFaturavel ?? Infinity));
   const minimoSelecionado = minimoDoDia(dataInfo);
   const alternativasSemMinimo = minimoSelecionado ? datasProximas(porData, dataSelecionada, hojeIso(), 3, undefined, true) : [];
-  const avisoDesconto = avisoDescontoAgenda(descontos, hojeIso(), promocoes);
-  const descontosDoMes = doMes(porData, ano, mes).filter((d) => d.data >= hojeIso()).map((d) => descontoDoDia(descontos, d, promocoes)).filter((d) => d !== null);
-  const seloLegenda = (descontosDoMes.find((d) => !d.ate) ?? descontosDoMes[0])?.selo ?? null;
+  const avisoDesconto = avisoDescontoAgenda(descontos, hojeIso(), promocoes, pix);
+  const seloDoDia = (d: DisponibilidadeDataPublica | undefined) => seloDoCliente(descontoDoDia(descontos, d, promocoes), Boolean(d) && diaVendavel(d), pix);
+  const descontosDoMes = doMes(porData, ano, mes).filter((d) => d.data >= hojeIso()).map(seloDoDia).filter((d) => d !== null);
+  const seloLegenda = (pix ? [...descontosDoMes].sort((a, b) => b.pontos - a.pontos)[0] : descontosDoMes.find((d) => !d.ate) ?? descontosDoMes[0])?.selo ?? null;
   const promocoesDoMes = promocoesNaLegenda(descontosDoMes);
 
   const chaveOpcoes = dataInfo && convidados && !semEncaixe ? [empresa, dataSelecionada, convidados, horariosComPreco(dataInfo).join(","), tentativaOpcoes].join("|") : null;
@@ -409,14 +414,14 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                 <span className={styles.discountIcon} aria-hidden="true">%</span>
                 <div>
                   <strong>{avisoDesconto}</strong>
-                  <small>As datas com o selo de desconto têm desconto no valor do pacote. Adicionais são calculados à parte.</small>
+                  <small>{pix ? "O selo mostra o maior desconto no pacote em cada data, já com o Pix à vista." : "As datas com o selo de desconto têm desconto no valor do pacote."} Adicionais são calculados à parte.</small>
                 </div>
               </div>
             ) : null}
             <div className={styles.legend}>
               <span><i className={styles.legendAvailable} /> Disponível</span>
               <span><i className={styles.legendUnavailable} /> Indisponível</span>
-              {seloLegenda ? <span><b aria-hidden="true" className={styles.discountChip}>{seloLegenda}</b> Desconto no pacote</span> : null}
+              {seloLegenda ? <span><b aria-hidden="true" className={styles.discountChip}>{seloLegenda}</b> {pix ? "Desconto no pacote, à vista no Pix" : "Desconto no pacote"}</span> : null}
               {promocoesDoMes.length ? <span><b aria-hidden="true" className={styles.promoLegend}>★</b> Com promoção: {promocoesDoMes.join(", ")}</span> : null}
             </div>
 
@@ -436,7 +441,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                 const info = porData[data];
                 const passado = data < hojeIso();
                 const livre = Boolean(info) && diaVendavel(info);
-                const desconto = passado ? null : descontoDoDia(descontos, info, promocoes);
+                const desconto = passado ? null : seloDoDia(info);
                 const situacao = passado || !info ? "" : livre ? ", disponível" : estadoDoDia(info) === "SEM_SALAO" ? `, sem salão para ${convidados} convidados` : ", indisponível";
                 const textoDesconto = desconto ? `, ${desconto.titulo.toLowerCase()}${desconto.promocao ? `, promoção ${desconto.promocao.nome}` : ""}` : "";
 
@@ -521,6 +526,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                         onIrParaData={irParaData}
                         formatarData={formatarData}
                         contato={contatoBuffet}
+                        pix={pix}
                         indo={indo}
                         comSaloes={Boolean(empresa)}
                         onContinuar={(pacote, inicio) => { void continuar(pacote, inicio); }}

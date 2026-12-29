@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { avisoDescontoAgenda, descontoDoDia, descontoDoPacote, promocoesNaLegenda } from "./desconto-tela.ts";
+import { avisoDescontoAgenda, descontoDoDia, descontoDoPacote, pacoteNoPix, pixAvistaDoJson, promocoesNaLegenda, seloDoCliente } from "./desconto-tela.ts";
 import { calcularCondicaoComercial, descontoTotalComPix } from "../../lib/comercial/condicao-pagamento.ts";
 import type { PromocoesPublicas } from "../../lib/comercial/promocoes-pacote.ts";
 import type { RegraDescontoDiaPublica } from "../../lib/comercial/descontos-dia.ts";
@@ -172,4 +172,47 @@ test("total com Pix à vista: a mesma conta do valor cobrado, somando ou em casc
   assert.equal(descontoTotalComPix(20, 10, true), 30);
   assert.equal(descontoTotalComPix(20, 10, false), 28);
   assert.equal(descontoTotalComPix(11.7, 5, false), 16.12, "meio centésimo não se perde em ponto flutuante");
+});
+
+// 29/12/2026 (Felipe): o selo do cliente conta o Pix à vista: 15% + 10% = até 25% na semana, até 10% no fim de semana.
+const pixSoma = { percentual: 10, somaDia: true };
+
+test("selo do cliente soma o Pix à vista ao desconto do dia", () => {
+  const terca = descontoDoDia({ a: kidmais, b: [] }, dia("2026-11-24", [{}]));
+  assert.equal(seloDoCliente(terca, true, pixSoma)?.selo, "até 25%");
+  assert.equal(seloDoCliente(terca, true, pixSoma)?.titulo, "Até 25% de desconto no pacote nesta data, à vista no Pix");
+  // Mesmo com todos os pacotes iguais, depende da forma de pagamento: continua "até".
+  assert.equal(seloDoCliente(descontoDoDia({ a: kidmais }, dia("2026-11-24", [{}])), true, pixSoma)?.selo, "até 25%");
+  // Sem a opção de somar, o Pix incide sobre o valor já com desconto.
+  assert.equal(seloDoCliente(terca, true, { percentual: 10, somaDia: false })?.selo, "até 23,5%");
+});
+
+test("fim de semana sem desconto do dia mostra só o Pix; dia sem venda e buffet sem Pix não ganham selo", () => {
+  const sabado = descontoDoDia({ a: kidmais }, dia("2026-11-28", [{}]));
+  assert.equal(sabado, null);
+  assert.equal(seloDoCliente(sabado, true, pixSoma)?.selo, "até 10%");
+  assert.equal(seloDoCliente(sabado, false, pixSoma), null);
+  assert.equal(seloDoCliente(sabado, true, null), null);
+  assert.equal(seloDoCliente(descontoDoDia({ a: kidmais }, dia("2026-11-24", [{}])), true, null)?.selo, "-15%");
+});
+
+test("a promoção continua marcada no dia com o Pix", () => {
+  const s = seloDoCliente(descontoDoDia({ a: kidmais }, dia("2026-12-08", [{}]), natal), true, pixSoma);
+  assert.equal(s?.selo, "até 35%");
+  assert.equal(s?.promocao?.nome, "Natal Kids");
+});
+
+test("cartão: valor à vista no Pix é o que a etapa de pagamento cobra", () => {
+  assert.deepEqual(pacoteNoPix({ base: 9190, liquido: 7811.5, percentual: 15 }, pixSoma), { valor: 6892.5, pontos: 25 });
+  assert.deepEqual(pacoteNoPix({ base: 9190, liquido: 9190, percentual: 0 }, pixSoma), { valor: 8271, pontos: 10 });
+  assert.deepEqual(pacoteNoPix({ base: 9190, liquido: 7811.5, percentual: 15 }, { percentual: 10, somaDia: false }), { valor: 7030.35, pontos: 23.5 });
+  assert.equal(pacoteNoPix({ base: 9190, liquido: 7811.5, percentual: 15 }, null), null);
+});
+
+test("faixa explica o Pix e a resposta da API é validada", () => {
+  assert.equal(avisoDescontoAgenda({ a: kidmais }, "2026-11-20", null, pixSoma), "Economize 15% escolhendo de segunda a quinta. Pague à vista no Pix e ganhe mais 10%.");
+  assert.equal(avisoDescontoAgenda({}, "2026-11-20", null, pixSoma), "Pague à vista no Pix e ganhe 10% de desconto.");
+  assert.equal(avisoDescontoAgenda({ a: kidmais }, "2026-11-20"), "Economize 15% escolhendo de segunda a quinta.");
+  assert.deepEqual(pixAvistaDoJson({ percentual: 10, somaDia: true }), pixSoma);
+  for (const ruim of [undefined, null, "10", { percentual: 0, somaDia: true }, { percentual: 101 }, { percentual: "10" }, []]) assert.equal(pixAvistaDoJson(ruim), null);
 });

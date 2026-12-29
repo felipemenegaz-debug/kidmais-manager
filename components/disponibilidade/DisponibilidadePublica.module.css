@@ -282,6 +282,7 @@
 .packagePrice strong { color: var(--text); font-size: 18px; }
 .packagePrice strong small { color: var(--muted); font-size: 12px; font-weight: 500; }
 .packageNote { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.packagePix { margin: 4px 0 0; color: var(--mint); font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
 .packageDescription { margin: 6px 0 0; color: var(--text); font-size: 14px; line-height: 1.5; }
 .startList { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .startButton,

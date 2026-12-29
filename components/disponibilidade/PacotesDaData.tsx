@@ -4,6 +4,8 @@ import { PACOTES_FECHAMENTO_V1 } from "@/components/fechamento/data";
 import { origemDescontoCartao, pacotesExibidos, type FatosPacote } from "@/components/fechamento/pacotes-tela";
 import type { DisponibilidadeDataPublica } from "@/lib/disponibilidade/services/models";
 import { ajustesDoInicio, inicioEscolhido, pacotesDaData, pacotesVisiveis, type InicioDoPacote, type PacoteDaData } from "./pacotes-da-data";
+import { pacoteNoPix, type PixAvista } from "./desconto-tela";
+import { textoPercentual } from "@/lib/comercial/descontos-dia";
 import styles from "./DisponibilidadePublica.module.css";
 
 export type OpcoesDaData = { fatos: FatosPacote; porDuracao: Record<number, DisponibilidadeDataPublica> };
@@ -13,7 +15,7 @@ type Escolha = { pacote: string; inicio: string; configuracaoId?: string };
  * Pacotes da data com o preço para os convidados e os inícios possíveis (D-AG-1). Um toque no horário escolhe os dois;
  * depois disso, o resumo com o botão acompanha a rolagem. A escolha só vale se a data ainda a oferece (`inicioEscolhido`).
  */
-export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidados, hoje, escolha, onEscolher, onIrParaData, formatarData, contato, indo, comSaloes, onContinuar }: {
+export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidados, hoje, escolha, onEscolher, onIrParaData, formatarData, contato, pix = null, indo, comSaloes, onContinuar }: {
   dia: DisponibilidadeDataPublica;
   opcoes: OpcoesDaData;
   porData: Record<string, DisponibilidadeDataPublica>;
@@ -25,6 +27,8 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
   onIrParaData: (data: string) => void;
   formatarData: (data: string) => string;
   contato: string | null | undefined;
+  /** Desconto do Pix à vista da empresa: cada cartão mostra o valor com ele. */
+  pix?: PixAvista | null;
   indo: boolean;
   /** Endereço de buffet: a tela de salões pode vir antes dos extras. */
   comSaloes: boolean;
@@ -53,6 +57,7 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
   const cartao = (p: PacoteDaData) => {
     const selecionado = inicio && p.codigo === pacote?.codigo ? inicio : null;
     const preco = (selecionado ?? p.inicios.find((i) => i.preco.liquido === p.menorPreco)!).preco;
+    const noPix = pacoteNoPix(preco, pix);
     const ajustes = selecionado ? ajustesDoInicio(diaDoPacote(p.codigo), p.codigo, selecionado, p.inicios) : [];
     return (
       <li key={p.codigo} className={`${styles.packageOption} ${selecionado ? styles.packageOptionSelected : ""}`}>
@@ -70,6 +75,7 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
           {preco.faturados > convidados ? `Cobrança mínima de ${preco.faturados} convidados` : `Para ${preco.faturados} convidados`}
           {preco.percentual > 0 ? ` · ${origemDescontoCartao(preco)}` : ""}
         </p>
+        {noPix ? <p className={styles.packagePix}>À vista no Pix: <strong>{!selecionado && p.precoVaria ? "a partir de " : ""}{numeroParaMoeda(noPix.valor)}</strong> ({textoPercentual(noPix.pontos)}% de desconto)</p> : null}
         {p.descricao ? <p className={styles.packageDescription}>{p.descricao}</p> : null}
         {p.livre ? (
           <label className={styles.freeStart}>

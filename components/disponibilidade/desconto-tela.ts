@@ -13,7 +13,11 @@
  *
  * Fase 2 (154, 07/12/2026): a promoção de pacote da empresa (`comercial.promocoes`) soma ao desconto do dia, como a cotação
  * (teto de 50%; duas valendo = só a maior). Vale para todos os pacotes, então entra igual em todos os períodos livres.
+ *
+ * Pix à vista (29/12/2026): na agenda do cliente, o selo, a faixa e os cartões mostram o desconto já com o Pix à vista
+ * (`comercial.pixAvista`), pela mesma conta da condição de pagamento.
  */
+import { calcularCondicaoComercial, descontoTotalComPix } from "../../lib/comercial/condicao-pagamento.ts";
 import { avisoEconomize, regraDoDia, textoPercentual, type DescontosEmpresaPublicos } from "../../lib/comercial/descontos-dia.ts";
 import type { VendaDoDia } from "../../lib/comercial/oferta-intervalo.ts";
 import { PACOTES_CONTRATAVEIS_V1 } from "../../lib/comercial/pacotes-v1.ts";
@@ -119,21 +123,51 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
   };
 }
 
+/** Desconto do Pix à vista da empresa; `somaDia` = soma com os outros descontos em vez de entrar depois deles. */
+export type PixAvista = { percentual: number; somaDia: boolean };
+
+/** `comercial.pixAvista` da API, validado; ausente, sem formato ou 0% = null (selo só com os descontos do pacote). */
+export function pixAvistaDoJson(valor: unknown): PixAvista | null {
+  const v = valor as Partial<PixAvista> | null | undefined;
+  return v && typeof v === "object" && typeof v.percentual === "number" && v.percentual > 0 && v.percentual <= 100
+    ? { percentual: v.percentual, somaDia: v.somaDia === true } : null;
+}
+
+/**
+ * Selo do dia para o cliente: o maior desconto do pacote já com o Pix à vista. Só em dia à venda (`livre`). Com o Pix é
+ * sempre "até": depende da forma de pagamento. Sem Pix, o desconto do dia como ele é.
+ */
+export function seloDoCliente(desconto: DescontoDoDia | null, livre: boolean, pix: PixAvista | null): Pick<DescontoDoDia, "pontos" | "ate" | "selo" | "titulo" | "promocao"> | null {
+  if (!pix || !livre) return desconto;
+  const pontos = descontoTotalComPix(desconto?.pontos ?? 0, pix.percentual, pix.somaDia);
+  const pct = textoPercentual(pontos);
+  return { pontos, ate: true, selo: `até ${pct}%`, titulo: `Até ${pct}% de desconto no pacote nesta data, à vista no Pix`, promocao: desconto?.promocao ?? null };
+}
+
+/** Preço do pacote à vista no Pix, como a etapa de pagamento cobra (sem adicionais). null = sem desconto no Pix. */
+export function pacoteNoPix(preco: { base: number; liquido: number; percentual: number }, pix: PixAvista | null): { valor: number; pontos: number } | null {
+  if (!pix || !(preco.liquido > 0)) return null;
+  const partes = { valorPacoteBase: preco.base, valorDescontoPacote: Math.round((preco.base - preco.liquido) * 100) / 100, valorAdicionais: 0 };
+  return { valor: calcularCondicaoComercial(preco.liquido, "PIX_AVISTA", pix.percentual, pix.somaDia ? partes : null).valorFinalContrato,
+    pontos: descontoTotalComPix(preco.percentual, pix.percentual, pix.somaDia) };
+}
+
 const MAX_PROMOCOES_NO_AVISO = 2;
 
-/** Frase da faixa acima do calendário ("Economize 15% escolhendo de segunda a quinta."); null sem desconto à frente. */
-export function avisoDescontoAgenda(regras: DescontosEmpresaPublicos | null | undefined, hojeIso: string, promocoes?: PromocoesPublicas | null): string | null {
+/** Frase da faixa acima do calendário ("Economize 15% escolhendo de segunda a quinta. Pague à vista no Pix e ganhe mais 10%."); null sem desconto à frente. */
+export function avisoDescontoAgenda(regras: DescontosEmpresaPublicos | null | undefined, hojeIso: string, promocoes?: PromocoesPublicas | null, pix?: PixAvista | null): string | null {
   const dia = regras ? avisoEconomize(Object.values(regras).flat(), hojeIso) : null;
   // Fable r1 P3: a faixa mostra até 2 promoções; as demais viram "e mais N" (a legenda e cada dia mostram todas).
   const lista = promocoes?.lista ?? [];
   const promos = lista.slice(0, MAX_PROMOCOES_NO_AVISO).map((p) => `Promoção ${descricaoPromocao(p)}.`);
   const resto = lista.length - MAX_PROMOCOES_NO_AVISO;
   if (resto > 0) promos.push(resto === 1 ? "E mais 1 promoção." : `E mais ${resto} promoções.`);
-  const frases = [...(dia ? [dia] : []), ...promos];
+  const doPix = pix ? [`Pague à vista no Pix e ganhe ${dia || promos.length ? "mais " : ""}${textoPercentual(pix.percentual)}%${dia || promos.length ? "" : " de desconto"}.`] : [];
+  const frases = [...(dia ? [dia] : []), ...promos, ...doPix];
   return frases.length ? frases.join(" ") : null;
 }
 
 /** Nomes das promoções que aparecem em alguma data (para a legenda "Com promoção: Natal Kids"). */
-export function promocoesNaLegenda(descontos: readonly (DescontoDoDia | null)[]): string[] {
+export function promocoesNaLegenda(descontos: readonly (Pick<DescontoDoDia, "promocao"> | null)[]): string[] {
   return [...new Set(descontos.map((d) => d?.promocao?.nome).filter((n): n is string => !!n))];
 }
