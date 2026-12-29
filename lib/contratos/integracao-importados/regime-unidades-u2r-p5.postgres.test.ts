@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { conectarDescartavel, encerrarDescartavel, semTransacaoExplicita } from '../../comercial/postgres-descartavel.ts';
+import { sqlPacoteExcluido } from '../../comercial/pacote-excluido.ts';
 import {
   ambienteAssinatura, carregar, cenario, cpfValido, ctxIntegracao, decisoes, dia, id, importacao, PARCIAL, poolNaTransacao, representante, validarAgora,
   type Cenario, type Evento,
@@ -574,7 +575,9 @@ test('U2r passo 5: importação de contrato no regime de várias unidades', { ti
           for (const [q, v] of diferentes) {
             const catalogo = /to_regclass\('public\.contrato_importacoes'\)/.test(v) && /kidmais139_em_regime\(uuid\)/.test(q);
             const unidades = /FROM (public\.)?estabelecimentos/.test(v) && /FROM public\.estabelecimentos/.test(q);
-            assert.ok(catalogo || unidades, `${cenarioInercia}, ${nome}: só a sondagem do catálogo e a leitura das unidades mudam de texto:\n${v}\n×\n${q}`);
+            // D-EX-1 (29/12/2026): as duas leituras de pacote deixam de fora o excluído, e nada mais nelas muda.
+            const excluido = ['p', 'pacotes'].some((alias) => q.replace(` AND NOT ${sqlPacoteExcluido(alias)}`, '') === v);
+            assert.ok(catalogo || unidades || excluido, `${cenarioInercia}, ${nome}: só a sondagem do catálogo, a leitura das unidades e a do pacote excluído mudam de texto:\n${v}\n×\n${q}`);
           }
           idas += atual.sql.length;
         }

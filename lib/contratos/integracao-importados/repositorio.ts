@@ -3,6 +3,7 @@ import type { DbExecutor } from '../../db/contracts.ts';
 import { buscarCategoriaHorarioAplicavel } from '../../comercial/repositories/comercial.repository.ts';
 import type { SnapshotHistorico } from '../../importacao-contrato/plano.ts';
 import { exigirTravaConfiguracao } from '../../agenda/trava-configuracao.ts';
+import { sqlPacoteExcluido } from "../../comercial/pacote-excluido.ts";
 
 /**
  * Persistência da integração de contratos importados (migration 061). Toda leitura filtra a empresa comprovada
@@ -108,7 +109,7 @@ export type PacoteReferencia = { id: string; codigo: string; nome: string; durac
 export async function pacotesDaEmpresa(tx: DbExecutor, empresaId: string): Promise<Array<PacoteReferencia & { ativo: boolean }>> {
   const r = await tx.query<{ id: string; codigo: string; nome: string; duracao_minutos: number | null; ativo: boolean }>(
     `SELECT p.id::text, p.codigo, p.nome, p.duracao_minutos, p.ativo FROM pacotes p
-      WHERE p.empresa_id = $1::uuid
+      WHERE p.empresa_id = $1::uuid AND NOT ${sqlPacoteExcluido("p")}
         AND EXISTS(SELECT 1 FROM precos_pacote pp JOIN tabelas_preco t ON t.id = pp.tabela_preco_id AND t.empresa_id = p.empresa_id WHERE pp.pacote_id = p.id)
       ORDER BY p.ativo DESC, p.ordem_exibicao, p.nome`,
     [empresaId],
@@ -118,7 +119,7 @@ export async function pacotesDaEmpresa(tx: DbExecutor, empresaId: string): Promi
 
 export async function pacoteDaEmpresa(tx: DbExecutor, empresaId: string, pacoteId: string): Promise<PacoteReferencia | null> {
   const r = await tx.query<{ id: string; codigo: string; nome: string; duracao_minutos: number | null }>(
-    `SELECT id::text, codigo, nome, duracao_minutos FROM pacotes WHERE id = $1::uuid AND empresa_id = $2::uuid FOR SHARE`,
+    `SELECT id::text, codigo, nome, duracao_minutos FROM pacotes WHERE id = $1::uuid AND empresa_id = $2::uuid AND NOT ${sqlPacoteExcluido("pacotes")} FOR SHARE`,
     [pacoteId, empresaId],
   );
   const l = r.rows[0];

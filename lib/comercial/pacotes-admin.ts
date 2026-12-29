@@ -3,6 +3,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import { randomUUID } from "node:crypto";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
 import { exigirVinculoNaEmpresa, sqlPacoteAdicionalMesmaEmpresa } from "./integridade-tenant.ts";
+import { sqlPacoteExcluido } from "./pacote-excluido.ts";
 import { filtroEmpresa } from "./tenant.ts";
 import { catalogoBuffetPorEmpresa } from "./catalogo-buffet-estrutura.ts";
 import { duracaoAceita } from "../disponibilidade/services/horario.utils.ts";
@@ -124,7 +125,7 @@ async function buscar(tx: DbExecutor, empresaId: string, id: string, travar = fa
             p.convidados_minimos, p.convidados_maximos, p.ativo, p.vigente,
             p.arquivado_em, p.revisao_anterior_id, (${usado}) AS utilizado
        FROM pacotes p
-      WHERE p.id = $1::uuid AND p.empresa_id = $2::uuid${travar ? " FOR UPDATE" : ""}`,
+      WHERE p.id = $1::uuid AND p.empresa_id = $2::uuid AND NOT ${sqlPacoteExcluido("p")}${travar ? " FOR UPDATE" : ""}`,
     [id, empresaId],
   );
   return result.rows[0] ? map(result.rows[0] as Record<string, unknown>) : null;
@@ -621,6 +622,8 @@ const TABELAS_DO_PROPRIO_PACOTE = new Set([
   "regras_desconto_pacote",
   "precos_pacote",
   "tabela_preco_escopos",
+  "pacote_itens_especificos",
+  "pacote_saloes",
 ]);
 
 /**
@@ -661,6 +664,8 @@ export async function propostasInstaladas(tx: DbExecutor) {
 
 const MENSAGEM_PROPOSTA_PACOTE ="Este pacote está numa proposta de fechamento negociado já publicada. A proposta guarda o pacote e o preço que mostrou ao cliente, então ele não pode ser apagado.";
 
+const MENSAGEM_PRECO_EM_USO = "O preço deste pacote já foi usado em uma festa ou contrato. Ele não pode ser excluído, mas continua arquivado e não aparece para os clientes.";
+
 const MENSAGEM_REGRA_EQUIPE_EM_VIGOR = "A regra de equipe em uso está neste pacote, e outra revisão dele guarda uma regra diferente. Apagar trocaria a equipe sugerida das festas, então ele continua guardado.";
 
 function mensagemDeUso(tabela: string) {
@@ -671,7 +676,7 @@ function mensagemDeUso(tabela: string) {
   }
   if (tabela === "pacotes") return "Existe uma revisão ligada a este pacote. Ele continua guardado.";
   if (tabela.includes("preco") || tabela.includes("escopo")) {
-    return "Este pacote já tem preço protegido de festas e contratos. Ele não pode ser apagado.";
+    return MENSAGEM_PRECO_EM_USO;
   }
   return "Este pacote ainda está ligado a outros registros. Ele não pode ser apagado.";
 }
@@ -900,9 +905,35 @@ export async function definirItensEspecificosPacoteAdmin(tx: DbExecutor, id: str
 }
 
 /**
- * Apaga só pacote arquivado sem dependência.
- * Pacote já usado fica bloqueado. Uma purga futura desse histórico exige migration com Human Gate;
- * esta função não apaga fechamento, snapshot, contrato, festa nem preço publicado.
+ * O que é só configuração do pacote. Sai nas duas formas de exclusão: um pacote fora de vista não pode continuar prendendo
+ * item do buffet, adicional ou salão. Preço e escopo só saem de tabela ainda não publicada.
+ */
+async function apagarConfiguracaoDoPacote(tx: DbExecutor, id: string, vinculos: VinculoPacote[]) {
+  await tx.query(
+    `DELETE FROM tabela_preco_escopo_faixas f
+      USING tabela_preco_escopos e, tabelas_preco t
+      WHERE f.escopo_id = e.id
+        AND e.pacote_id = $1::uuid
+        AND t.id = e.tabela_preco_id AND t.publicada_em IS NULL`,
+    [id],
+  );
+  await tx.query(`DELETE FROM tabela_preco_escopos e USING tabelas_preco t WHERE e.pacote_id = $1::uuid AND t.id = e.tabela_preco_id AND t.publicada_em IS NULL`, [id]);
+  await tx.query(`DELETE FROM precos_pacote pp USING tabelas_preco t WHERE pp.pacote_id = $1::uuid AND t.id = pp.tabela_preco_id AND t.publicada_em IS NULL`, [id]);
+  await tx.query(`DELETE FROM pacote_buffet_itens WHERE pacote_id = $1::uuid`, [id]);
+  await tx.query(`DELETE FROM pacote_buffet_categorias WHERE pacote_id = $1::uuid`, [id]);
+  await tx.query(`DELETE FROM pacote_adicionais WHERE pacote_id = $1::uuid`, [id]);
+  await tx.query(`DELETE FROM regras_disponibilidade_pacote WHERE pacote_id = $1::uuid`, [id]);
+  await tx.query(`DELETE FROM regras_desconto_pacote WHERE pacote_id = $1::uuid`, [id]);
+  // Tolerantes a schema (050 e 093): só se a tabela existe, pelo catálogo já lido.
+  const existe = (tabela: string) => vinculos.some((v) => v.tabela === tabela);
+  if (existe("pacote_itens_especificos")) await tx.query(`DELETE FROM pacote_itens_especificos WHERE pacote_id = $1::uuid`, [id]);
+  if (existe("pacote_saloes")) await tx.query(`DELETE FROM pacote_saloes WHERE pacote_id = $1::uuid`, [id]);
+}
+
+/**
+ * Exclui pacote arquivado que nunca foi usado em festa, contrato ou proposta (D-EX-1). Sem preço publicado, a linha é apagada.
+ * Com preço publicado, que o banco protege, o preço e a linha ficam guardados e o pacote some das telas (`sqlPacoteExcluido`).
+ * Pacote usado continua bloqueado: esta função não apaga fechamento, snapshot, contrato, festa nem preço publicado.
  */
 export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ctx: Contexto) {
   const atual = await buscar(tx, ctx.empresaId, id, true);
@@ -931,14 +962,13 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
     );
     if (Number(contagem.rows[0]?.n ?? 0) > 0) recusar("EM_USO", mensagemDeUso(tabela), 409);
   }
-  const precoProtegido = await tx.query(
+  const precoEmUso = await tx.query(
     `SELECT 1
        FROM precos_pacote pp
        JOIN tabelas_preco t ON t.id = pp.tabela_preco_id
       WHERE pp.pacote_id = $1::uuid
         AND (
-          t.publicada_em IS NOT NULL
-          OR t.empresa_id IS DISTINCT FROM $2::uuid
+          t.empresa_id IS DISTINCT FROM $2::uuid
           OR EXISTS (SELECT 1 FROM fechamentos f WHERE f.preco_pacote_id = pp.id)
           OR EXISTS (SELECT 1 FROM fechamento_pacote_snapshots s WHERE s.preco_pacote_id = pp.id)
           OR EXISTS (SELECT 1 FROM fechamento_revisoes r WHERE r.preco_pacote_id = pp.id)
@@ -946,9 +976,7 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
       LIMIT 1`,
     [id, ctx.empresaId],
   );
-  if (precoProtegido.rows[0]) {
-    recusar("EM_USO", "Este pacote já tem preço protegido de festas e contratos. Ele não pode ser apagado.", 409);
-  }
+  if (precoEmUso.rows[0]) recusar("EM_USO", MENSAGEM_PRECO_EM_USO, 409);
   // 151 (tolerante a schema): linha de preço usada como referência de proposta publicada.
   if (await propostasInstaladas(tx)) {
     const precoEmProposta = await tx.query(
@@ -961,17 +989,26 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
     );
     if (precoEmProposta.rows[0]) recusar("EM_USO", MENSAGEM_PROPOSTA_PACOTE, 409);
   }
-  const escopoPublicado = await tx.query(
-    `SELECT 1
-       FROM tabela_preco_escopos e
-       JOIN tabelas_preco t ON t.id = e.tabela_preco_id
-      WHERE e.pacote_id = $1::uuid
-        AND t.publicada_em IS NOT NULL
+  // D-EX-1: preço que já entrou numa tabela publicada não impede mais a exclusão. Ele fica guardado, e o pacote sai de vista.
+  const publicado = await tx.query(
+    `SELECT 1 FROM tabelas_preco t
+      WHERE t.publicada_em IS NOT NULL
+        AND (EXISTS (SELECT 1 FROM precos_pacote pp WHERE pp.tabela_preco_id = t.id AND pp.pacote_id = $1::uuid)
+          OR EXISTS (SELECT 1 FROM tabela_preco_escopos e WHERE e.tabela_preco_id = t.id AND e.pacote_id = $1::uuid))
       LIMIT 1`,
     [id],
   );
-  if (escopoPublicado.rows[0]) {
-    recusar("EM_USO", "Este pacote já entrou numa tabela de preços protegida. Ele não pode ser apagado.", 409);
+  if (publicado.rows[0]) {
+    await registrarMutacao(tx, ctx, "PACOTE_EXCLUIDO", id, atual, { precoPublicadoGuardado: true }, ctx.motivo ?? "PACOTE_EXCLUIDO");
+    await apagarConfiguracaoDoPacote(tx, id, vinculos.rows);
+    // A regra de equipe fica com a linha: a família de revisões não muda, então nenhuma festa troca de regra.
+    const escondido = await tx.query(
+      `UPDATE pacotes SET ativo = false, vigente = false, arquivado_em = NULL
+        WHERE id = $1::uuid AND empresa_id = $2::uuid AND arquivado_em IS NOT NULL`,
+      [id, ctx.empresaId],
+    );
+    if (escondido.rowCount !== 1) recusar("CONFLITO", "O pacote não foi excluído.", 409);
+    return { id };
   }
   const regraEquipe = await estadoRegraEquipe(tx, vinculos.rows);
   // M02-F1c.4 r2 (P2-3 do Astra): decidido antes da auditoria e de qualquer remoção.
@@ -980,20 +1017,7 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
     : "SEM_EFEITO";
   if (efeitoRegra === "TROCARIA") recusar("EM_USO", MENSAGEM_REGRA_EQUIPE_EM_VIGOR, 409);
   await registrarMutacao(tx, ctx, "PACOTE_EXCLUIDO", id, atual, null, ctx.motivo ?? "PACOTE_EXCLUIDO");
-  await tx.query(
-    `DELETE FROM tabela_preco_escopo_faixas f
-      USING tabela_preco_escopos e
-      WHERE f.escopo_id = e.id
-        AND e.pacote_id = $1::uuid`,
-    [id],
-  );
-  await tx.query(`DELETE FROM tabela_preco_escopos WHERE pacote_id = $1::uuid`, [id]);
-  await tx.query(`DELETE FROM precos_pacote WHERE pacote_id = $1::uuid`, [id]);
-  await tx.query(`DELETE FROM pacote_buffet_itens WHERE pacote_id = $1::uuid`, [id]);
-  await tx.query(`DELETE FROM pacote_buffet_categorias WHERE pacote_id = $1::uuid`, [id]);
-  await tx.query(`DELETE FROM pacote_adicionais WHERE pacote_id = $1::uuid`, [id]);
-  await tx.query(`DELETE FROM regras_disponibilidade_pacote WHERE pacote_id = $1::uuid`, [id]);
-  await tx.query(`DELETE FROM regras_desconto_pacote WHERE pacote_id = $1::uuid`, [id]);
+  await apagarConfiguracaoDoPacote(tx, id, vinculos.rows);
   if (regraEquipe === "COMPLETA") {
     // M02-F1c.4: a regra é do pacote e vale para todas as revisões. Apagar a última revisão (sem uso) não pode levar a regra das
     // festas contratadas nas anteriores: ela passa para a revisão anterior, que continua guardada, com o mesmo id e a mesma
