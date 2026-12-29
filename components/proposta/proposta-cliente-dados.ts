@@ -195,3 +195,41 @@ export function acompanharAbertura(empresa: string, j: JanelaComEventos, novoId:
 export function esquecerAbertura(empresa: string, j: JanelaDaAba) {
   esquecerTodas(empresa, j);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Orçamento com 2 ou 3 opções (186)
+
+type ItensDaOpcao = {
+  pacoteComposicao: { inclusos: Array<{ nome: string }>; itensEspecificos: Array<{ nome: string }>; buffet: Array<{ nome: string; escolhasMax: number }> };
+  adicionais: Array<{ nome: string }>;
+};
+
+/** Itens do pacote congelado de uma opção, em texto; o cardápio leva a quantidade de escolhas, que também muda entre pacotes. */
+function itensDoPacote(o: ItensDaOpcao) {
+  const c = o.pacoteComposicao;
+  return [...new Set([
+    ...[...c.inclusos, ...c.itensEspecificos].map((i) => i.nome.trim()),
+    ...c.buffet.map((b) => `${b.nome.trim()} (${b.escolhasMax === 1 ? "1 escolha" : `até ${b.escolhasMax} escolhas`})`),
+  ])];
+}
+
+/**
+ * O que muda entre as opções, tirado do pacote congelado de cada uma (nada é digitado pelo buffet): `comuns` = em todas; `aMais[i]` = só
+ * o que a opção i tem além disso; `linhas` = item por item. Adicional contratado conta como "tem" na comparação: o mesmo item pago
+ * numa opção e incluído no pacote de outra não aparece como falta.
+ */
+export function compararOpcoes(opcoes: ItensDaOpcao[]) {
+  const pacotes = opcoes.map(itensDoPacote);
+  const completos = opcoes.map((o, i) => new Set([...pacotes[i], ...o.adicionais.map((a) => a.nome.trim())]));
+  const comuns = (pacotes[0] ?? []).filter((item) => pacotes.every((p) => p.includes(item)));
+  return {
+    comuns,
+    aMais: pacotes.map((p) => p.filter((item) => !comuns.includes(item))),
+    linhas: [...new Set(completos.flatMap((c) => [...c]))].map((item) => ({ item, tem: completos.map((c) => c.has(item)) })).filter((l) => l.tem.includes(false)),
+  };
+}
+
+/** Opção em foco: a que a família marcou, se ainda existe na proposta aberta; senão, a recomendada. */
+export function opcaoEmFoco<T extends { versaoId: string; recomendada: boolean }>(opcoes: T[], marcada: string | null): T {
+  return opcoes.find((o) => o.versaoId === marcada) ?? opcoes.find((o) => o.recomendada) ?? opcoes[0];
+}
