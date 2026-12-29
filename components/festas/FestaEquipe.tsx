@@ -131,6 +131,8 @@ export const MSG_SEM_COPIAR = 'Não foi possível copiar: selecione o texto acim
 export const MSG_AGUARDE_RECARGA = 'Aguarde a equipe recarregar.';
 /** P3 (g) do teste de 28/12: o aviso verde chega antes da releitura (3 a 5 s em staging); até ela voltar, o aviso diz que os números vão mudar. */
 export const MSG_ATUALIZANDO = 'Atualizando a equipe…';
+/** O comando deu certo, mas a releitura falhou: o aviso verde fica e este erro diz que a lista é a de antes. */
+export const MSG_SALVO_SEM_RECARGA = 'O comando foi salvo, mas não foi possível recarregar a equipe: a tela ainda mostra os dados de antes. Toque em Recarregar a equipe.';
 const hora = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : '');
 const diaBr = (data: string | null | undefined) => (data ? data.slice(0, 10).split('-').reverse().join('/') : 'sem data');
 const turnoTexto = (ini: string, fim: string) => `${diaBr(ini)} ${hora(ini)} – ${ini.slice(0, 10) === fim.slice(0, 10) ? '' : diaBr(fim) + ' '}${hora(fim)}`;
@@ -293,6 +295,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const tentarRef = useRef<HTMLButtonElement | null>(null);
   const alertasRef = useRef<HTMLDivElement | null>(null);
   const avisoRef = useRef<HTMLParagraphElement | null>(null);
+  /** Último aviso já tratado pela rolagem: o aviso só rola quando é novo, não quando um erro some com ele ainda na tela. */
+  const avisoVisto = useRef('');
   const mensagemRef = useRef<HTMLDivElement | null>(null);
   const linkMostrado = useRef('');
   const faseAnterior = useRef<EstadoEnvio['fase']>('LIVRE');
@@ -356,7 +360,13 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const temAlerta = !!erro || estado.fase === 'AVISOS' || estado.fase === 'INCERTO' || (!!nota && !!alvoAberto);
   useEffect(() => { if (temAlerta) trazerParaVista(alertasRef.current); }, [temAlerta, erro, nota, estado.fase]);
   // Aviso verde: depois da recarga, quando a tela já assentou (e depois de o foco voltar ao botão que abriu o formulário).
-  useEffect(() => { if (aviso && !recarregando) trazerParaVista(avisoRef.current); }, [aviso, recarregando]);
+  // Com erro na tela (por exemplo, a releitura falhou), o alerta ganha a rolagem: o aviso não o tira da vista.
+  useEffect(() => {
+    const chave = aviso && !recarregando ? aviso : '';
+    if (chave === avisoVisto.current) return;
+    avisoVisto.current = chave;
+    if (chave && !erro) trazerParaVista(avisoRef.current);
+  }, [aviso, recarregando, erro]);
   // Mensagem pronta: uma vez por link novo, quando o bloco já existe no cartão da vaga.
   useEffect(() => {
     if (!linkNovo || recarregando || linkMostrado.current === marcaDoTexto(linkNovo.segredo) || !mensagemRef.current) return;
@@ -479,7 +489,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       else if (d && (d as { repetido?: unknown }).repetido === true && typeof d.ofertaId === 'string' && (e.corpo.acao === 'criar_oferta' || e.corpo.acao === 'gerar_link'))
         setAviso(e.corpo.acao === 'gerar_link' ? MSG_REPETIDO_LINK_TROCADO : MSG_REPETIDO_SEM_LINK);
       setRecarregando(true);
-      try { await carregar(); } finally { setRecarregando(false); setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n)); }
+      // O comando deu certo, mas a releitura pode falhar (rede): o aviso verde fica, e o erro diz que a lista é a de antes e oferece "Recarregar a equipe".
+      try { await carregar(); } catch { setErro(MSG_SALVO_SEM_RECARGA); setTelaAntiga(true); } finally { setRecarregando(false); setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n)); }
       return;
     }
     // Tela A: o comando foi recusado no meio da chamada. Para aqui; o formulário fica aberto com o erro e, ao salvar de novo, continua de onde parou.
@@ -522,7 +533,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
    * que não falta mais nada). Nada do que foi escolhido antes é reenviado sozinho.
    */
   async function recarregarTela() {
-    const naSugestao = form?.tipo === 'sugestao';
+    const naSugestao = form?.tipo === 'sugestao', avisoAntes = aviso;
     sujo.current = false;
     if (!abrir(null)) return;
     setRecarregando(true);
@@ -530,6 +541,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     try { await carregar(); leu = true; } catch { leu = false; } finally { setRecarregando(false); }
     // Rodada 2 (P3-1): a recarga falhou de novo; a tela continua antiga e o botão de recarregar continua à mão.
     if (!leu) { setErro(MSG_SEM_RECARGA); setTelaAntiga(true); return; }
+    // Recarregou: o aviso verde antigo sai (se falhar, ele fica, porque confirma o que foi salvo); um aviso que a própria recarga pôs (link trocado em outra aba) fica.
+    setAviso(a => (a === avisoAntes ? '' : a));
     if (naSugestao) abrir({ tipo: 'sugestao' });
   }
 

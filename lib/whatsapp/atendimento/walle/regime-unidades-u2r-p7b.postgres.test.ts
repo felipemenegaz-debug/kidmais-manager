@@ -464,6 +464,7 @@ test('U2r 7b V4: worker real no regime grava só a passagem, mantém o interesse
       enviar: async (contato: string, conteudo: ConteudoSaida) => { envios.push({ contato, conteudo }); return cod('gs-'); },
       wallE: porta, direitoModelo: async () => true,
       baixarAudio: async () => AUDIO,
+      direitoAudio: async () => true,
       transcrever: async () => { chamadas.transcrever++; return { ok: true, texto: textoAudio }; },
     } as unknown as DependenciasWorker;
     const rodar = async (at: typeof atA) => { for (let i = 0; i < 3; i++) await at.worker.processarLote(deps, { maxTarefas: 10 }); };
