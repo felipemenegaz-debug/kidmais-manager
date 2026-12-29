@@ -57,7 +57,7 @@ export function DescontosDoDia({ data, configuracaoId, horarioNome, pacoteId, pa
         ? <p className={styles.helpText}>Sem desconto neste pacote.</p>
         : <dl>{itens.map((l) => <div key={l.rotulo} className={l.total ? styles.descontosTotal : undefined}><dt>{l.rotulo}</dt><dd>{l.valor}</dd></div>)}</dl>}
       {pixDepois && <p className={styles.helpText}>O desconto do Pix é calculado sobre o valor que já tem os outros descontos.</p>}
-      {limitado && <p className={styles.helpText}>Os descontos somados no pacote chegam no máximo a 50%. O que passaria disso não entra.</p>}
+      {limitado && <p className={styles.helpText}>{total(atual.pontos) > 50 ? "O Pix não soma: o desconto deste pacote já passa de 50%." : "Os descontos somados no pacote chegam no máximo a 50%. O que passaria disso não entra."}</p>}
       {atual.partes.data > 0 && promocao && <p className={styles.helpText}>A promoção {promocao.nome} não soma com o desconto colocado nesta data.</p>}
       {outros.length > 0 && <>
         <h4>Outros pacotes neste horário</h4>

@@ -2,6 +2,8 @@ import type { DbExecutor } from "../db/contracts.ts";
 import type { DisponibilidadeDataPublica, HorarioCandidatoPublico } from "../disponibilidade/services/models.ts";
 import { PACOTES_CONTRATAVEIS_V1, codigoDaOfertaDaDona } from "./pacotes-v1.ts";
 import { regrasPublicasDoPacote } from "./disponibilidade-pacote-publica.ts";
+import type { SaloesPorConvidados } from "../disponibilidade/services/availability.service.ts";
+import { CONVIDADOS_CONSULTA_MAXIMO } from "../fechamentos/convidados-consulta.ts";
 import { motivoPacoteNoPeriodo, type OfertaPeriodo } from "./venda-periodo.ts";
 
 import { descontoSobreBase, ehDescontoDeData, PADRAO_CODIGO_DESCONTO_DATA } from "./descontos-dia.ts";
@@ -202,16 +204,57 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
 export type VendaDoDia = { data: string; periodos: { configuracaoId: string; status: string; motivoComercial?: string; horarios: { status: string; pacotesVendaveis?: string[] }[] }[] };
 
 /**
- * Venda ao cliente em cada dia, para a Agenda do painel (28/12/2026). O painel não tem número de convidados: usa 1, que
- * a oferta trata como "a partir do mínimo de cada pacote", então entram todos os pacotes que algum cliente veria à venda.
+ * Quantidades em que o preço de algum pacote COMEÇA a existir depois do mínimo dele (tabela com buraco ou que inicia mais
+ * alto). Com o preço cobrindo desde o mínimo, o caso normal, a lista é vazia.
  */
-export async function vendaDosDias(db: DbExecutor, empresa: string, dona: boolean, dias: DisponibilidadeDataPublica[], saloesLivres: ReadonlyMap<HorarioCandidatoPublico, string[]>): Promise<VendaDoDia[]> {
+async function iniciosDePreco(db: DbExecutor, empresa: string, inicio: string, fim: string): Promise<number[]> {
+  const { rows } = await db.query<{ quantidade: number }>(`
+    WITH precos AS (
+      SELECT pp.pacote_id, pp.tabela_preco_id, pp.categoria_horario, pp.tipo_calculo = 'PONTO' AS ponto, pp.convidados_min, pp.convidados_max,
+             COALESCE(p.convidados_minimos, 1) AS minimo,
+             min(pp.convidados_min) OVER (PARTITION BY pp.pacote_id, pp.tabela_preco_id, pp.categoria_horario, pp.tipo_calculo) AS primeiro
+        FROM precos_pacote pp
+        JOIN pacotes p ON p.id = pp.pacote_id AND p.empresa_id = $1::uuid AND p.ativo AND p.vigente AND p.arquivado_em IS NULL
+        JOIN tabelas_preco t ON t.id = pp.tabela_preco_id AND t.empresa_id = p.empresa_id AND t.publicada_em IS NOT NULL AND t.substituida_em IS NULL
+         AND t.vigencia_inicio <= $3::date AND (t.vigencia_fim IS NULL OR t.vigencia_fim >= $2::date)
+       WHERE pp.ativo
+    )
+    SELECT DISTINCT a.convidados_min::int AS quantidade FROM precos a
+     WHERE a.convidados_min > a.minimo
+       AND CASE WHEN a.ponto THEN a.convidados_min = a.primeiro ELSE NOT EXISTS (
+         SELECT 1 FROM precos b WHERE NOT b.ponto AND b.pacote_id = a.pacote_id AND b.tabela_preco_id = a.tabela_preco_id
+           AND b.categoria_horario = a.categoria_horario AND b.convidados_min < a.convidados_min
+           AND (b.convidados_max IS NULL OR b.convidados_max >= a.convidados_min - 1)) END`, [empresa, inicio, fim]);
+  return rows.map((r) => Number(r.quantidade));
+}
+
+/**
+ * Venda ao cliente em cada dia, para a Agenda do painel (28/12/2026): tudo o que ALGUM cliente veria à venda. O painel não
+ * tem número de convidados e a venda só começa em poucos deles: 1 (a oferta cobra a partir do mínimo de cada pacote), o
+ * mínimo de cada salão e onde um preço começa. Para cada um roda a mesma oferta do cliente, e o resultado é a união.
+ */
+export async function vendaDosDias(db: DbExecutor, empresa: string, dona: boolean, dias: DisponibilidadeDataPublica[], saloes: SaloesPorConvidados): Promise<VendaDoDia[]> {
   if (!dias.length) return [];
-  const ofertas = await ofertasDoIntervalo(db, empresa, dona, dias[0]!.data, dias[dias.length - 1]!.data, 1, saloesLivres.size > 0);
-  return dias.map((dia) => ({ data: dia.data, periodos: aplicarOferta(dia, ofertas, dona, 1, saloesLivres).periodos.map((p) => ({
-    configuracaoId: p.configuracaoId, status: p.status, ...(p.motivoComercial ? { motivoComercial: p.motivoComercial } : {}),
-    horarios: p.horarios.map((h) => ({ status: h.status, ...(h.pacotesVendaveis ? { pacotesVendaveis: h.pacotesVendaveis } : {}) })),
-  })) }));
+  const inicio = dias[0]!.data, fim = dias[dias.length - 1]!.data;
+  const quantidades = [...new Set([1, ...saloes.minimos, ...await iniciosDePreco(db, empresa, inicio, fim)])].filter((n) => n >= 1 && n <= CONVIDADOS_CONSULTA_MAXIMO);
+  const porQuantidade: DisponibilidadeDataPublica[][] = [];
+  for (const n of quantidades) {
+    const livres = new Map([...saloes.livres].map(([horario, para]) => [horario, para(n)] as const));
+    const ofertas = await ofertasDoIntervalo(db, empresa, dona, inicio, fim, n, livres.size > 0);
+    porQuantidade.push(dias.map((dia) => aplicarOferta(dia, ofertas, dona, n, livres)));
+  }
+  return dias.map((dia, d) => ({ data: dia.data, periodos: dia.periodos.map((p, i) => {
+    const versoes = porQuantidade.map((lista) => lista[d]!.periodos[i]!);
+    const aVenda = versoes.some((v) => v.status === "DISPONIVEL");
+    const motivo = aVenda ? undefined : versoes[0]!.motivoComercial;
+    return {
+      configuracaoId: p.configuracaoId, status: aVenda ? "DISPONIVEL" : "INDISPONIVEL", ...(motivo ? { motivoComercial: motivo } : {}),
+      horarios: p.horarios.map((_h, k) => {
+        const pacotes = [...new Set(versoes.flatMap((v) => v.horarios[k]!.pacotesVendaveis ?? []))];
+        return { status: versoes.some((v) => v.horarios[k]!.status === "DISPONIVEL") ? "DISPONIVEL" : "INDISPONIVEL", pacotesVendaveis: pacotes };
+      }),
+    };
+  }) }));
 }
 
 export function aplicarOferta(dia: DisponibilidadeDataPublica, ofertas: OfertaPeriodo[], kidmais: boolean, n: number, saloesLivres?: ReadonlyMap<HorarioCandidatoPublico, string[]>): DisponibilidadeDataPublica {
