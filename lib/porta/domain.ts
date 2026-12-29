@@ -1,4 +1,5 @@
 import { instanteSaoPaulo, janelaDaFesta, refDoSnapshot } from '../equipe/domain.ts';
+import type { SituacaoPorta } from '../convites/lista-porta.ts';
 
 /**
  * Porta da festa (187, F1a): regras puras da chegada. Plano: vault "Porta da festa plano e telas 20261229".
@@ -90,10 +91,10 @@ export function situacaoDaPorta(janela: JanelaPorta | null, instante: Date): Sit
 }
 
 export type ChegadaDoItem = { chave: string | null; aparelho: string; adultos: number; criancas: number };
-/** Família marcada em mais de um aparelho acima do confirmado: não é corrigida sozinha, fica para a Gestão conferir. */
-export function repetidas(itens: readonly { chave: string; adultos: number; criancas: number }[], chegadas: readonly ChegadaDoItem[]): string[] {
+/** Família marcada em mais de um aparelho acima do confirmado: não é corrigida sozinha, fica para a Gestão conferir. Sem resposta, o item traz os previstos, que não são confirmação: vale zero. */
+export function repetidas(itens: readonly { chave: string; situacao: SituacaoPorta; adultos: number; criancas: number }[], chegadas: readonly ChegadaDoItem[]): string[] {
   return itens.filter(i => {
     const dela = chegadas.filter(c => c.chave === i.chave);
-    return new Set(dela.map(c => c.aparelho)).size > 1 && dela.reduce((n, c) => n + c.adultos + c.criancas, 0) > i.adultos + i.criancas;
+    return new Set(dela.map(c => c.aparelho)).size > 1 && dela.reduce((n, c) => n + c.adultos + c.criancas, 0) > (i.situacao === 'CONFIRMADA' ? i.adultos + i.criancas : 0);
   }).map(i => i.chave);
 }

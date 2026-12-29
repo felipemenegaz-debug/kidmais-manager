@@ -54,17 +54,20 @@ test('horário: 2 h antes a 3 h depois, passando da meia-noite; sem horário val
 });
 
 test('repetida: só com dois aparelhos E acima do confirmado', () => {
-  const itens = [{ chave: 'f:1', adultos: 2, criancas: 1 }], x = (aparelho: string, adultos: number, criancas = 0) => ({ chave: 'f:1', aparelho, adultos, criancas });
+  const itens = [{ chave: 'f:1', situacao: 'CONFIRMADA' as const, adultos: 2, criancas: 1 }], x = (aparelho: string, adultos: number, criancas = 0) => ({ chave: 'f:1', aparelho, adultos, criancas });
   assert.deepEqual(repetidas(itens, [x('a', 2, 1), x('b', 2, 1)]), ['f:1']);
   assert.deepEqual(repetidas(itens, [x('a', 2), x('b', 0, 1)]), []);
   assert.deepEqual(repetidas(itens, [x('a', 2, 1), x('a', 2, 1)]), []);
+  const semResposta = [{ chave: 'f:1', situacao: 'SEM_RESPOSTA' as const, adultos: 4, criancas: 0 }];
+  assert.deepEqual(repetidas(semResposta, [x('a', 1), x('b', 1)]), ['f:1'], 'previsto não é confirmado');
+  assert.deepEqual(repetidas(semResposta, [x('a', 1), x('a', 1)]), []);
 });
 
 test('entrada: recusa ninguém, isenção maior que a chegada, campo a mais e regra incoerente', () => {
   const id = '6f1c1c0e-6c0a-4a55-9a53-0a6d0a0f0a01', base = { acao: 'marcar', tipo: 'FAMILIA', familiaId: id, id, aparelho: id, haSegundos: 0, adultos: 2, criancas: 1, criancasGratis: 1, babas: 0 };
   const ok = (v: unknown) => comandoPortaSchema.safeParse(v).success;
   assert.ok(ok(base));
-  for (const troca of [{ adultos: 0, criancas: 0, criancasGratis: 0 }, { criancasGratis: 2 }, { babas: 3 }, { adultos: 51 }, { adultos: 1.5 }, { haSegundos: 172801 }, { haSegundos: -1 }, { nome: 'Ana' }, { marcadoEm: '2026-01-01' }, { tipo: 'DESFAZER' }])
+  for (const troca of [{ adultos: 0, criancas: 0, criancasGratis: 0 }, { criancasGratis: 2 }, { babas: 3 }, { adultos: 51 }, { adultos: 1.5 }, { haSegundos: 1.5 }, { haSegundos: -1 }, { nome: 'Ana' }, { marcadoEm: '2026-01-01' }, { tipo: 'DESFAZER' }])
     assert.ok(!ok({ ...base, ...troca }), JSON.stringify(troca));
   const r = { ...REGRA_SUGERIDA, revisao: 0 };
   assert.ok(salvarRegraSchema.safeParse(r).success);

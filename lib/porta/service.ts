@@ -9,7 +9,7 @@ import { flagLigada, type Ambiente } from '../config/ler.ts';
 import { validarAmbienteFesta } from '../festas/ambiente';
 import type { Familia } from '../convites/familias-domain';
 import { montarListaPorta, type RespostaLida } from '../convites/lista-porta';
-import { contar, contratadosDoSnapshot, DESFAZER_SEM_MOTIVO_S, janelaDaPorta, REGRA_SUGERIDA, repetidas, situacaoDaPorta, type LimiteTipo, type Marcacao, type Regra } from './domain';
+import { ATRASO_MAXIMO_S, contar, contratadosDoSnapshot, DESFAZER_SEM_MOTIVO_S, janelaDaPorta, REGRA_SUGERIDA, repetidas, situacaoDaPorta, type LimiteTipo, type Marcacao, type Regra } from './domain';
 import { comandoPortaSchema, salvarRegraSchema, type ComandoPorta } from './schema';
 
 /**
@@ -31,10 +31,10 @@ const MSG_ID_USADO = 'Esta marcação já foi usada com outros dados. Atualize a
 
 /**
  * Recusa com código estável, para a fila do aparelho (F1b) decidir sem ler o texto: REGRA_PENDENTE se resolve depois e merece nova
- * tentativa; PORTA_FECHADA, MARCACAO_JA_USADA e JA_DESFEITA não mudam com outra tentativa.
+ * tentativa; PORTA_FECHADA, ENVIO_VENCIDO, MARCACAO_JA_USADA e JA_DESFEITA não mudam com outra tentativa.
  */
 export class PortaError extends Error {
-  constructor(message: string, readonly code: 'INDISPONIVEL' | 'SEM_PERMISSAO' | 'ACESSO_COMERCIAL' | 'FESTA_NAO_ENCONTRADA' | 'CONVIDADO_NAO_ENCONTRADO' | 'CHEGADA_NAO_ENCONTRADA' | 'LIMITE_ATINGIDO' | 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'PORTA_FECHADA' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
+  constructor(message: string, readonly code: 'INDISPONIVEL' | 'SEM_PERMISSAO' | 'ACESSO_COMERCIAL' | 'FESTA_NAO_ENCONTRADA' | 'CONVIDADO_NAO_ENCONTRADO' | 'CHEGADA_NAO_ENCONTRADA' | 'LIMITE_ATINGIDO' | 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'PORTA_FECHADA' | 'ENVIO_VENCIDO' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
 }
 function exigirPorta(condicao: unknown, code: PortaError['code'], mensagem: string, status = 409): asserts condicao { if (!condicao) throw new PortaError(mensagem, code, status); }
 
@@ -241,6 +241,7 @@ async function registrar(festaId: string, i: Marcar, ctx: Contexto) {
     const anterior = (await tx.query<{ festa_id: string; pedido_hash: string }>('SELECT festa_id, pedido_hash FROM festa_chegadas WHERE id=$1::uuid AND empresa_id=$2::uuid', [i.id, empresaId])).rows[0];
     if (anterior) { exigirPorta(anterior.festa_id === festaId && anterior.pedido_hash === hash, 'MARCACAO_JA_USADA', MSG_ID_USADO); return responder(true); }
 
+    exigirPorta(i.haSegundos <= ATRASO_MAXIMO_S, 'ENVIO_VENCIDO', 'Esta marcação ficou mais de 48 horas sem ser enviada e não vale mais.');
     const marcadoEm = new Date(f.agora.getTime() - i.haSegundos * 1000), janela = janelaDaPorta(f.snapshot);
     // A chegada vale pela hora em que foi marcada (pode ter ficado na fila). O desfazer vale pela hora de agora, do servidor: a idade vem do
     // aparelho e não pode devolver à Equipe uma decisão que já é da Gestão.
@@ -256,8 +257,8 @@ async function registrar(festaId: string, i: Marcar, ctx: Contexto) {
         FROM festa_chegadas c WHERE c.id=$1::uuid AND c.festa_id=$2::uuid`, [i.chegadaId, festaId])).rows[0];
       exigirPorta(alvo && alvo.tipo !== 'DESFAZER', 'CHEGADA_NAO_ENCONTRADA', 'Marcação não encontrada nesta festa.', 404);
       exigirPorta(!alvo.desfeita, 'JA_DESFEITA', 'Esta marcação já foi desfeita.');
-      // Nos dois sentidos: uma idade inventada (desfazer "antes" de marcar) não escapa do motivo.
-      const naHora = !acertoDaGestao && Math.abs(marcadoEm.getTime() - alvo.marcado_em.getTime()) <= DESFAZER_SEM_MOTIVO_S * 1000;
+      // Pela hora do servidor, não pela idade que o aparelho manda: o desfazer que chega depois do prazo leva motivo.
+      const naHora = !acertoDaGestao && f.agora.getTime() - alvo.marcado_em.getTime() <= DESFAZER_SEM_MOTIVO_S * 1000;
       exigirPorta(naHora || i.motivo, 'MOTIVO_OBRIGATORIO', 'Escolha o motivo para desfazer.', 400);
     } else if (regra.situacao !== 'CONFIRMADA') {
       exigirPorta(regra.situacao === 'AUTOMATICA', 'REGRA_PENDENTE', MSG_REGRA_PENDENTE);

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { ATRASO_MAXIMO_S } from './domain.ts';
 
 const uuid = z.string().uuid().transform(v => v.toLowerCase());
 const n = (max: number) => z.number().int().min(0).max(max);
@@ -19,8 +18,9 @@ export const salvarRegraSchema = z.object({ ...camposDaRegra, revisao: z.number(
 const envio = {
   /** Gerado no aparelho: repetir o envio não soma de novo. */
   id: uuid, aparelho: uuid,
-  /** Há quantos segundos foi marcado. O aparelho manda a idade, não a hora: relógio errado no tablet não estraga a contagem. */
-  haSegundos: n(ATRASO_MAXIMO_S),
+  /** Há quantos segundos foi marcado. O aparelho manda a idade, não a hora: relógio errado no tablet não estraga a contagem.
+   * Aqui só o formato: o prazo de 48 h é do serviço, depois de reconhecer o reenvio do que já foi gravado. */
+  haSegundos: z.number().int().min(0),
 };
 const quantidades = { adultos: n(50), criancas: n(50) };
 const convidados = { ...quantidades, criancasGratis: n(50), babas: n(50) };

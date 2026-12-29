@@ -259,13 +259,16 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
       await svc.comandarPorta(f1.festa, antiga, ctx(equipe));
       await recusa(svc.comandarPorta(f1.festa, desfazer(antiga.id as string), ctx(equipe)), 400, /motivo/, "sem motivo");
       await recusa(svc.comandarPorta(f1.festa, desfazer(antiga.id as string, { haSegundos: 1800 }), ctx(equipe)), 400, /motivo/, "idade inventada não escapa do motivo");
+      await recusa(svc.comandarPorta(f1.festa, desfazer(antiga.id as string, { haSegundos: 120 }), ctx(equipe)), 400, /motivo/, "idade igual à da chegada também não");
       const r = await Promise.allSettled([1, 2].map(() => svc.comandarPorta(f1.festa, desfazer(antiga.id as string, { motivo: "CONTEI_ERRADO" }), ctx(equipe))));
       assert.deepEqual(r.map((x) => x.status).sort(), ["fulfilled", "rejected"]);
       const d = (await db.query<{ id: string }>("SELECT id FROM festa_chegadas WHERE desfaz_id = $1::uuid", [antiga.id])).rows[0].id;
       await recusa(svc.comandarPorta(f1.festa, desfazer(d, { motivo: "CONTEI_ERRADO" }), ctx(equipe)), 404, /não encontrada/, "desfazer o desfazer");
       const nova = marcar({ tipo: "SEM_CONVITE" });
       await svc.comandarPorta(f1.festa, nova, ctx(equipe));
-      await svc.comandarPorta(f1.festa, desfazer(nova.id as string), ctx(equipe));
+      const volta = desfazer(nova.id as string);
+      await svc.comandarPorta(f1.festa, volta, ctx(equipe));
+      assert.equal((await svc.comandarPorta(f1.festa, { ...volta, haSegundos: 172801 }, ctx(equipe))).repetida, true, "reenvio do desfazer já gravado");
     });
 
     await t.test("aniversariante, pais e irmãos: entram na contagem e só pagam se a regra disser; mudar a regra recalcula", async () => {
@@ -322,6 +325,10 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
       const p = marcar({ tipo: "SEM_CONVITE", haSegundos: 5 * 3600 });
       assert.equal((await svc.comandarPorta(tarde.festa, p, ctx(equipe))).repetida, false);
       assert.equal((await svc.comandarPorta(tarde.festa, { ...p, haSegundos: 0 }, ctx(equipe))).repetida, true);
+      // Prazo de 48 h: o que já foi gravado continua reconhecido; envio novo vencido recebe código próprio e não grava.
+      assert.equal((await svc.comandarPorta(tarde.festa, { ...p, haSegundos: 172801 }, ctx(equipe))).repetida, true);
+      await assert.rejects(svc.comandarPorta(tarde.festa, marcar({ tipo: "SEM_CONVITE", haSegundos: 172801 }), ctx(equipe)), (e: { code?: string }) => e.code === "ENVIO_VENCIDO");
+      await assert.rejects(svc.comandarPorta(tarde.festa, marcar({ tipo: "SEM_CONVITE", haSegundos: Number.MAX_SAFE_INTEGER }), ctx(equipe)), (e: { code?: string }) => e.code === "ENVIO_VENCIDO");
       await recusa(svc.comandarPorta(tarde.festa, desfazer(p.id as string, { motivo: "MARCACAO_REPETIDA" }), ctx(equipe)), 409, /fechou/, "Equipe desfaz depois de fechar");
       // Hora do aparelho dentro da janela, mas a porta já fechou no servidor: a decisão é da Gestão, com motivo.
       await assert.rejects(svc.comandarPorta(tarde.festa, desfazer(p.id as string, { haSegundos: 5 * 3600 }), ctx(equipe)), (e: { code?: string }) => e.code === "PORTA_FECHADA");
