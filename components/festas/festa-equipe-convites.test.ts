@@ -488,6 +488,26 @@ test('usabilidade (item 5): o aviso verde de um comando da vaga nasce no cartão
   }, { funcao: 'Garçom', tarefas: '', data: '2027-06-05', horaInicio: '15:00', horaFim: '19:00', valor: '' });
 });
 
+test('P3 (g) de 28/12: depois de um comando, o aviso verde diz "Atualizando a equipe…" até a releitura voltar; o resumo fica ocupado', async () => {
+  await comJanela(async () => {
+    let lenta = false; let soltar = () => undefined as void;
+    const eq = () => (lenta ? new Promise(r => { soltar = () => { lenta = false; r(equipe); }; }) : equipe);
+    const m = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES })], eq);
+    await pronto(m);
+    lenta = true;
+    let a = await clicar(m, 'Remover Ana Souza');
+    const aviso = () => elementos(a).find(e => e.type === 'p' && e.props.role === 'status' && texto(e).startsWith('Reserva removida.'))!;
+    assert.equal(texto(aviso()), 'Reserva removida. Atualizando a equipe…', 'enquanto a equipe relê');
+    const resumo = () => elementos(a).find(e => e.props['aria-label'] === 'Resumo da equipe');
+    assert.ok(resumo()); assert.equal(resumo()!.props['aria-busy'], true);
+    soltar();
+    for (let i = 0; i < 6; i++) await tique();
+    a = m.render();
+    assert.equal(texto(aviso()), 'Reserva removida.', 'depois da releitura, só o aviso');
+    assert.ok(resumo()); assert.equal(resumo()!.props['aria-busy'], undefined);
+  });
+});
+
 test('usabilidade (item 6): a Gestão lê "aguardando sua aprovação" e "depois que você aprovar"; o operador continua lendo "da Gestão"', async () => {
   await comJanela(async () => {
     const pendente = () => { const c = convites(false); Object.assign(c.vagas[0].reservas[0], { aprovada: false, aprovacaoVale: false, jaConvidado: false }); return c; };
