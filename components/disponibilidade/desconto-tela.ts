@@ -15,9 +15,20 @@
  * (teto de 50%; duas valendo = só a maior). Vale para todos os pacotes, então entra igual em todos os períodos livres.
  */
 import { avisoEconomize, regraDoDia, textoPercentual, type DescontosEmpresaPublicos } from "../../lib/comercial/descontos-dia.ts";
-import type { DisponibilidadeDataPublica, PeriodoDisponibilidadePublica } from "../../lib/disponibilidade/services/models.ts";
+import type { VendaDoDia } from "../../lib/comercial/oferta-intervalo.ts";
 import { PACOTES_CONTRATAVEIS_V1 } from "../../lib/comercial/pacotes-v1.ts";
 import { descricaoPromocao, promocaoDoDia, somarDescontos, type PromocaoPacotePublica, type PromocoesPublicas } from "../../lib/comercial/promocoes-pacote.ts";
+
+/** De onde vem o desconto do pacote, em pontos já aplicados: a soma das partes é sempre `pontos`. */
+export type PartesDoDesconto = {
+  /** Regra do dia da semana. */
+  dia: number;
+  /** Desconto colocado só naquela data (Agenda); vale sozinho. */
+  data: number;
+  promocao: number;
+  /** true quando o teto cortou parte da promoção. */
+  limitado: boolean;
+};
 
 export type DescontoDoDia = {
   /** Maior percentual do dia, em pontos (15 = 15%). */
@@ -34,7 +45,24 @@ export type DescontoDoDia = {
   promocao: PromocaoPacotePublica | null;
   /** Uma linha por origem para o painel: "15% de segunda a quinta", "Natal Kids: 10% para festas de 01/12 a 31/12". */
   origens: string[];
+  /** Composição do maior desconto (Agenda do buffet, 28/12/2026). */
+  partes: PartesDoDesconto;
 };
+
+/** Desconto de um pacote numa data e horário, separado por origem: a mesma conta do selo e da cotação. */
+export function descontoDoPacote(lista: DescontosEmpresaPublicos[string], data: string, configuracaoId: string | null | undefined,
+  promocao: PromocaoPacotePublica | null): { pontos: number; titulo: string | null; somaPromocao: boolean; partes: PartesDoDesconto } {
+  const regra = regraDoDia(lista, data, configuracaoId);
+  const doDia = regra ? Math.max(0, Math.min(100, regra.percentual)) : 0;
+  // Desconto de uma data: já é o total do pacote, a promoção não soma.
+  const somaPromocao = promocao !== null && !regra?.especial;
+  const pontos = somaPromocao ? somarDescontos(doDia, promocao!.percentual) : doDia;
+  const daPromocao = Math.round((pontos - doDia) * 100) / 100;
+  return { pontos, titulo: doDia > 0 ? regra?.titulo ?? null : null, somaPromocao, partes: {
+    dia: regra?.especial ? 0 : doDia, data: regra?.especial ? doDia : 0, promocao: daPromocao,
+    limitado: somaPromocao && daPromocao < promocao!.percentual,
+  } };
+}
 
 /** Código do pacote da chave do mapa: na dona os sete V1 vêm pelo id da tela ("pocket"), os demais já pelo código. */
 const CODIGO_POR_ID_V1 = new Map<string, string>(PACOTES_CONTRATAVEIS_V1.map(({ id, codigo }) => [id, codigo]));
@@ -43,7 +71,7 @@ const CODIGO_POR_ID_V1 = new Map<string, string>(PACOTES_CONTRATAVEIS_V1.map(({ 
  * Pacotes que o período vende (P3-1 da F2, 10/12/2026): a oferta marca em cada horário livre os pacotes vendáveis para
  * os convidados e o salão (`pacotesVendaveis`). Sem a marca (oferta não aplicada), vale todo pacote do mapa.
  */
-function vendeNoPeriodo(periodo: PeriodoDisponibilidadePublica): (chave: string) => boolean {
+export function vendeNoPeriodo(periodo: VendaDoDia["periodos"][number]): (chave: string) => boolean {
   const horarios = (periodo.horarios ?? []).filter((h) => h.status === "DISPONIVEL");
   if (!horarios.length || horarios.some((h) => !h.pacotesVendaveis)) return () => true;
   const codigos = new Set(horarios.flatMap((h) => h.pacotesVendaveis ?? []));
@@ -51,7 +79,7 @@ function vendeNoPeriodo(periodo: PeriodoDisponibilidadePublica): (chave: string)
 }
 
 /** Desconto da data nos períodos que o cliente pode escolher (livres e sem bloqueio comercial). */
-export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefined, dia: DisponibilidadeDataPublica | undefined,
+export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefined, dia: VendaDoDia | undefined,
   promocoes?: PromocoesPublicas | null): DescontoDoDia | null {
   if (!dia || (!regras && !promocoes)) return null;
   const livres = dia.periodos.filter((p) => p.status === "DISPONIVEL" && !p.motivoComercial);
@@ -60,19 +88,14 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
   const listas: [string | null, DescontosEmpresaPublicos[string]][] = regras && Object.keys(regras).length ? Object.entries(regras) : promocao ? [[null, []]] : [];
   if (!livres.length || !listas.length) return null;
 
-  const achados: { pontos: number; titulo: string | null; somaPromocao: boolean }[] = [];
+  const achados: ReturnType<typeof descontoDoPacote>[] = [];
   for (const periodo of livres) {
     const vende = vendeNoPeriodo(periodo);
     // Pacote que o período não vende (convidados, salão) não conta: nem o desconto dele, nem a falta dele. Se nenhuma
     // chave do mapa for vendável (mapa e oferta divergentes), conta tudo, para a promoção não sumir do período.
     const doPeriodo = listas.filter(([chave]) => chave === null || vende(chave));
     for (const [, lista] of doPeriodo.length ? doPeriodo : listas) {
-      const regra = regraDoDia(lista, dia.data, periodo.configuracaoId);
-      const doDia = regra ? Math.max(0, Math.min(100, regra.percentual)) : 0;
-      // Desconto de uma data: já é o total do pacote, a promoção não soma.
-      const somaPromocao = promocao !== null && !regra?.especial;
-      const pontos = somaPromocao ? somarDescontos(doDia, promocao!.percentual) : doDia;
-      achados.push({ pontos, titulo: doDia > 0 ? regra?.titulo ?? null : null, somaPromocao });
+      achados.push(descontoDoPacote(lista, dia.data, periodo.configuracaoId, promocao));
     }
   }
 
@@ -91,6 +114,8 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
     regra: titulos.length === 1 ? titulos[0]! : null,
     promocao: promocaoNoDia,
     origens: [...(titulos.length === 1 ? [titulos[0]!] : []), ...(promocaoNoDia ? [descricaoPromocao(promocaoNoDia)] : [])],
+    // Empate com origens diferentes: mostra o desconto colocado na data, que é o mais específico.
+    partes: (achados.find((a) => a.pontos === maximo && a.partes.data > 0) ?? achados.find((a) => a.pontos === maximo)!).partes,
   };
 }
 

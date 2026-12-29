@@ -73,7 +73,7 @@ const ESTADO_POSTGRES = {
   "lib/comercial/cardapio-publico.postgres.test.ts": { descartavel: "063" },
   "lib/comercial/catalogo-buffet-078.postgres.test.ts": { descartavel: "063" },
   // Disponibilidade do pacote por empresa: tela (cotação pública e administração) = servidor; isolamento; legado Kidmais.
-  "lib/comercial/paridade-oferta-publica.postgres.test.ts": { descartavel: "094" },
+  "lib/comercial/paridade-oferta-publica.postgres.test.ts": { descartavel: "094", tambem: ["165"] },
   // Disponibilidade lenta (20/12/2026): datas_com_preco reescrito = consulta antiga, linha a linha; também no modelo atual.
   "lib/comercial/oferta-intervalo-datas.postgres.test.ts": { descartavel: "094", tambem: ["165"] },
   // 154 (08/12/2026): também no modelo 154, com a volta da promoção de pacote no preço do cartão (igual à cotação).

@@ -88,3 +88,18 @@ test("Agenda: salvar manda o total com o código do pacote; Equipe e data passad
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(envios, [{ acao: "salvar", data: DATA, pacoteCodigo: "ESSENCIAL", configuracaoId: H, unidadeId: null, percentual: 20, titulo: null }]);
 });
+
+test("Agenda: cada dia lista as partes do selo, o Pix à vista e o total", async () => {
+  const [condicao, desconto] = [await import("./condicao-pagamento.ts"), await import("../../components/disponibilidade/desconto-tela.ts")];
+  const { linhasDoDia } = carregarComponente("components/admin/DescontosDoDia.tsx", {
+    "@/components/disponibilidade/desconto-tela": desconto, "@/lib/comercial/condicao-pagamento": condicao, "@/lib/comercial/descontos-dia": descontosDia,
+    "@/lib/comercial/promocoes-pacote": promocoesPacote, "./AdminDisponibilidade.module.css": cssFalso,
+  }).modulo as unknown as typeof import("../../components/admin/DescontosDoDia.tsx");
+  const dia = { pontos: 20, ate: true, partes: { dia: 15, data: 0, promocao: 5, limitado: false } } as Parameters<typeof linhasDoDia>[0];
+  const em = (d: typeof dia, pix: Parameters<typeof linhasDoDia>[1]) => linhasDoDia(d, pix).map((l) => `${l.rotulo} ${l.valor}`);
+  assert.deepEqual(em(dia, { percentual: 10, somaDia: true }), ["Dia da semana 15%", "Promoção 5%", "Pix à vista 10%", "Total até 30%"]);
+  assert.equal(em(dia, { percentual: 10, somaDia: false }).at(-1), "Total até 28%");
+  assert.deepEqual(em(dia, { percentual: 0, somaDia: false }), ["Dia da semana 15%", "Promoção 5%", "Total até 20%"]);
+  assert.deepEqual(em(null, { percentual: 10, somaDia: true }), ["Pix à vista 10%", "Total 10%"]);
+  assert.deepEqual(em(null, null), []);
+});

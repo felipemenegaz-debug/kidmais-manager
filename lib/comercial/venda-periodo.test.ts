@@ -105,3 +105,23 @@ test("F2: na dona, a oferta do intervalo traz os sete V1 e os extras P_ dela; c�
   assert.deepEqual(outra.map(o => o.codigo), ["POCKET", EXTRA, "festa_x", "pocket"], "/b: sem filtro de código, como antes");
   assert.equal(pedidos[1].params[3], null);
 });
+
+// 28/12/2026: a Agenda do painel usa a mesma oferta do cliente, então o selo de desconto é o mesmo.
+test("painel e cliente: pacote sob consulta com desconto maior não entra no selo de nenhum dos dois", async () => {
+  const { aplicarOferta, ofertasDoIntervalo, vendaDosDias } = await import("./oferta-intervalo.ts");
+  const { descontoDoDia } = await import("../../components/disponibilidade/desconto-tela.ts");
+  const linha = (pacote: string, estado: string) => ({ datas_com_preco: [sabado], saloes: [], pacote, minimo: 20, maximo: 100, configuracao_id: noite, codigo: "TURNO_2", dia_semana: 6, estado, vigencia_inicio: "2026-01-01", vigencia_fim: null });
+  const pedidos: unknown[][] = [];
+  const semSaloes = { combinados: false, livres: new Map(), minimos: new Set<number>() };
+  const banco = { query: async (sql: string, params: unknown[]) => { if (sql.includes("AS quantidade")) return { rows: [] }; pedidos.push(params); return { rows: [linha("POCKET", "DISPONIVEL"), linha("PREMIUM", "SOB_CONSULTA")] }; } } as never;
+  const dia = { data: sabado, periodos: [{ configuracaoId: noite, codigo: "TURNO_2", nome: "Noite", horarioInicioPadrao: "18:00", horarioFimPadrao: "22:00", status: "DISPONIVEL", horarios: [{ inicio: "18:00", fim: "22:00", ajusteMinutos: 0, status: "DISPONIVEL" }] }] } as never;
+  const regra = (percentual: number) => [{ dia: 6, percentual, titulo: null, vigenciaInicio: "2026-01-01", vigenciaFim: null, configuracaoId: null, prioridade: 100 }];
+  const descontos = { pocket: regra(5), premium: regra(20) };
+  const [painel] = await vendaDosDias(banco, "empresa-da-sessao", true, [dia], semSaloes);
+  const cliente = aplicarOferta(dia, await ofertasDoIntervalo(banco, "empresa-da-sessao", true, sabado, sabado, 30), true, 30);
+  assert.equal(descontoDoDia(descontos, painel)?.selo, "-5%");
+  assert.equal(descontoDoDia(descontos, painel)?.selo, descontoDoDia(descontos, cliente)?.selo);
+  assert.deepEqual(pedidos[0]!.slice(0, 3), ["empresa-da-sessao", sabado, sabado]);
+  assert.equal(pedidos[0]![4], 1, "sem número de convidados: a partir do mínimo de cada pacote");
+  assert.deepEqual(await vendaDosDias(banco, "x", true, [], semSaloes), []);
+});

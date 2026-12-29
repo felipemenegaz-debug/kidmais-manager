@@ -97,6 +97,20 @@ export function percentualLegado(forma: FormaComercial) {
 export const TETO_SOMA_PACOTE = 50;
 
 /**
+ * Desconto total no pacote com o Pix à vista, em pontos sobre o preço de tabela (28/12/2026, Agenda do buffet). Mesma conta de
+ * `calcularCondicaoComercial`: com `soma`, os percentuais se somam até o teto; sem ela, o Pix incide sobre o valor já com desconto.
+ */
+export function descontoTotalComPix(pontosPacote: number, percentualPix: number, soma: boolean): number {
+  // Em centésimos de ponto inteiros, com um arredondamento só (11,7% e 5% em cascata = 16,115% = 16,12%).
+  const pacote = Math.round(Math.min(100, Math.max(0, pontosPacote)) * 100);
+  const pix = Math.max(0, percentualPix);
+  const total = soma && pacote > 0
+    ? pacote + Math.min(pix * 100, Math.max(0, TETO_SOMA_PACOTE * 100 - pacote))
+    : Math.round((pacote * 100 + (10000 - pacote) * pix) / 100);
+  return total / 100;
+}
+
+/**
  * Valores da condição. Com `soma` (condição com `somaDescontoDia`), o percentual incide sobre o valor cheio: pacote de tabela,
  * até o teto da soma no pacote, mais adicionais. A soma só vale quando `base` é exatamente o total dessa conta de tabela;
  * valor combinado (diferente da tabela) já é o preço antes do Pix, e o percentual incide sobre ele, como sempre.
