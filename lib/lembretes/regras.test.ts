@@ -116,6 +116,22 @@ test("consulta diária por meses: nunca libera 4 em 7 dias e o plano não muda (
   for (const d of enviados) assert.ok(enviados.filter((x) => x <= d && x > somarDias(d, -7)).length <= 3, d);
 });
 
+test("histórico longo do mesmo telefone não pesa: dobrar os anos não quadruplica o trabalho (Astra r3)", () => {
+  // Conta as comparações de data em vez de medir o relógio, que varia com a máquina.
+  const comparacoes = (semanas: number) => {
+    const inicio = "2027-01-04";
+    const parcelas = Array.from({ length: semanas * 2 }, (_, i) => parcela(`p${i}`, somarDias(inicio, (Math.floor(i / 2) - semanas) * 7 + (i % 2) * 3)));
+    const original = Array.prototype.filter;
+    let n = 0;
+    Array.prototype.filter = function (this: unknown[], ...a: Parameters<typeof original>) { if (typeof this[0] === "string") n += this.length; return original.apply(this, a); } as typeof original;
+    try { lista({ inicio, parcelas }); } finally { Array.prototype.filter = original; }
+    return n;
+  };
+  const um = comparacoes(150), dois = comparacoes(300);
+  assert.ok(um > 0);
+  assert.ok(dois < um * 2.5, `${um} -> ${dois}`);
+});
+
 test("segundo pedido só com o primeiro na lista", () => {
   const seg = (data: string) => lista({ festas: [festa("f1", data)] }).livres.find((l) => l.tipo === "FESTA_SEGUNDA")!.temPrimeiro;
   assert.equal(seg("2027-01-22"), true);

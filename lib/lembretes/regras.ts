@@ -97,22 +97,24 @@ function juntar(lista: Candidato[]): Candidato[] {
  * servir; passou da validade, fica com LIMITE_DE_MENSAGENS.
  */
 function distribuir(livres: Candidato[], fim: string): Candidato[] {
+  // Por telefone, só as últimas liberações: bastam para os dois limites, por mais antigo que seja o histórico.
   const enviadas = new Map<string, string[]>();
   const saida: Candidato[] = [];
   let espera: Candidato[] = [];
   const inicio = livres.reduce((m, c) => (c.envio < m ? c.envio : m), fim);
   const porDia = new Map<string, Candidato[]>();
-  for (const c of livres) porDia.set(c.envio, [...(porDia.get(c.envio) ?? []), c]);
+  for (const c of livres) { const d = porDia.get(c.envio); if (d) d.push(c); else porDia.set(c.envio, [c]); }
   for (let dia = inicio; dia <= fim; dia = somarDias(dia, 1)) {
     if (!util(dia)) continue;
     const doDia = [...espera, ...(porDia.get(dia) ?? [])]
       .sort((a, b) => a.prioridade - b.prioridade || a.validade.localeCompare(b.validade) || a.chave.localeCompare(b.chave));
     espera = [];
+    const semanaAtras = somarDias(dia, -7);
     for (const c of doDia) {
       const datas = enviadas.get(c.telefone!) ?? [];
-      const semana = datas.filter((d) => d > somarDias(dia, -7)).length;
+      const semana = datas.filter((d) => d > semanaAtras).length;
       if (!datas.includes(dia) && semana < LIMITE_SEMANA) {
-        enviadas.set(c.telefone!, [...datas, dia]);
+        enviadas.set(c.telefone!, [...datas, dia].slice(-LIMITE_SEMANA));
         saida.push(c.envio === dia ? c : { ...c, envio: dia, previsto: c.previsto ?? c.envio });
       } else if (proximoDiaUtil(dia) <= c.validade) {
         espera.push(c);

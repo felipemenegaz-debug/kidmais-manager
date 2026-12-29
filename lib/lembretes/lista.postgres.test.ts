@@ -414,6 +414,19 @@ test("lembretes: baixa manual, cancelamento, PARAR, sem telefone, 'Já paguei', 
     const remarcada = (await lista(db, A.id)).livres.find((x) => x.parcelas[0]?.parcelaId === comParcela.parcelas[0])!;
     assert.ok(remarcada.texto!.includes(somarDias(HOJE, 55).split("-").reverse().join("/")), "a parcela usa a data nova da festa");
 
+    // Consulta todo dia pela entrada do serviço, com as mesmas parcelas abertas: nunca 4 em 7 dias (Astra r2 e r3).
+    await db.query("SAVEPOINT diaria");
+    const segunda = Array.from({ length: 7 }, (_, i) => somarDias(HOJE, i + 1)).find((d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 1)!;
+    const recorrente = await contrato(db, A, Array.from({ length: 20 }, (_, i) => ({ valor: 100, vencimento: somarDias(segunda, Math.floor(i / 2) * 7 + (i % 2) * 3) })), { evento: somarDias(HOJE, 300) });
+    const liberados: string[] = [];
+    for (let dia = HOJE; dia <= somarDias(segunda, 63); dia = somarDias(dia, 1)) {
+      const doDia = (await listarLembretes(executor(db), A.id, new Date(`${dia}T12:00:00Z`))).livres;
+      liberados.push(...doDia.filter((x) => x.envio === dia && x.clienteId === recorrente.cliente).map((x) => x.envio));
+    }
+    assert.ok(liberados.length > 20, String(liberados.length));
+    for (const d of liberados) assert.ok(liberados.filter((x) => x <= d && x > somarDias(d, -7)).length <= 3, d);
+    await db.query("ROLLBACK TO SAVEPOINT diaria");
+
     // PARAR do atendimento, descadastro e e-mail; e o número de consultas não cresce com as famílias.
     const contar = async () => { let n = 0; const x = executor(db); await listarLembretes({ query: (t, v) => { n += 1; return x.query(t, v); } }, A.id); return n; };
     const consultas = await contar();

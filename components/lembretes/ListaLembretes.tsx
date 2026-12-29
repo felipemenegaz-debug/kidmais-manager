@@ -111,6 +111,11 @@ export default function ListaLembretes() {
       setAviso({ chave: l.chave, texto: 'Não foi possível copiar. Selecione o texto e copie.' });
     }
   }
+  // Com a lista na tela, tentar de novo não a apaga: se falhar outra vez, ela continua lá, ainda sem copiar.
+  function tentarDeNovo() {
+    setLido((antes) => (antes?.dados ? { ...antes, erro: 'Atualizando a lista…' } : null));
+    setTentativa((n) => n + 1);
+  }
   function trocar(nova: Aba) { setAba(nova); setAviso(null); }
 
   const dados = lido?.dados;
@@ -125,7 +130,7 @@ export default function ListaLembretes() {
     <p className={styles.intro}>Quem lembrar nos próximos 30 dias. O sistema ainda não envia: copie o texto e mande pelo WhatsApp do buffet.</p>
     {!lido && <p className={styles.vazio} role="status">Carregando os lembretes…</p>}
     {lido?.erro && <div className={styles.aviso} role="alert"><p>{lido.erro}</p>
-      {lido.podeTentar && <button type="button" onClick={() => { setLido(null); setTentativa((n) => n + 1); }}>Tentar de novo</button>}</div>}
+      {lido.podeTentar && <button type="button" onClick={tentarDeNovo}>Tentar de novo</button>}</div>}
     {dados && <>
       <p className={styles.resumo}>{dados.livres.length
         ? `${plural(dados.livres.length, 'mensagem', 'mensagens')} para ${plural(familias, 'família', 'famílias')}, de ${diaBr(dados.inicio)} a ${diaBr(dados.fim)}.`
@@ -158,9 +163,10 @@ export default function ListaLembretes() {
                   {l.motivo && <><p className={styles.motivo}>{MOTIVOS[l.motivo].titulo}</p><p>{MOTIVOS[l.motivo].acao}</p></>}</div>
                 <div className={styles.botoes}>
                   {l.texto && <><button type="button" className={styles.leve} aria-expanded={mostra} onClick={() => setAberta(mostra ? null : l.chave)}>{mostra ? 'Fechar texto' : 'Ver texto'}</button>
-                    <button type="button" disabled={Boolean(lido?.erro)} onClick={() => void copiar(l)}>Copiar texto</button></>}
+                    <button type="button" disabled={Boolean(lido?.erro)} aria-describedby={lido?.erro ? `parado-${l.chave}` : undefined} onClick={() => void copiar(l)}>Copiar texto</button></>}
                   {ir && <Link href={ir.href}>{ir.rotulo}</Link>}
                 </div>
+                {l.texto && lido?.erro && <p id={`parado-${l.chave}`} className={styles.parado}>Atualize a lista para poder copiar.</p>}
                 {mostra && l.texto && <p className={styles.texto}>{l.texto}</p>}
                 {aviso?.chave === l.chave && <p className={styles.copiado}>{aviso.texto}</p>}
               </li>;
