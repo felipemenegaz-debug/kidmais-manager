@@ -746,6 +746,14 @@ const MIGRATIONS = Object.freeze({
       restricaoExata('festa_equipe_eventos', 'kidmais185_eventos_autor_check', 'd647087e471dd0f3cdfb95a50477b1b07a16681dac7a8f9871f5788faba30c1c')],
     // ALTER TABLE em festa_equipe_eventos pede a posse dela; nada é criado no schema. Nenhuma linha muda. Sem GRANT.
     privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
+  '186': congelar({escopo: 'orçamento com 2 ou 3 opções no mesmo link: tabela nova vazia proposta_fechamento_opcoes (quais versões da proposta negociada formam o conjunto, a ordem, o nome que a família vê e a recomendada), com três funções e três gatilhos só nela (imutável com a versão publicada; conjunto de 2 ou 3, com uma recomendada e publicado por inteiro, conferido no COMMIT; sem TRUNCATE); nenhuma tabela, coluna, função, gatilho ou linha existente muda; a FK trava proposta_fechamento_versoes em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 186 (sem ela, a proposta de um pacote segue igual e a de opções responde NAO_INSTALADO) e montar opções fica atrás de ORCAMENTO_OPCOES_ENABLED, desligada por padrão; exige a 151; aplicação só pelo registro',
+    arquivos: [['precheck', 'database/checks/20261229_186_precheck.sql', 'a5e17166c54f1d9cb9980e46062dc8d2cf636aace978c04694481efdcb35fcdf'],
+      ['migration', 'database/migrations/20261229_186_proposta_opcoes.sql', 'f78a2210ac6fe189c7872771bdc3e73ea905c97cf099504e8fc47413103364b5'],
+      ['postcheck', 'database/checks/20261229_186_postcheck.sql', 'b36be98a0cb35d4b7f607083cf451aeb810f4b334cd6e74af8294f2eca33a9a7']],
+    criados: [tabela('proposta_fechamento_opcoes'), funcao('kidmais186_opcao_guardar()'), funcao('kidmais186_conjunto_conferir()'), funcao('kidmais186_recusar_truncate()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só em proposta_fechamento_versoes (151). Os gatilhos (SECURITY INVOKER) leem e
+    // travam proposta_fechamento_versoes com o papel de quem escreve na tabela nova, em execução. Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['proposta_fechamento_versoes']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1243,7 +1251,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
