@@ -59,7 +59,7 @@ test('parecer do Astra (23/10): texto inválido nunca é sobrescrito; o arredond
 test('tela: o painel mostra a sugestão, diz quantos preços completa e o selo diz quantos faltam', () => {
   const precos = carregar();
   let recebido: Ponto[] | null = null;
-  const arvore = precos.render('PrecosPorQuantidade', { pontos: tela(['3000', '3500', '4000']), minimo: 20, maximo: 100, onChange: (p: Ponto[]) => { recebido = p; } });
+  const arvore = precos.render('PrecosPorQuantidade', { pontos: tela(['3000', '3500', '4000']), limites: { minimo: '20', maximo: '100' }, onLimites: () => {}, onChange: (p: Ponto[]) => { recebido = p; } });
   const t = texto(arvore);
   assert.match(t, /Completar os preços/);
   assert.match(t, /Faltam 6 preços/);
@@ -69,10 +69,29 @@ test('tela: o painel mostra a sugestão, diz quantos preços completa e o selo d
   (botao.props.onClick as () => void)();
   assert.deepEqual((recebido as Ponto[] | null)?.map((p) => p.valor).slice(3), ['4500,00', '5000,00', '5500,00', '6000,00', '6500,00', '7000,00']);
   // Tudo preenchido: sem painel e o selo volta a dizer a cobertura.
-  const cheia = texto(precos.render('PrecosPorQuantidade', { pontos: tela(['3000', '3500', '4000', '4500', '5000', '5500', '6000', '6500', '7000']), minimo: 20, maximo: 100, onChange: () => {} }));
+  const cheia = texto(precos.render('PrecosPorQuantidade', { pontos: tela(['3000', '3500', '4000', '4500', '5000', '5500', '6000', '6500', '7000']), limites: { minimo: '20', maximo: '100' }, onLimites: () => {}, onChange: () => {} }));
   assert.doesNotMatch(cheia, /Completar os preços/);
   assert.match(cheia, /Cobre 20 a 100 convidados/);
   // Um preço só: pede o valor a somar.
-  const um = texto(precos.render('PrecosPorQuantidade', { pontos: tela(['3000']), minimo: 20, maximo: 100, onChange: () => {} }));
+  const um = texto(precos.render('PrecosPorQuantidade', { pontos: tela(['3000']), limites: { minimo: '20', maximo: '100' }, onLimites: () => {}, onChange: () => {} }));
   assert.match(um, /Informe quanto somar/);
+});
+
+test('Felipe, 29/12: mínimo e máximo são digitados ao lado de Criar quantidades, e o botão diz o que falta', () => {
+  const precos = carregar();
+  const mudou: unknown[] = [];
+  const render = (minimo: string, maximo: string, onChange: (p: Ponto[]) => void = () => {}) => precos.render('PrecosPorQuantidade', {
+    pontos: [], limites: { minimo, maximo }, onLimites: (l: unknown) => mudou.push(l), onChange });
+  const vazia = render('', '');
+  assert.match(texto(vazia), /Informe a menor e a maior quantidade/);
+  assert.equal(achar(vazia, 'button', /Criar quantidades/).props.disabled, true);
+  (achar(vazia, 'input', 'Menor quantidade de convidados').props.onChange as (e: unknown) => void)({ target: { value: '20' } });
+  (achar(vazia, 'input', 'Maior quantidade de convidados').props.onChange as (e: unknown) => void)({ target: { value: '40' } });
+  assert.deepEqual(mudou, [{ minimo: '20' }, { maximo: '40' }]);
+  assert.match(texto(render('40', '20')), /precisa ser igual ou maior/);
+  let criados: Ponto[] = [];
+  const pronta = render('20', '40', (p) => { criados = p; });
+  assert.equal(achar(pronta, 'button', /Criar quantidades/).props.disabled, false);
+  (achar(pronta, 'button', /Criar quantidades/).props.onClick as () => void)();
+  assert.deepEqual(criados.map((p) => p.convidados), ['20', '30', '40']);
 });

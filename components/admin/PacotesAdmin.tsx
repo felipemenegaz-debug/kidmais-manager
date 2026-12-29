@@ -90,6 +90,11 @@ function camposPacote(pacote: Pacote) {
   };
 }
 
+/** O erro fica no alto da página: sem isto, a recusa de um cartão do fim da lista (excluir, arquivar) não aparece. */
+function mostrarErro(elemento: HTMLElement | null) {
+  elemento?.scrollIntoView({ block: 'center' });
+}
+
 function horaCurta(valor: string) {
   return valor.slice(0, 5);
 }
@@ -455,7 +460,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       </div>
     </header>
     <div className={styles.content}>
-      {erro && <p role="alert" className={styles.error}>{erro}</p>}
+      {erro && <p role="alert" ref={mostrarErro} className={styles.error}>{erro}</p>}
       {aviso && <p role="status" className={styles.notice}>{aviso}</p>}
       {aConfirmar.length > 0 && !confirmando && <p role="status" className={styles.notice} data-aviso-precos-a-confirmar>{aConfirmar.length === 1 ? '1 pacote tem' : `${aConfirmar.length} pacotes têm`} preços a confirmar. Abra o pacote marcado na lista para revisar a conversão para quantidades cheias.</p>}
       <div className={styles.layout}>
@@ -530,7 +535,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
               {/* Parecer do Astra (25/10/2026, P3): o salão é escolhido aqui, antes da confirmação (que esconde o formulário). */}
               <AdminPrimaryButton type="button" onClick={() => { const erroDuracao = erroDuracaoObrigatoria(form.horas, form.minutos); if (erroDuracao) { setErro(erroDuracao); return; } if (salaoFaltando) { setErro(AVISO_SALAO_DO_PACOTE); return; } setErro(''); setConfirmando(true); }}>Revisar e confirmar</AdminPrimaryButton>
             </div>}
-            {!grades && faixasEditaveis && !conversao && <PrecosPorQuantidade pontos={pontos} onChange={setPontos} minimo={Number(form.minimo)} maximo={Number(form.maximo)} />}
+            {!grades && faixasEditaveis && !conversao && <PrecosPorQuantidade pontos={pontos} onChange={setPontos} limites={{ minimo: form.minimo, maximo: form.maximo }} onLimites={(limites) => setForm((antes) => ({ ...antes, ...limites }))} />}
           </section>
           <section className={styles.card}>
             <div className={styles.actions}>
@@ -604,7 +609,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
             <div className={styles.rowActions}>
               {!pacote.arquivadoEm && <button type="button" onClick={() => void editar(pacote.id)}>Editar</button>}
               <button type="button" onClick={() => void duplicar(pacote.id)}>Duplicar</button>
-              <details className={styles.menu}>
+              <details className={styles.menu} name="acoes-do-pacote">
                 <summary aria-label={`Mais ações de ${pacote.nome}`}>...</summary>
                 <div>
                   {!pacote.arquivadoEm && <button type="button" disabled={carregando} onClick={(evento) => void situacao(pacote.id, 'arquivar', evento.currentTarget)}>Arquivar</button>}

@@ -554,6 +554,7 @@ export default function ModeloContrato({ rodape }: { rodape?: ReactNode } = {}) 
               <li>A IA copia as cláusulas e troca os dados de cada festa por campos (data, horário, convidados, valor…).</li>
               <li>Você confere os 7 dados da festa e do valor, revisa o texto, vê a prévia em PDF e aprova.</li>
               <li>Só depois da aprovação o modelo passa a valer para os contratos novos.</li>
+              <li>Esta leitura não traz os preços nem as quantidades de convidados dos pacotes. Para isso, importe a <a href="/admin/configuracoes/documentos?documento=tabela">Tabela de preços</a>.</li>
               <li>Criar do zero começa com as cláusulas comuns e os 7 dados já no lugar; o texto de cada cláusula é do buffet.</li>
             </ul>
             <p className={imp.ajuda}>O PDF vai ao provedor de IA (OpenAI) só para leitura. A revisão jurídica do texto é responsabilidade da empresa.</p>

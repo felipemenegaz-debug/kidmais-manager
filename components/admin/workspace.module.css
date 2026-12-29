@@ -107,6 +107,8 @@ small.muted { display:block; margin-top:8px; font-size:10px; }
 .pacoteCard { padding:20px; margin:0 0 12px; }
 .pacoteCard h3 { margin:0 0 8px; color:var(--main-text); font-size:16px; }
 .pacoteCard p { margin:4px 0; color:var(--secondary-text); }
+/* Cada cartão isola o próprio empilhamento (.glass): o cartão com o menu aberto sobe inteiro, senão o seguinte cobre o menu. */
+.pacoteCard:has(.menu[open]) { z-index:5; }
 .menu { position:relative; }
 .menu summary { list-style:none; cursor:pointer; min-width:44px; min-height:40px; display:grid; place-items:center; border:1px solid var(--input-border); border-radius:10px; }
 .menu summary::-webkit-details-marker { display:none; }

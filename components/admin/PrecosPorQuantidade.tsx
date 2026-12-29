@@ -77,12 +77,15 @@ export function completarPrecos(pontos: PontoForm[], acrescimo: number, interval
   return novos;
 }
 
-export function PrecosPorQuantidade({ pontos, onChange, minimo, maximo }: {
+export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
   pontos: PontoForm[];
   onChange: (pontos: PontoForm[]) => void;
-  minimo: number;
-  maximo: number;
+  /** Convidados mínimos e máximos como digitados na seção 1: aqui são os mesmos campos (Felipe, 29/12/2026). */
+  limites: { minimo: string; maximo: string };
+  onLimites: (limites: { minimo?: string; maximo?: string }) => void;
 }) {
+  const minimo = numero(limites.minimo);
+  const maximo = numero(limites.maximo);
   const [passo, setPasso] = useState('10');
   const [simular, setSimular] = useState('');
   /** null = o operador não mexeu: vale a sugestão pelo ritmo dos preços digitados. */
@@ -139,11 +142,17 @@ export function PrecosPorQuantidade({ pontos, onChange, minimo, maximo }: {
     <p className={ws.intro}>Informe o preço só nas quantidades cheias. Para quantidades quebradas, o sistema calcula o valor de cada convidado pela diferença até a próxima quantidade.</p>
     <div className={styles.gerador}>
       <strong>Criar as quantidades</strong>
-      <p>De <b>{limitesOk ? minimo : '—'}</b> a <b>{limitesOk ? maximo : '—'}</b> convidados, de
+      <p>De
+        <input className={styles.inline} type="number" min={1} max={10000} aria-label="Menor quantidade de convidados" value={limites.minimo} onChange={(e) => onLimites({ minimo: e.target.value })} />
+        a
+        <input className={styles.inline} type="number" min={1} max={10000} aria-label="Maior quantidade de convidados" value={limites.maximo} onChange={(e) => onLimites({ maximo: e.target.value })} />
+        convidados, de
         <input className={styles.inline} inputMode="numeric" aria-label="Intervalo entre as quantidades" value={passo} onChange={(e) => setPasso(e.target.value)} />
-        em convidados.</p>
+        em <b>{intervaloTela}</b>.</p>
       <button type="button" onClick={criarQuantidades} disabled={!limitesOk}>Criar quantidades</button>
-      {!limitesOk && <p className={styles.fraco}>Informe o mínimo e o máximo de convidados na seção 1.</p>}
+      {!limitesOk && <p className={styles.fraco}>{limites.minimo.trim() && limites.maximo.trim()
+        ? 'A maior quantidade precisa ser igual ou maior que a menor.'
+        : 'Informe a menor e a maior quantidade de convidados para criar a lista.'}</p>}
     </div>
     {pontos.length > 0 && <div className={styles.lista} role="table" aria-label="Preço por quantidade de convidados">
       <div className={`${styles.linha} ${styles.cabecalho}`} role="row"><span role="columnheader">Convidados</span><span role="columnheader">Preço</span><span role="columnheader">Cada convidado a mais até a próxima</span><span /></div>
