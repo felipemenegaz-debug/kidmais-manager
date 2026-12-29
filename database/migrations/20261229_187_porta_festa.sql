@@ -144,8 +144,10 @@ BEGIN
   IF NEW.convite_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.convites c WHERE c.id = NEW.convite_id AND c.festa_id = NEW.festa_id) THEN
     RAISE EXCEPTION '187: o convite não é desta festa' USING ERRCODE = '23503';
   END IF;
-  IF NEW.desfaz_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.festa_chegadas c WHERE c.id = NEW.desfaz_id AND c.tipo = 'DESFAZER') THEN
-    RAISE EXCEPTION '187: só uma marcação de chegada pode ser desfeita' USING ERRCODE = '23514';
+  -- A original já precisa existir: só a chave estrangeira aceitaria um desfazer que aponta para si mesmo.
+  IF NEW.desfaz_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.festa_chegadas c
+                                                WHERE c.id = NEW.desfaz_id AND c.festa_id = NEW.festa_id AND c.tipo <> 'DESFAZER') THEN
+    RAISE EXCEPTION '187: só uma marcação de chegada já gravada nesta festa pode ser desfeita' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END $$;

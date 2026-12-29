@@ -31,8 +31,7 @@ test('limites: fixo, sem limite, um terço dos que pagam e toda criança paga', 
 
 test('contratado é o faturado; sem número no contrato nada é isento nem passa do contratado', () => {
   assert.equal(contratadosDoSnapshot({ evento: { convidados: 40, convidadosFaturados: 50 } }), 50);
-  assert.equal(contratadosDoSnapshot({ evento: { convidados: 40 } }), 40);
-  for (const s of [null, {}, { evento: { convidados: '40' } }, { evento: { convidados: -1 } }]) assert.equal(contratadosDoSnapshot(s), null);
+  for (const s of [null, {}, { evento: { convidados: 40 } }, { evento: { convidadosFaturados: '40' } }, { evento: { convidadosFaturados: -1 } }]) assert.equal(contratadosDoSnapshot(s), null);
   const c = contar([m(10, 5, 5)], regra(), null);
   assert.deepEqual([c.pagantes, c.limiteGratis, c.acima], [15, 0, 0]);
 });
@@ -46,6 +45,11 @@ test('horário: 2 h antes a 3 h depois, passando da meia-noite; sem horário val
   assert.equal(situacaoDaPorta(j, new Date(j.fecha.getTime() + 1)), 'ENCERRADA');
   const dia = janelaDaPorta({ evento: { data: '2026-12-31' } })!;
   assert.deepEqual([dia.abre.toISOString(), dia.fecha.toISOString()], ['2026-12-31T03:00:00.000Z', '2027-01-01T06:00:00.000Z']);
+  const j2 = (e: object) => { const x = janelaDaPorta({ evento: { data: '2026-12-31', ...e } })!; return [x.abre.toISOString(), x.fecha.toISOString()]; };
+  assert.deepEqual(j2({ horarioInicio: '20:00' }), ['2026-12-31T21:00:00.000Z', '2027-01-01T06:00:00.000Z'], 'só o início');
+  assert.deepEqual(j2({ horarioInicio: '20:00', horarioFim: '20:00' }), ['2026-12-31T21:00:00.000Z', '2027-01-01T06:00:00.000Z'], 'início igual ao fim');
+  assert.deepEqual(j2({ horarioFim: '18:00' }), ['2026-12-31T03:00:00.000Z', '2027-01-01T00:00:00.000Z'], 'só o fim');
+  assert.deepEqual(j2({ horarioFim: '00:30' }), ['2026-12-31T03:00:00.000Z', '2027-01-01T06:30:00.000Z'], 'só o fim, de madrugada');
   assert.equal(situacaoDaPorta(janelaDaPorta({ evento: {} }), new Date()), 'SEM_DATA');
 });
 

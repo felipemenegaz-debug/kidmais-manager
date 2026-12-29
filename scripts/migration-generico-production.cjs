@@ -748,8 +748,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
   '187': congelar({escopo: 'porta da festa (chegada dos convidados): três tabelas novas vazias, porta_regras_empresa (regra do buffet sobre quem não paga, uma linha por versão), festa_porta_regras (a regra que vale na festa) e festa_chegadas (cada chegada marcada, só quantidades e só acréscimo; desfazer é outra linha), com três funções e cinco gatilhos só nelas; nenhuma tabela, coluna, função, gatilho ou linha existente muda; as FKs travam empresas, usuarios_administrativos, festas, convites e convite_familias em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 187 e fica atrás de PORTA_FESTA_ENABLED, desligada por padrão; exige a 016, a 056, a 073 e a 074; aplicação só pelo registro',
     arquivos: [['precheck', 'database/checks/20261229_187_precheck.sql', 'afe1992af9e37e7e6e92609edb9c0c8cb71ccfd6732a6fc23fbddd12f0623158'],
-      ['migration', 'database/migrations/20261229_187_porta_festa.sql', 'a8785c3c6045550d2716e5d0003725bb5eb4800630dc16c8a6f87197cadc19b9'],
-      ['postcheck', 'database/checks/20261229_187_postcheck.sql', '12739b2152f0eab02dae59ba6ff3133062fe3ff4fcde3ce2af7cb1340f7c0dd5']],
+      ['migration', 'database/migrations/20261229_187_porta_festa.sql', 'f0c4ae659401e2db777d53a9c43a725dffe67e9145d95482667a258ed85d3b8b'],
+      ['postcheck', 'database/checks/20261229_187_postcheck.sql', '092c1d8b50a130a1089543391b84a9f0ec4d90cbee933581355df3298d7261ca']],
     criados: [tabela('porta_regras_empresa'), tabela('festa_porta_regras'), tabela('festa_chegadas'), funcao('kidmais187_festa_da_empresa()'), funcao('kidmais187_chegada_guardar()'), funcao('kidmais187_so_acrescimo()')],
     // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES nas cinco tabelas citadas. Os gatilhos (SECURITY INVOKER) só leem festas, contratos,
     // fechamentos e convites com o papel de quem escreve nas tabelas novas, em execução. Nenhuma tabela existente é alterada. Sem GRANT.

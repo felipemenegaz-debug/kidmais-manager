@@ -52,11 +52,10 @@ export function contar(marcacoes: readonly Marcacao[], regra: Regra, contratados
     contratados, acima: contratados === null ? 0 : Math.max(pagantes - contratados, 0) };
 }
 
-/** Contratado = convidados FATURADOS da versão vigente (com mínimo de 50 e 40 informados, o excedente começa no 51). */
+/** Contratado = convidados FATURADOS da versão vigente (com mínimo de 50 e 40 informados, o excedente começa no 51). Os informados não servem de reserva: sem o faturado, null. */
 export function contratadosDoSnapshot(snapshot: unknown): number | null {
-  const e = (snapshot as { evento?: { convidadosFaturados?: unknown; convidados?: unknown } } | null)?.evento;
-  for (const v of [e?.convidadosFaturados, e?.convidados]) if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return v;
-  return null;
+  const e = (snapshot as { evento?: { convidadosFaturados?: unknown } } | null)?.evento, v = e?.convidadosFaturados;
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
 }
 
 const HORA = 3_600_000;
@@ -67,14 +66,22 @@ export const ATRASO_MAXIMO_S = 48 * 3600;
 export const DESFAZER_SEM_MOTIVO_S = 60;
 export type JanelaPorta = { abre: Date; fecha: Date };
 
-/** De 2 h antes do início a 3 h depois do fim, passando da meia-noite. Sem os dois horários no contrato, o dia inteiro mais 3 h. Sem data, null. */
+/**
+ * De 2 h antes do início a 3 h depois do fim, passando da meia-noite. Faltando um horário no contrato, o conhecido continua valendo e só a
+ * ponta desconhecida vira a do dia (0h, ou 3h do dia seguinte); fim antes das 6h é da madrugada seguinte. Sem data, null.
+ */
 export function janelaDaPorta(snapshot: unknown): JanelaPorta | null {
   const ref = refDoSnapshot(snapshot);
   if (!ref.data) return null;
   const festa = janelaDaFesta(ref);
   if (festa) return { abre: new Date(festa.inicio.getTime() - ANTES_MS), fecha: new Date(festa.fim.getTime() + DEPOIS_MS) };
   const seguinte = new Date(Date.parse(`${ref.data}T12:00:00Z`) + 24 * HORA).toISOString().slice(0, 10);
-  return { abre: instanteSaoPaulo(`${ref.data}T00:00:00`), fecha: new Date(instanteSaoPaulo(`${seguinte}T00:00:00`).getTime() + DEPOIS_MS) };
+  // Início igual ao fim não diz quando acaba: vale só o início.
+  const fim = ref.inicio ? null : ref.fim;
+  return {
+    abre: ref.inicio ? new Date(instanteSaoPaulo(`${ref.data}T${ref.inicio}:00`).getTime() - ANTES_MS) : instanteSaoPaulo(`${ref.data}T00:00:00`),
+    fecha: new Date(instanteSaoPaulo(fim ? `${fim < '06:00' ? seguinte : ref.data}T${fim}:00` : `${seguinte}T00:00:00`).getTime() + DEPOIS_MS),
+  };
 }
 export type SituacaoPortaria = 'SEM_DATA' | 'ANTES' | 'ABERTA' | 'ENCERRADA';
 export function situacaoDaPorta(janela: JanelaPorta | null, instante: Date): SituacaoPortaria {

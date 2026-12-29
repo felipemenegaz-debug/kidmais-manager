@@ -7,7 +7,6 @@ import { lerEstadoComercial } from '../assinatura/estado';
 import { registrarAuditoria } from '../clientes/repositories/auditoria.repository';
 import { flagLigada, type Ambiente } from '../config/ler.ts';
 import { validarAmbienteFesta } from '../festas/ambiente';
-import { exigir } from '../festas/domain';
 import type { Familia } from '../convites/familias-domain';
 import { montarListaPorta, type RespostaLida } from '../convites/lista-porta';
 import { contar, contratadosDoSnapshot, DESFAZER_SEM_MOTIVO_S, janelaDaPorta, REGRA_SUGERIDA, repetidas, situacaoDaPorta, type LimiteTipo, type Marcacao, type Regra } from './domain';
@@ -35,7 +34,7 @@ const MSG_ID_USADO = 'Esta marcação já foi usada com outros dados. Atualize a
  * tentativa; PORTA_FECHADA, MARCACAO_JA_USADA e JA_DESFEITA não mudam com outra tentativa.
  */
 export class PortaError extends Error {
-  constructor(message: string, readonly code: 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'PORTA_FECHADA' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
+  constructor(message: string, readonly code: 'INDISPONIVEL' | 'SEM_PERMISSAO' | 'ACESSO_COMERCIAL' | 'FESTA_NAO_ENCONTRADA' | 'CONVIDADO_NAO_ENCONTRADO' | 'CHEGADA_NAO_ENCONTRADA' | 'LIMITE_ATINGIDO' | 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'PORTA_FECHADA' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
 }
 function exigirPorta(condicao: unknown, code: PortaError['code'], mensagem: string, status = 409): asserts condicao { if (!condicao) throw new PortaError(mensagem, code, status); }
 
@@ -46,7 +45,7 @@ const CODIGO_RESPOSTA = "left(encode(sha256(convert_to('porta:' || r.convite_id:
 
 async function exigirInstalada(tx: DbExecutor) {
   const ok = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_chegadas') IS NOT NULL AS ok")).rows[0]?.ok === true;
-  exigir(ok, MSG_PORTA_INDISPONIVEL, 503);
+  exigirPorta(ok, 'INDISPONIVEL', MSG_PORTA_INDISPONIVEL, 503);
 }
 async function capacidades(tx: DbExecutor, t: Prova) {
   return (await tx.query<{ capacidade: string }>('SELECT capacidade FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND revogado_em IS NULL',
@@ -54,7 +53,7 @@ async function capacidades(tx: DbExecutor, t: Prova) {
 }
 async function exigirAcesso(tx: DbExecutor, empresaId: string, escrever: boolean) {
   const { nivel } = (await lerEstadoComercial(tx, empresaId)).acesso;
-  exigir(nivel === 'COMPLETO' || (!escrever && nivel === 'SOMENTE_LEITURA'), 'O buffet precisa regularizar o acesso ao sistema.', 402);
+  exigirPorta(nivel === 'COMPLETO' || (!escrever && nivel === 'SOMENTE_LEITURA'), 'ACESSO_COMERCIAL', 'O buffet precisa regularizar o acesso ao sistema.', 402);
 }
 
 const abrirLeitura = <T>(ctx: Contexto, fn: (tx: DbExecutor, t: Prova, caps: string[]) => Promise<T>) => withTransacaoLeitura(async tx => {
@@ -63,7 +62,7 @@ const abrirLeitura = <T>(ctx: Contexto, fn: (tx: DbExecutor, t: Prova, caps: str
   const t = await provarTenantParaLeitura(tx, s, ctx.empresaSolicitada);
   await exigirInstalada(tx);
   const caps = await capacidades(tx, t);
-  exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
+  exigirPorta(caps.includes('FESTA_CONSULTAR'), 'SEM_PERMISSAO', 'Capacidade necessária: FESTA_CONSULTAR.', 403);
   await exigirAcesso(tx, t.empresaComprovada, false);
   return fn(tx, t, caps);
 });
@@ -73,7 +72,7 @@ const abrirEscrita = <T>(ctx: Contexto, capacidade: 'FESTA_OPERAR' | 'FESTA_CORR
   const t = await provarTenant(tx, s, ctx.empresaSolicitada);
   await exigirInstalada(tx);
   const caps = await capacidades(tx, t);
-  exigir(caps.includes(capacidade), capacidade === 'FESTA_CORRIGIR' ? 'Somente a Gestão define quem não paga.' : `Capacidade necessária: ${capacidade}.`, 403);
+  exigirPorta(caps.includes(capacidade), 'SEM_PERMISSAO', capacidade === 'FESTA_CORRIGIR' ? 'Somente a Gestão define quem não paga.' : `Capacidade necessária: ${capacidade}.`, 403);
   await exigirAcesso(tx, t.empresaComprovada, true);
   const r = await fn(tx, s, t, caps);
   await revalidarTenant(tx, t);
@@ -148,7 +147,7 @@ async function festaNaPorta(tx: DbExecutor, empresaId: string, festaId: string) 
     FROM festas f JOIN contratos co ON co.id=f.contrato_id JOIN fechamentos fe ON fe.id=co.fechamento_id AND fe.empresa_id=$2::uuid
     JOIN contrato_fluxos cf ON cf.contrato_id=co.id JOIN contrato_versoes v ON v.id=cf.versao_vigente_id
     LEFT JOIN agenda_saloes s ON s.id=fe.salao_id AND s.empresa_id=fe.empresa_id WHERE f.id=$1::uuid`, [festaId, empresaId])).rows[0];
-  exigir(f, 'Festa não encontrada.', 404);
+  exigirPorta(f, 'FESTA_NAO_ENCONTRADA', 'Festa não encontrada.', 404);
   exigirPorta(!f.invalidada && !f.cancelada, 'FESTA_CANCELADA', 'Esta festa foi cancelada. A porta está fechada.');
   return f;
 }
@@ -228,7 +227,7 @@ async function origem(tx: DbExecutor, empresaId: string, festaId: string, i: Ext
   // Família retirada ainda vale: o aparelho sem internet pode ter a lista de antes, e a pessoa já entrou.
   const existe = conviteId && (await tx.query(i.tipo === 'FAMILIA' ? 'SELECT 1 FROM convite_familias WHERE convite_id=$1::uuid AND id=$2::uuid'
     : `SELECT 1 FROM convite_respostas r WHERE r.convite_id=$1::uuid AND r.familia_id IS NULL AND ${CODIGO_RESPOSTA}=$2`, [conviteId, i.tipo === 'FAMILIA' ? i.familiaId : i.codigo])).rows.length > 0;
-  exigir(existe, 'Família não encontrada no convite desta festa.', 404);
+  exigirPorta(existe, 'CONVIDADO_NAO_ENCONTRADO', 'Família não encontrada no convite desta festa.', 404);
   return { conviteId, familiaId: i.tipo === 'FAMILIA' ? i.familiaId : null, codigo: i.tipo === 'LINK_GERAL' ? i.codigo : null };
 }
 
@@ -242,16 +241,20 @@ async function registrar(festaId: string, i: Marcar, ctx: Contexto) {
     const anterior = (await tx.query<{ festa_id: string; pedido_hash: string }>('SELECT festa_id, pedido_hash FROM festa_chegadas WHERE id=$1::uuid AND empresa_id=$2::uuid', [i.id, empresaId])).rows[0];
     if (anterior) { exigirPorta(anterior.festa_id === festaId && anterior.pedido_hash === hash, 'MARCACAO_JA_USADA', MSG_ID_USADO); return responder(true); }
 
-    const marcadoEm = new Date(f.agora.getTime() - i.haSegundos * 1000), situacao = situacaoDaPorta(janelaDaPorta(f.snapshot), marcadoEm);
+    const marcadoEm = new Date(f.agora.getTime() - i.haSegundos * 1000), janela = janelaDaPorta(f.snapshot);
+    // A chegada vale pela hora em que foi marcada (pode ter ficado na fila). O desfazer vale pela hora de agora, do servidor: a idade vem do
+    // aparelho e não pode devolver à Equipe uma decisão que já é da Gestão.
+    const situacao = situacaoDaPorta(janela, i.acao === 'desfazer' ? f.agora : marcadoEm);
     // Depois de fechar, só a Gestão ainda desfaz (com motivo): marcação atrasada pode repetir uma família e precisa ser resolvida.
     const acertoDaGestao = i.acao === 'desfazer' && situacao === 'ENCERRADA' && caps.includes('FESTA_CORRIGIR');
     exigirPorta(situacao === 'ABERTA' || acertoDaGestao, 'PORTA_FECHADA', situacao === 'ANTES' ? 'A porta abre 2 horas antes da festa.' : situacao === 'ENCERRADA' ? 'A porta fechou 3 horas depois do fim da festa.' : 'A festa está sem data no contrato.');
-    exigir(Number((await tx.query<{ n: string }>('SELECT count(*) n FROM festa_chegadas WHERE festa_id=$1::uuid', [festaId])).rows[0].n) < MAXIMO_LINHAS, 'Limite de marcações desta festa atingido.');
+    // Só para chegadas: cada uma pode ser desfeita uma vez, mesmo com o teto atingido.
+    if (i.acao === 'marcar') exigirPorta(Number((await tx.query<{ n: string }>('SELECT count(*) n FROM festa_chegadas WHERE festa_id=$1::uuid', [festaId])).rows[0].n) < MAXIMO_LINHAS, 'LIMITE_ATINGIDO', 'Limite de marcações desta festa atingido.');
 
     if (i.acao === 'desfazer') {
       const alvo = (await tx.query<{ marcado_em: Date; tipo: string; desfeita: boolean }>(`SELECT c.marcado_em, c.tipo, EXISTS (SELECT 1 FROM festa_chegadas d WHERE d.desfaz_id=c.id) AS desfeita
         FROM festa_chegadas c WHERE c.id=$1::uuid AND c.festa_id=$2::uuid`, [i.chegadaId, festaId])).rows[0];
-      exigir(alvo && alvo.tipo !== 'DESFAZER', 'Marcação não encontrada nesta festa.', 404);
+      exigirPorta(alvo && alvo.tipo !== 'DESFAZER', 'CHEGADA_NAO_ENCONTRADA', 'Marcação não encontrada nesta festa.', 404);
       exigirPorta(!alvo.desfeita, 'JA_DESFEITA', 'Esta marcação já foi desfeita.');
       // Nos dois sentidos: uma idade inventada (desfazer "antes" de marcar) não escapa do motivo.
       const naHora = !acertoDaGestao && Math.abs(marcadoEm.getTime() - alvo.marcado_em.getTime()) <= DESFAZER_SEM_MOTIVO_S * 1000;

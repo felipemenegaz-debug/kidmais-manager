@@ -66,8 +66,8 @@ async function festa(db: Client, empresaId: string, criador: string, ev: { data:
   const cliente = await id(db, `INSERT INTO clientes (nome_completo, empresa_id) VALUES ('Cliente PF', $1::uuid) RETURNING id`, [empresaId]);
   const fechamento = await id(db, `INSERT INTO fechamentos (data_evento, horario_inicio, horario_fim, configuracao_agenda_id, empresa_id, pacote_id, tabela_preco_id, preco_pacote_id,
       categoria_horario, categoria_preco_aplicada, convidados, convidados_faturados, valor_pacote_base, valor_pacote_aplicado, valor_tabela, origem_fechamento, cliente_id, status)
-    VALUES ($7::date, $8, $9, $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'PADRAO', 'PADRAO', 20, 20, 100, 100, 100, 'ATENDIMENTO_KIDMAIS', $6::uuid, 'AGUARDANDO_PAGAMENTO') RETURNING id`,
-    [agenda, empresaId, pacote, tabela, preco, cliente, ev.data, ev.inicio, ev.fim]);
+    VALUES ($7::date, '14:00', '18:00', $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'PADRAO', 'PADRAO', 20, 20, 100, 100, 100, 'ATENDIMENTO_KIDMAIS', $6::uuid, 'AGUARDANDO_PAGAMENTO') RETURNING id`,
+    [agenda, empresaId, pacote, tabela, preco, cliente, ev.data]);
   const contrato = await id(db, `INSERT INTO contratos (fechamento_id, status, assinado_em) VALUES ($1::uuid, 'ASSINADO', now()) RETURNING id`, [fechamento]);
   const snapshot = { comercial: { valorFinalContrato: 100 }, aniversariante: { nome: "Bia Sintética" }, evento: { data: ev.data, horarioInicio: ev.inicio, horarioFim: ev.fim, convidados: convidados - 5, convidadosFaturados: convidados, pacote: { codigo: "PF", nome: "Festa PF" } }, contratacao: { buffet: {}, adicionais: [] } };
   const hash = hashSnapshotContrato(snapshot);
@@ -102,7 +102,7 @@ async function festa(db: Client, empresaId: string, criador: string, ev: { data:
 
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const HORA = 3_600_000;
-/** Festa cujo início fica a tantas horas de agora, com 4 h de duração. */
+/** Festa cujo início fica a tantas horas de agora, com 4 h de duração. Só no contrato (o que a porta lê): o fechamento não aceita passar da meia-noite. */
 const evento = (emHoras: number) => {
   const i = localSaoPaulo(new Date(Date.now() + emHoras * HORA)), f = localSaoPaulo(new Date(Date.now() + (emHoras + 4) * HORA));
   return { data: i.slice(0, 10), inicio: i.slice(11, 16), fim: f.slice(11, 16) };
@@ -248,6 +248,13 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
     });
 
     await t.test("desfazer: na hora sem motivo; depois de 1 minuto pede motivo; duas vezes, uma vale; desfazer não se desfaz", async () => {
+      // Teto de segurança: barra chegada nova, nunca a correção.
+      const cheia = await novaFesta(A, gestao.id, -1), ultima = randomUUID();
+      await svc.comandarPorta(cheia.festa, { acao: "confirmar_regra", regra, revisao: 0 }, ctx(gestao));
+      await db.query(`INSERT INTO festa_chegadas (id, empresa_id, festa_id, tipo, adultos, criancas, criancas_gratis, babas, aniversariantes, aparelho, marcado_em, usuario_id, pedido_hash)
+        SELECT CASE WHEN n = 5000 THEN $4::uuid ELSE gen_random_uuid() END, $1::uuid, $2::uuid, 'SEM_CONVITE', 1, 0, 0, 0, 0, gen_random_uuid(), clock_timestamp() - interval '1 second', $3::uuid, repeat('a', 64) FROM generate_series(1, 5000) n`, [A, cheia.festa, equipe.id, ultima]);
+      await assert.rejects(svc.comandarPorta(cheia.festa, marcar({ tipo: "SEM_CONVITE" }), ctx(equipe)), (e: { code?: string }) => e.code === "LIMITE_ATINGIDO");
+      assert.equal((await svc.comandarPorta(cheia.festa, desfazer(ultima, { motivo: "MARCACAO_REPETIDA" }), ctx(equipe))).contagem.pessoas, 4999);
       const antiga = marcar({ tipo: "SEM_CONVITE", haSegundos: 120, nome: "Ana Sintética" });
       await svc.comandarPorta(f1.festa, antiga, ctx(equipe));
       await recusa(svc.comandarPorta(f1.festa, desfazer(antiga.id as string), ctx(equipe)), 400, /motivo/, "sem motivo");
@@ -292,6 +299,21 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
       await assert.rejects(svc.comandarPorta(h.festa, marcar({ tipo: "SEM_CONVITE" }), ctx(equipe)), (e: { code?: string }) => e.code === "REGRA_PENDENTE");
     });
 
+    await t.test("toda recusa sai da rota com código fixo; outra empresa e festa inexistente respondem igual", async () => {
+      const http = exigir(resolve(root, "lib/equipe/http.ts")) as { respostaDeErro(e: unknown): Response };
+      const resposta = async (p: Promise<unknown>) => { const r = http.respostaDeErro(await p.then(() => assert.fail("passou"), (e) => e)); return { status: r.status, corpo: await r.json() as { ok: boolean; erro: string; codigo?: string } }; };
+      const casos: Array<[() => Promise<unknown>, number, string]> = [
+        [() => svc.consultarPorta(f1.festa, ctx(semNada)), 403, "SEM_PERMISSAO"],
+        [() => svc.comandarPorta(f1.festa, daFamilia(souza), ctx(soVe)), 403, "SEM_PERMISSAO"],
+        [() => svc.comandarPorta(f1.festa, daFamilia(randomUUID()), ctx(equipe)), 404, "CONVIDADO_NAO_ENCONTRADO"],
+        [() => svc.comandarPorta(f1.festa, desfazer(randomUUID()), ctx(equipe)), 404, "CHEGADA_NAO_ENCONTRADA"],
+      ];
+      for (const [p, status, codigo] of casos) { const r = await resposta(p()); assert.deepEqual([r.status, r.corpo.codigo], [status, codigo], r.corpo.erro); }
+      const alheia = await resposta(svc.consultarPorta(f1.festa, ctx(outra)));
+      assert.deepEqual([alheia.status, alheia.corpo.codigo], [404, "FESTA_NAO_ENCONTRADA"]);
+      assert.deepEqual(alheia, await resposta(svc.consultarPorta(randomUUID(), ctx(outra))));
+    });
+
     await t.test("horário: antes e depois recusa; atraso dentro do horário entra; reenvio depois de fechar responde igual", async () => {
       const cedo = await novaFesta(A, gestao.id, 3), tarde = await novaFesta(A, gestao.id, -8);
       for (const f of [cedo, tarde]) await svc.comandarPorta(f.festa, { acao: "confirmar_regra", regra, revisao: 0 }, ctx(gestao));
@@ -301,6 +323,9 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
       assert.equal((await svc.comandarPorta(tarde.festa, p, ctx(equipe))).repetida, false);
       assert.equal((await svc.comandarPorta(tarde.festa, { ...p, haSegundos: 0 }, ctx(equipe))).repetida, true);
       await recusa(svc.comandarPorta(tarde.festa, desfazer(p.id as string, { motivo: "MARCACAO_REPETIDA" }), ctx(equipe)), 409, /fechou/, "Equipe desfaz depois de fechar");
+      // Hora do aparelho dentro da janela, mas a porta já fechou no servidor: a decisão é da Gestão, com motivo.
+      await assert.rejects(svc.comandarPorta(tarde.festa, desfazer(p.id as string, { haSegundos: 5 * 3600 }), ctx(equipe)), (e: { code?: string }) => e.code === "PORTA_FECHADA");
+      await assert.rejects(svc.comandarPorta(tarde.festa, desfazer(p.id as string, { haSegundos: 5 * 3600 }), ctx(gestao)), (e: { code?: string }) => e.code === "MOTIVO_OBRIGATORIO");
       await recusa(svc.comandarPorta(tarde.festa, desfazer(p.id as string), ctx(gestao)), 400, /motivo/, "Gestão sem motivo");
       assert.equal(await total(tarde.festa), 1); assert.equal(await total(cedo.festa), 0);
       assert.equal((await svc.comandarPorta(tarde.festa, desfazer(p.id as string, { motivo: "MARCACAO_REPETIDA" }), ctx(gestao))).contagem.pessoas, 0);
@@ -329,6 +354,11 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
       await nega(copiar({ familia_id: "NULL::uuid" }), [primeira], /kidmais187_chegada_origem/, "família sem família");
       await nega(copiar({ nome: "'Criança'" }), [primeira], /kidmais187_chegada_origem/, "nome em família");
       await nega(copiar({ marcado_em: "clock_timestamp() + interval '1 hour'" }), [primeira], /kidmais187_chegada_prazo/, "no futuro");
+      const DESFAZ = "INSERT INTO festa_chegadas (id, empresa_id, festa_id, tipo, adultos, criancas, criancas_gratis, babas, aniversariantes, desfaz_id, aparelho, marcado_em, usuario_id, pedido_hash) VALUES ($1::uuid, $2::uuid, $3::uuid, 'DESFAZER', 0, 0, 0, 0, 0, $4::uuid, $1::uuid, clock_timestamp(), $5::uuid, repeat('b', 64))";
+      const proprio = randomUUID();
+      await nega(DESFAZ, [proprio, A, f1.festa, proprio, gestao.id], /já gravada nesta festa/, "desfazer a si mesmo");
+      await nega(DESFAZ, [randomUUID(), A, f1.festa, randomUUID(), gestao.id], /já gravada nesta festa/, "desfazer inexistente");
+      await nega(DESFAZ, [randomUUID(), A, f2.festa, primeira, gestao.id], /já gravada nesta festa/, "desfazer de outra festa");
       await nega("UPDATE festa_chegadas SET adultos = 9 WHERE id = $1::uuid", [primeira], /não é alterada/, "alterar");
       await nega("DELETE FROM festa_chegadas WHERE id = $1::uuid", [primeira], /não é apagada/, "apagar");
       await nega("UPDATE porta_regras_empresa SET baba_paga = false", [], /não aceita UPDATE/, "alterar regra antiga");

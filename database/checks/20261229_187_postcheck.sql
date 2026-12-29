@@ -35,7 +35,7 @@ BEGIN
   END IF;
   SELECT encode(sha256(convert_to(string_agg(replace(pg_get_functiondef(oid), chr(13), ''), E'\n' ORDER BY proname), 'UTF8')), 'hex')
     INTO achado FROM pg_proc WHERE proname LIKE 'kidmais187\_%';
-  IF achado IS DISTINCT FROM '1d64f527cce5d302b9e6fc7d9bc2e4f27b10c97e15ffd4d32edd890f2a83d357' THEN
+  IF achado IS DISTINCT FROM '97b7008bfb1ae8727c0744b4773d994b4af2c63f0b62fb9a1728b633e748b3b1' THEN
     RAISE EXCEPTION '187: funções divergentes: %', achado;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname LIKE 'kidmais187\_%' AND conrelid <> ALL(tabelas))
