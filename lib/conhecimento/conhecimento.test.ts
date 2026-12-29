@@ -204,6 +204,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "equipe-da-festa": { versao: 2, sha256: "0c124d256730cd5d010457b2221c8874f8025c73bd14065d1a319db5b1be0217", em: "2026-12-28" },
   "profissionais-e-regras-de-equipe": { versao: 1, sha256: "96ea4fdd7a7f811c80e8aae4b5427af2add9518cda8c3290a7e178d96fc7b5c1", em: "2026-12-26" },
   fornecedores: { versao: 1, sha256: "8fb98e1506014f2a6d5e2a1a0ca72c150a4a35c68bacb41aedd9a4e75dba7272", em: "2026-12-26" },
+  // 26/12/2026 (Felipe: "Aprovo o artigo"): aplicativo do freelancer; vai a production quando o aplicativo é ligado (29/12/2026).
+  "app-do-freelancer": { versao: 1, sha256: "52f7156c3d40716c300d737efe62ef176bbccc0efa69d715abf41dec4c3b282f", em: "2026-12-26" },
   // 26/12/2026 (Felipe: "Aprovo os 4"): lote 2, dinheiro.
   "pre-reserva-e-sinal": { versao: 1, sha256: "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827", em: "2026-12-26" },
   "pix-automatico": { versao: 1, sha256: "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89", em: "2026-12-26" },
