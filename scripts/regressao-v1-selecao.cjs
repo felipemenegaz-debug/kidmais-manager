@@ -73,7 +73,7 @@ const ESTADO_POSTGRES = {
   "lib/comercial/cardapio-publico.postgres.test.ts": { descartavel: "063" },
   "lib/comercial/catalogo-buffet-078.postgres.test.ts": { descartavel: "063" },
   // Disponibilidade do pacote por empresa: tela (cotação pública e administração) = servidor; isolamento; legado Kidmais.
-  "lib/comercial/paridade-oferta-publica.postgres.test.ts": { descartavel: "094" },
+  "lib/comercial/paridade-oferta-publica.postgres.test.ts": { descartavel: "094", tambem: ["165"] },
   // Disponibilidade lenta (20/12/2026): datas_com_preco reescrito = consulta antiga, linha a linha; também no modelo atual.
   "lib/comercial/oferta-intervalo-datas.postgres.test.ts": { descartavel: "094", tambem: ["165"] },
   // 154 (08/12/2026): também no modelo 154, com a volta da promoção de pacote no preço do cartão (igual à cotação).
@@ -674,6 +674,8 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/services/fechamento-intencao.postgres.test.ts": { descartavel: "145" },
   // 18/11/2026: D3/D4 desconto por dia da semana (regras_desconto_pacote existe desde a 006; 122 = estado de staging).
   "lib/comercial/descontos-dia-admin.postgres.test.ts": { descartavel: "122" },
+  // 28/12/2026: desconto de uma data na Agenda (mesma tabela da 006); no 154 para provar que a promoção não soma.
+  "lib/comercial/descontos-data-admin.postgres.test.ts": { descartavel: "154" },
   // Canal MCP (105): persistência OAuth, atomicidade (código, pedido, refresh), revogação entre conexões, trava FOR SHARE.
   "lib/integracoes/oauth/oauth.postgres.test.ts": { descartavel: "105", tambem: ["104"] },
   // Aplicador da 105 em staging (27/10/2026): staging de hoje (103, sem 104/105/106) e com a 104 da S-E.
