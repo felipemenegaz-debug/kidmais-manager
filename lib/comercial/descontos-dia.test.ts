@@ -280,6 +280,7 @@ test('Kidmais na tela (18/11): regras da 006 entram no formulário só se couber
   // Astra r2, P2/P3: painel da agenda pelo horário escolhido, percentual com casas e ajuda sem desconto manual.
   const painel = codigo('components/admin/AdminDisponibilidade.tsx');
   assert.match(painel, /descontoDoDia\(config\.descontosEmpresa, venda\[data\], config\.promocoes\)/, 'o selo do dia é o mesmo da agenda do cliente');
+  assert.match(painel, /seloDoCliente\(desconto, aVenda, pixAvista\)/, 'com o Pix à vista, como o cliente vê');
   assert.doesNotMatch(painel, /Math\.round\(\w+\.percentual \* 100\)/);
   assert.match(painel, /config\.descontosEmpresa\s*\?\s*"Regras comerciais por data existem/);
   const rg = (pct: number, configuracaoId: string | null) => ({ dia: 1, percentual: pct, titulo: null, vigenciaInicio: '2026-09-07', vigenciaFim: null, configuracaoId, prioridade: 100 });

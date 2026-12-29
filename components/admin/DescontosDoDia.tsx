@@ -22,9 +22,9 @@ function linhas(partes: PartesDoDesconto | null, pontos: number, pix: PixAvista 
   return [...itens, { rotulo: nomes.total, valor: `${ate ? "até " : ""}${pct(descontoTotalComPix(pontos, percentualPix, pix?.somaDia === true))}`, total: true }];
 }
 
-/** O que aparece dentro de cada dia do calendário: a composição do maior desconto, o mesmo do selo. */
+/** O que aparece dentro de cada dia do calendário: a composição do selo. Com o Pix, "até" como nele: depende de como a pessoa paga. */
 export function linhasDoDia(desconto: DescontoDoDia | null, pix: PixAvista | null): LinhaDesconto[] {
-  return linhas(desconto?.partes ?? null, desconto?.pontos ?? 0, pix, desconto?.ate ?? false, { promocao: "Promoção", total: "Total" });
+  return linhas(desconto?.partes ?? null, desconto?.pontos ?? 0, pix, desconto?.ate === true || (pix?.percentual ?? 0) > 0, { promocao: "Promoção", total: "Total" });
 }
 
 type Props = {
