@@ -4,7 +4,9 @@
 // crianças e resposta de presença").
 import type { Familia } from './familias-domain';
 
-export type RespostaLida = { nome: string; presenca: boolean; adultos: number; criancas: number; familiaId: string | null };
+export type RespostaLida = { nome: string; presenca: boolean; adultos: number; criancas: number; familiaId: string | null;
+  /** Só na porta com chegada (187): código estável derivado no servidor; a chave real da resposta nunca vai à tela. */
+  codigo?: string };
 export type SituacaoPorta = 'CONFIRMADA' | 'SEM_RESPOSTA' | 'NAO_VAI';
 export type ItemPorta = { chave: string; nome: string; situacao: SituacaoPorta; adultos: number; criancas: number; linkIndividual: boolean };
 export type TotaisPorta = {
@@ -31,7 +33,7 @@ export function montarListaPorta(familias: Familia[], respostas: RespostaLida[],
   }
   respostas.forEach((r, n) => {
     if (r.familiaId != null) return;
-    itens.push({ chave: `r:${n}`, nome: r.nome, situacao: r.presenca ? 'CONFIRMADA' : 'NAO_VAI', adultos: r.presenca ? r.adultos : 0, criancas: r.presenca ? r.criancas : 0, linkIndividual: false });
+    itens.push({ chave: r.codigo ? `g:${r.codigo}` : `r:${n}`, nome: r.nome, situacao: r.presenca ? 'CONFIRMADA' : 'NAO_VAI', adultos: r.presenca ? r.adultos : 0, criancas: r.presenca ? r.criancas : 0, linkIndividual: false });
   });
   itens.sort((a, b) => ordem.compare(a.nome, b.nome) || a.chave.localeCompare(b.chave));
   const confirmadas = itens.filter(i => i.situacao === 'CONFIRMADA'), pendentes = itens.filter(i => i.situacao === 'SEM_RESPOSTA');

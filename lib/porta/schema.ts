@@ -1,0 +1,39 @@
+import { z } from 'zod';
+import { ATRASO_MAXIMO_S } from './domain.ts';
+
+const uuid = z.string().uuid().transform(v => v.toLowerCase());
+const n = (max: number) => z.number().int().min(0).max(max);
+
+const camposDaRegra = {
+  criancaGratisMeses: z.number().int().min(1).max(215).nullable(),
+  limiteTipo: z.enum(['TERCO_CONTRATADOS', 'TERCO_PAGANTES', 'FIXO', 'SEM_LIMITE']),
+  limiteFixo: n(500).nullable(),
+  aniversariantePaga: z.boolean(), familiaPaga: z.boolean(), babaPaga: z.boolean(),
+};
+const limiteCoerente = (r: { limiteTipo: string; limiteFixo: number | null }) => (r.limiteTipo === 'FIXO') === (r.limiteFixo !== null);
+const LIMITE = { path: ['limiteFixo'], message: 'Informe o número só quando o limite for um número fixo.' };
+
+/** revisao = a que a tela viu; 0 = ainda não havia regra gravada. */
+export const salvarRegraSchema = z.object({ ...camposDaRegra, revisao: z.number().int().min(0) }).strict().refine(limiteCoerente, LIMITE);
+
+const envio = {
+  /** Gerado no aparelho: repetir o envio não soma de novo. */
+  id: uuid, aparelho: uuid,
+  /** Há quantos segundos foi marcado. O aparelho manda a idade, não a hora: relógio errado no tablet não estraga a contagem. */
+  haSegundos: n(ATRASO_MAXIMO_S),
+};
+const quantidades = { adultos: n(50), criancas: n(50) };
+const convidados = { ...quantidades, criancasGratis: n(50), babas: n(50) };
+const alguem = (c: { adultos: number; criancas: number; aniversariantes?: number }) => c.adultos + c.criancas + (c.aniversariantes ?? 0) > 0;
+const cabem = (c: { adultos: number; criancas: number; criancasGratis: number; babas: number }) => c.criancasGratis <= c.criancas && c.babas <= c.adultos;
+const NINGUEM = 'Marque pelo menos uma pessoa.', DEMAIS = 'Quem não paga não pode passar de quem chegou.';
+
+export const comandoPortaSchema = z.union([
+  z.object({ acao: z.literal('marcar'), tipo: z.literal('FAMILIA'), familiaId: uuid, ...envio, ...convidados }).strict().refine(alguem, NINGUEM).refine(cabem, DEMAIS),
+  z.object({ acao: z.literal('marcar'), tipo: z.literal('LINK_GERAL'), codigo: z.string().regex(/^[0-9a-f]{32}$/), ...envio, ...convidados }).strict().refine(alguem, NINGUEM).refine(cabem, DEMAIS),
+  z.object({ acao: z.literal('marcar'), tipo: z.literal('SEM_CONVITE'), nome: z.string().trim().min(2).max(100).nullable().default(null), ...envio, ...convidados }).strict().refine(alguem, NINGUEM).refine(cabem, DEMAIS),
+  z.object({ acao: z.literal('marcar'), tipo: z.literal('CASA'), aniversariantes: n(10), ...envio, ...quantidades }).strict().refine(alguem, NINGUEM),
+  z.object({ acao: z.literal('desfazer'), chegadaId: uuid, motivo: z.enum(['CONTEI_ERRADO', 'FAMILIA_ERRADA', 'MARCACAO_REPETIDA']).nullable().default(null), ...envio }).strict(),
+  z.object({ acao: z.literal('confirmar_regra'), regra: z.object(camposDaRegra).strict().refine(limiteCoerente, LIMITE), revisao: z.number().int().min(0) }).strict(),
+]);
+export type ComandoPorta = z.infer<typeof comandoPortaSchema>;
