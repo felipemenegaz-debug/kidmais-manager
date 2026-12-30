@@ -1,8 +1,11 @@
-import type { Lembrete, Motivo } from "./regras.ts";
+import type { PedidoLembrete } from "./pausas.ts";
+import { ehPausa, type Lembrete, type Motivo } from "./regras.ts";
+import type { LembreteDaTela, ListaLembretes } from "./servico.ts";
 
 /** Textos aprovados por Felipe em 29/12/2026 (D-LA-7: fixos na primeira versão). Usados na tela e no texto para copiar. */
 export const diaBr = (dia: string) => dia.split("-").reverse().join("/");
 export const reais = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+export const plural = (n: number, um: string, mais: string) => `${n} ${n === 1 ? um : mais}`;
 const primeiroNome = (nome: string) => nome.trim().split(/\s+/)[0] || nome;
 
 export function textoDaMensagem(l: Lembrete, buffet: string): string {
@@ -38,3 +41,24 @@ export const MOTIVOS: Record<Motivo, { titulo: string; acao: string; destino: "F
   PAUSADO_FAMILIA: { titulo: "Pausado por você.", acao: "A família inteira está pausada.", destino: null },
   PAUSADO_MENSAGEM: { titulo: "Pausado por você.", acao: "Só esta mensagem.", destino: null },
 };
+
+/** O aviso depois de decidir, pela lista que o servidor devolveu: nunca diz que voltou o que continua impedido. */
+export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, antes: ListaLembretes, depois: ListaLembretes) {
+  if (pedido.acao === "pausar") {
+    // Pedido repetido depois que alguém desfez a pausa: o servidor aceita sem pausar, e o aviso diz como a lista ficou.
+    const alvo = (x: LembreteDaTela) => (pedido.alcance === "FAMILIA" ? x.clienteId === l.clienteId : l.chaves.some((k) => x.chaves.includes(k)));
+    const pausadas = depois.impedidas.filter((x) => alvo(x) && (pedido.alcance === "FAMILIA" ? x.motivo === "PAUSADO_FAMILIA" : ehPausa(x.motivo)));
+    if (pausadas.length) {
+      const agora = pausadas.filter((x) => antes.livres.some((y) => y.chaves.some((k) => x.chaves.includes(k)))).length;
+      return `${plural(pedido.alcance === "FAMILIA" ? agora || pausadas.length : 1, "mensagem pausada", "mensagens pausadas")} para ${l.familia}.`;
+    }
+    return depois.livres.some(alvo) ? `Nada foi pausado, porque alguém já desfez essa pausa. ${l.familia} continua em Para lembrar.`
+      : `A lista mudou. Confira ${l.familia} antes de mandar uma mensagem.`;
+  }
+  if (pedido.acao === "liberar") {
+    return depois.livres.some((x) => x.parcelas.some((p) => p.parcelaId === pedido.parcelaId)) ? `Lembrete de ${l.familia} liberado. Ele está em Para lembrar.`
+      : `Liberado, mas ainda há outro motivo para não lembrar ${l.familia}. Veja em Não lembrar agora.`;
+  }
+  if (!depois.livres.some((x) => (l.motivo === "PAUSADO_FAMILIA" ? x.clienteId === l.clienteId : l.chaves.some((k) => x.chaves.includes(k))))) return `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`;
+  return l.motivo === "PAUSADO_FAMILIA" ? `${l.familia} voltou para a lista.` : `A mensagem de ${l.familia} voltou para a lista.`;
+}

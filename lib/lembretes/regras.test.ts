@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { somarDias } from "../financeiro/calculos.ts";
 import { anteciparDiaUtil, chaveDaMensagem, montarLista, type Familia, type FestaProxima, type ParcelaAberta } from "./regras.ts";
-import { MOTIVOS, textoDaMensagem } from "./textos.ts";
+import type { LembreteDaTela, ListaLembretes } from "./servico.ts";
+import { MOTIVOS, avisoDaDecisao, textoDaMensagem } from "./textos.ts";
 
 /** Regras aprovadas em 29/12/2026. 2027-01-04 é segunda-feira; 10/01 é domingo. */
 const HOJE = "2027-01-04";
@@ -210,4 +211,25 @@ test("quem passou do limite continua com esse motivo quando a família é pausad
   assert.deepEqual(depois.impedidas.filter((l) => l.motivo === "LIMITE_DE_MENSAGENS"), limite);
   const pausada = depois.impedidas.filter((l) => l.motivo === "PAUSADO_FAMILIA");
   assert.ok(pausada.length > 0 && pausada.every((l) => l.pausas.join() === "pf"));
+});
+
+test("aviso da pausa: diz como a lista ficou, mesmo no pedido repetido depois que alguém desfez", () => {
+  const dados = { parcelas: [parcela("p1", "2027-01-14")], festas: [festa("f1", "2027-01-20")] };
+  const tela = (pausas?: Parameters<typeof montarLista>[0]["pausas"]) => {
+    const r = lista({ ...dados, pausas });
+    return { livres: r.livres, impedidas: r.impedidas } as unknown as ListaLembretes;
+  };
+  const antes = tela(), l = antes.livres[0] as LembreteDaTela, total = antes.livres.length;
+  assert.ok(total > 1);
+  const mensagem = { acao: "pausar" as const, operacao: "o", alcance: "MENSAGEM" as const, chaves: l.chaves };
+  const familiaToda = { acao: "pausar" as const, operacao: "o", alcance: "FAMILIA" as const, clienteId: "c1" };
+  const soUma = tela({ familias: new Map(), mensagens: new Map(l.chaves.map((k) => [k, "x"])) });
+  const todas = tela({ familias: new Map([["c1", "x"]]), mensagens: new Map() });
+  assert.equal(avisoDaDecisao(mensagem, l, antes, soUma), `1 mensagem pausada para ${l.familia}.`);
+  assert.equal(avisoDaDecisao(familiaToda, l, antes, todas), `${total} mensagens pausadas para ${l.familia}.`);
+  const desfeita = `Nada foi pausado, porque alguém já desfez essa pausa. ${l.familia} continua em Para lembrar.`;
+  assert.equal(avisoDaDecisao(mensagem, l, antes, antes), desfeita);
+  assert.equal(avisoDaDecisao(familiaToda, l, antes, antes), desfeita);
+  assert.equal(avisoDaDecisao(familiaToda, l, antes, soUma), desfeita, "só uma mensagem pausada não é a família pausada");
+  assert.match(avisoDaDecisao(mensagem, l, antes, { ...antes, livres: [] }), /^A lista mudou\./);
 });

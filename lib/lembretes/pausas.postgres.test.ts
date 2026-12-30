@@ -78,7 +78,7 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
   assert.deepEqual(pausada.livres.map((x) => [x.chave, x.envio]), semEla);
   assert.deepEqual(await lista(db, A.id), pausada, "o que a rota devolve é o que a tela lê depois");
   assert.deepEqual(await linhas(), [{ alcance: "MENSAGEM", valendo: true }, { alcance: "MENSAGEM", valendo: true }], "uma por parcela");
-  assert.deepEqual(await decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" }), pausada, "repetir o clique não empilha");
+  await assert.rejects(decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" }), recusado("LEMBRETE_MUDOU", 409), "outro clique na mesma mensagem recebe a lista nova");
   assert.equal((await linhas()).length, 2);
   // Tela velha: a mensagem precisa juntar exatamente o que a pessoa viu, e a volta aponta pausas que existem.
   const voltarM = { acao: "voltar" as const, pausas: linha.pausas };
@@ -102,6 +102,13 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
   for (const pedido of [{ acao: "pausar" as const, operacao: randomUUID(), alcance: "MENSAGEM" as const, chaves: m.chaves }, { acao: "pausar" as const, operacao: randomUUID(), alcance: "FAMILIA" as const, clienteId: c.cliente }]) {
     const feita = (await decidir(pedido)).impedidas.find((x) => x.chave === m.chave)!;
     assert.ok(feita.pausas.includes(pedido.operacao));
+    // Duas pessoas ao mesmo tempo: a segunda é recusada, não recebe um sucesso sem registro.
+    await assert.rejects(decidir({ ...pedido, operacao: randomUUID() }), recusado("LEMBRETE_MUDOU", 409), "pausada por outro pedido");
+    if (pedido.alcance === "MENSAGEM") {
+      const [k1, k2] = pedido.chaves, k3 = daParcela(antes, outra.parcelas[0], "PARCELA_ANTES")[0].chaves[0];
+      assert.deepEqual((await decidir({ ...pedido, chaves: [k2, k1] })).impedidas.find((x) => x.chave === m.chave), feita, "a ordem não importa");
+      for (const chaves of [[k1], [k2], [k1, k3], [k3, k2], [k1, k2, k3]]) await assert.rejects(decidir({ ...pedido, chaves }), recusado("LEMBRETE_MUDOU", 409), "a operação vale para o grupo inteiro");
+    }
     assert.deepEqual(await decidir({ acao: "voltar", pausas: feita.pausas }), antes);
     const n = (await linhas()).length;
     assert.deepEqual(await decidir(pedido), antes, "o pedido repetido não pausa de novo");
@@ -111,12 +118,12 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
 
   // Família inteira: parcela e festa; a outra família não sente.
   const voltarAvulsa = { acao: "voltar" as const, pausas: (await decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" })).impedidas.find((x) => x.chave === m.chave)!.pausas };
-  const pausarFamilia = { acao: "pausar" as const, alcance: "FAMILIA" as const, clienteId: c.cliente };
+  const pausarFamilia = { acao: "pausar" as const, operacao: randomUUID(), alcance: "FAMILIA" as const, clienteId: c.cliente };
   const familia = await decidir(pausarFamilia);
   assert.deepEqual(await decidir(pausarFamilia), familia, "repetir não empilha");
   // Clique velho para voltar a mensagem não reativa a família.
   await assert.rejects(decidir(voltarAvulsa), recusado("LEMBRETE_MUDOU", 409));
-  assert.deepEqual(await decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" }), familia, "a pausa avulsa continua gravada");
+  await assert.rejects(decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" }), recusado("LEMBRETE_MUDOU", 409), "já está pausada");
   const dela = antes.livres.filter((x) => x.clienteId === c.cliente);
   assert.ok(dela.length >= 4 && dela.some((x) => x.festa), "parcela e festa");
   assert.deepEqual(familia.impedidas.filter((x) => x.clienteId === c.cliente).map((x) => [x.chave, x.motivo]), dela.map((x) => [x.chave, "PAUSADO_FAMILIA"]));

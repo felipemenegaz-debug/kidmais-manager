@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { ehPausa } from '@/lib/lembretes/regras';
-import { MOTIVOS, diaBr, reais } from '@/lib/lembretes/textos';
+import { MOTIVOS, avisoDaDecisao, diaBr, plural, reais } from '@/lib/lembretes/textos';
 import type { ListaLembretes as Lista, LembreteDaTela } from '@/lib/lembretes/servico';
 import type { PedidoLembrete } from '@/lib/lembretes/pausas';
 import { DialogoLembrete, type AcaoComDialogo } from './DialogoLembrete';
@@ -18,7 +18,6 @@ import styles from './lembretes.module.css';
 type Lido = { dados: Lista | null; erro: string; podeTentar: boolean };
 type Aba = 'livres' | 'impedidas';
 
-const plural = (n: number, um: string, mais: string) => `${n} ${n === 1 ? um : mais}`;
 /** "Hoje, terça-feira, 05/01" ou "Quarta-feira, 06/01". */
 export function rotuloDoDia(dia: string, hoje: string) {
   const semana = new Date(`${dia}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'long', timeZone: 'UTC' });
@@ -47,19 +46,6 @@ export function acaoDaLinha(l: LembreteDaTela) {
   if (!l.motivo) return '';
   if (!l.liberar) return MOTIVOS[l.motivo].acao;
   return l.motivo === 'PIX_CONFERIDO_SEM_BAIXA' ? 'Se o dinheiro entrou, registre o pagamento. Se não entrou, libere o lembrete.' : `${MOTIVOS[l.motivo].acao} Se não foi, libere o lembrete.`;
-}
-/** O aviso depois de decidir, pela lista que o servidor devolveu: nunca diz que voltou o que continua impedido. */
-export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, antes: Lista, depois: Lista) {
-  if (pedido.acao === 'pausar') {
-    const n = pedido.alcance === 'FAMILIA' ? antes.livres.filter((x) => x.clienteId === l.clienteId).length : 1;
-    return `${plural(n, 'mensagem pausada', 'mensagens pausadas')} para ${l.familia}.`;
-  }
-  if (pedido.acao === 'liberar') {
-    return depois.livres.some((x) => x.parcelas.some((p) => p.parcelaId === pedido.parcelaId)) ? `Lembrete de ${l.familia} liberado. Ele está em Para lembrar.`
-      : `Liberado, mas ainda há outro motivo para não lembrar ${l.familia}. Veja em Não lembrar agora.`;
-  }
-  if (!depois.livres.some((x) => (l.motivo === 'PAUSADO_FAMILIA' ? x.clienteId === l.clienteId : l.chaves.some((k) => x.chaves.includes(k))))) return `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`;
-  return l.motivo === 'PAUSADO_FAMILIA' ? `${l.familia} voltou para a lista.` : `A mensagem de ${l.familia} voltou para a lista.`;
 }
 /** 5511955000001 → (11) 95500-0001; formato desconhecido aparece como está. */
 export function telefoneBr(d: string) {
