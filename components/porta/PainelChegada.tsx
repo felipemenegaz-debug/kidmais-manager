@@ -1,5 +1,6 @@
 'use client';
 import { useState, type ReactNode } from 'react';
+import { contar } from '@/lib/porta/domain';
 import type { DadosDaPorta, Marca, Visao } from '@/lib/porta/motor';
 import type { Chegada, Motivo } from '@/lib/porta/fila';
 import { contado, contaDaCasa, diaDe, gente, horaDe, idadeEscrita, MOTIVOS, motivoEscrito } from '@/lib/porta/textos';
@@ -67,7 +68,9 @@ export default function PainelChegada({ alvo, dados, visao, inicial, impedimento
   // Uma mudança em adultos ou crianças leva junto a parte que não paga, para nunca passar do total.
   const mudar = (parte: Partial<Quantos>) => setQ(antes => { const n = { ...antes, ...parte }; return { ...n, criancasGratis: Math.min(n.criancasGratis, n.criancas), babas: Math.min(n.babas, n.adultos) }; });
   const total = q.adultos + q.criancas + (casa ? q.aniversariantes : 0);
-  const separa = !casa && ((q.criancas > 0 && regra.criancaGratisMeses !== null) || (q.adultos > 0 && !regra.babaPaga)), pagam = q.adultos + q.criancas - q.criancasGratis - (regra.babaPaga ? 0 : q.babas);
+  const separa = !casa && ((q.criancas > 0 && regra.criancaGratisMeses !== null) || (q.adultos > 0 && !regra.babaPaga)), montada = montarChegada(alvo, q, dados);
+  // A mesma conta do placar, com o limite de crianças que não pagam: o botão nunca promete o que a contagem não confirma.
+  const pagam = montada.tipo === 'CASA' ? 0 : contar([...visao.validas, { ...montada, aniversariantes: 0 }], regra, dados.contagem.contratados).pagantes - visao.contagem.pagantes;
   const nomeCurto = alvo.tipo === 'SEM_CONVITE' && [...q.nome.trim()].length === 1;
   const sub = casa ? `Marque para saber quantos estão na festa. ${contaDaCasa(regra)}.`
     : alvo.tipo === 'SEM_CONVITE' ? 'Quem não está na lista entra na conta do mesmo jeito.'
@@ -79,7 +82,7 @@ export default function PainelChegada({ alvo, dados, visao, inicial, impedimento
     {corrigindo && <p className={ui.aviso}>A idade de quem não paga mudou{regra.criancaGratisMeses === null ? ': agora toda criança paga' : ` para ${idadeEscrita(regra.criancaGratisMeses)}`}. Confira as crianças e marque de novo.</p>}
     {!corrigindo && item && item.situacao !== 'NAO_VAI' && ja > 0 && ja >= item.adultos + item.criancas && <p className={ui.aviso}>Esta família já chegou completa. Marque só se veio mais gente.</p>}
     {alvo.tipo === 'FAMILIA' && dados.repetidas.includes(alvo.chave) && <p className={ui.aviso}>A chegada foi marcada em dois aparelhos. Se foi repetida, desfaça uma delas.</p>}
-    {impedimento ? <p className={ui.aviso}>{impedimento}</p> : <form onSubmit={e => { e.preventDefault(); if (total && !nomeCurto) aoMarcar(montarChegada(alvo, q, dados)); }}>
+    {impedimento ? <p className={ui.aviso}>{impedimento}</p> : <form onSubmit={e => { e.preventDefault(); if (total && !nomeCurto) aoMarcar(montada); }}>
       <h3>Quem chegou agora</h3>
       {casa && <Passo id="q-aniversariante" rotulo="Aniversariante" valor={q.aniversariantes} maximo={10} aoMudar={v => mudar({ aniversariantes: v })} />}
       <Passo id="q-adultos" rotulo={casa ? 'Pais e outros adultos' : 'Adultos'} valor={q.adultos} aoMudar={v => mudar({ adultos: v })} />

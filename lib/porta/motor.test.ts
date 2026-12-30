@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { contar, REGRA_SUGERIDA, type Marcacao, type Regra } from './domain.ts';
-import { chaveDaFila, lerFila, type Chegada, type Guarda } from './fila.ts';
+import { chaveDaCancelada, chaveDaFila, lerFila, type Chegada, type Guarda } from './fila.ts';
 import { criarMotor, montarVisao, type DadosDaPorta, type Pedidos, type Resposta } from './motor.ts';
 
 const FESTA = '00000000-0000-4000-8000-0000000000f1', FAMILIA = '00000000-0000-4000-8000-0000000000a1';
@@ -13,7 +13,7 @@ const espera = async () => { for (let i = 0; i < 30; i++) await new Promise(r =>
 function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['regra']['situacao'], desvio = 0 }: { regra?: Partial<Regra>; situacaoRegra?: DadosDaPorta['regra']['situacao']; desvio?: number } = {}) {
   let agora = Date.parse('2027-01-16T18:00:00Z'), proximo = 1;
   const abre = new Date(agora - 60 * MIN).toISOString(), fecha = new Date(agora + 600 * MIN).toISOString();
-  const s = { rede: 'ok' as 'ok' | 'caida' | 'perde-resposta', usuario: 'u1' as string | null, recusas: [] as Array<{ codigo: string; erro: string }>, gravadas: [] as Array<Marcacao & { id: string; chave: string | null; nome: string | null; aparelho: string; em: number }>,
+  const s = { rede: 'ok' as 'ok' | 'caida' | 'perde-resposta', usuario: 'u1' as string | null, recusas: [] as Array<{ codigo: string; erro: string }>, recusaLeitura: null as { codigo: string; erro: string } | null, postFora: false, leituras: 0, noEnvio: null as (() => void) | null, gravadas: [] as Array<Marcacao & { id: string; chave: string | null; nome: string | null; aparelho: string; em: number }>,
     desfeitas: new Map<string, string | null>(), pedidos: [] as Array<Record<string, unknown>>, situacaoRegra, regra: { ...REGRA_SUGERIDA, ...regra }, guardaFalha: false };
   const guardado = new Map<string, string>();
   const guarda: Guarda = { chaves: () => [...guardado.keys()], ler: k => guardado.get(k) ?? null, gravar: (k, v) => { if (s.guardaFalha) return false; guardado.set(k, v); return true; }, apagar: k => { guardado.delete(k); } };
@@ -27,8 +27,8 @@ function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['reg
   const rede = <T,>(fazer: () => Resposta<T>): Resposta<T> => { if (s.rede === 'caida') return { tipo: 'rede' }; const r = s.usuario ? fazer() : { tipo: 'sessao' as const }; return s.rede === 'perde-resposta' ? { tipo: 'rede' } : r; };
   const pedidos: Pedidos = {
     sessao: async () => s.rede === 'caida' ? { tipo: 'rede' } : s.usuario ? { tipo: 'ok', data: { usuarioId: s.usuario } } : { tipo: 'sessao' },
-    ler: async () => rede(() => ({ tipo: 'ok', data: structuredClone(dados()) })),
-    comandar: async corpo => rede(() => {
+    ler: async () => { s.leituras++; return rede(() => s.recusaLeitura ? { tipo: 'recusa', ...s.recusaLeitura } : { tipo: 'ok', data: structuredClone(dados()) }); },
+    comandar: async corpo => { s.noEnvio?.(); return s.postFora ? { tipo: 'fora' } : rede(() => {
       s.pedidos.push(corpo);
       const recusa = s.recusas.shift();
       if (recusa) return { tipo: 'recusa', ...recusa };
@@ -37,9 +37,9 @@ function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['reg
       if (!s.gravadas.some(g => g.id === c.id)) s.gravadas.push({ tipo: c.tipo, adultos: c.adultos, criancas: c.criancas, criancasGratis: 'criancasGratis' in c ? c.criancasGratis : 0, babas: 'babas' in c ? c.babas : 0,
         aniversariantes: c.tipo === 'CASA' ? c.aniversariantes : 0, id: c.id, aparelho: c.aparelho, chave: c.tipo === 'FAMILIA' ? `f:${c.familiaId}` : null, nome: c.tipo === 'SEM_CONVITE' ? c.nome : null, em: agora + desvio - c.haSegundos * 1000 });
       return { tipo: 'ok', data: null };
-    }),
+    }); },
   };
-  const abrir = () => criarMotor({ festaId: FESTA, pedidos, guarda, agora: () => agora, uuid: () => id(proximo++) });
+  const abrir = (festaId = FESTA) => criarMotor({ festaId, pedidos, guarda, agora: () => agora, uuid: () => id(proximo++) });
   return { s, guardado, guarda, abrir, passar: (ms: number) => { agora += ms; }, agora: () => agora,
     ver: (m: ReturnType<typeof abrir>) => montarVisao(m.estado(), m.estado().dados!, m.aparelho, agora), filaGuardada: () => [...guardado.keys()].filter(k => k.startsWith('kidmais-porta:')) };
 }
@@ -88,7 +88,7 @@ test('desfazer: o que nunca saiu é cancelado no aparelho; na hora não pede mot
   assert.deepEqual([c.s.pedidos.length, c.filaGuardada().length], [0, 0]);
   const b = m.marcar(familia()); await espera();
   assert.equal(m.precisaDeMotivo(b), false); m.caiu(); assert.equal(m.precisaDeMotivo(b), true); await m.atualizar();
-  c.passar(55_000); assert.equal(m.precisaDeMotivo(b), true);
+  c.passar(59_000); assert.equal(m.precisaDeMotivo(b), false); c.passar(2_000); assert.equal(m.precisaDeMotivo(b), true);
   // Dois toques no Desfazer: um pedido só.
   m.desfazer(b, 'FAMILIA_ERRADA'); m.desfazer(b, 'FAMILIA_ERRADA'); await espera();
   assert.equal(c.s.pedidos.filter(p => p.acao === 'desfazer').length, 1); assert.equal(c.ver(m).contagem.pessoas, 0);
@@ -103,14 +103,14 @@ test('MOTIVO_OBRIGATORIO volta para a pessoa e a marcação continua contando at
   assert.deepEqual([c.ver(m).atencao.length, c.s.desfeitas.get(a), c.ver(m).contagem.pagantes], [0, 'CONTEI_ERRADO', 0]);
 });
 
-test('idade mudou: a marcação sai da conta, pede conferência e volta com id novo e a hora da primeira', async () => {
+test('idade mudou: a marcação sai da conta, pede conferência e volta com o mesmo id e a hora da primeira', async () => {
   const c = cenario(), m = c.abrir(); await m.atualizar();
   c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'A idade mudou.' });
   const quando = c.agora(), a = m.marcar(familia()); await espera();
   assert.deepEqual([c.ver(m).atencao.map(i => i.id), c.ver(m).contagem.pessoas], [[a], 0]);
   c.passar(5 * MIN); const b = m.corrigir(a, familia({ criancaGratisMeses: 59, criancasGratis: 0 })); await espera();
-  assert.notEqual(a, b);
-  assert.deepEqual([c.s.gravadas.map(g => [g.id, g.em]), c.ver(m).atencao.length, c.ver(m).contagem.pagantes], [[[b, quando]], 0, 4]);
+  assert.equal(a, b);
+  assert.deepEqual([c.s.gravadas.map(g => [g.id, g.em]), c.ver(m).atencao.length, c.ver(m).contagem.pagantes], [[[a, quando]], 0, 4]);
 });
 
 test('recusa definitiva sai da conta e fica à vista até ser tirada; o desfazer dela sai junto e o resto da fila segue', async () => {
@@ -176,4 +176,76 @@ test('sistema fora do ar não vira sem internet nem perde a tela; primeira leitu
   assert.match(m.estado().erro!.texto, /Sem internet/); assert.equal(m.estado().dados, null);
   c.s.rede = 'ok'; await m.atualizar();
   assert.deepEqual([m.estado().erro, m.estado().rede, Boolean(m.estado().dados)], [null, 'ok', true]);
+});
+
+test('recusa da leitura ou entrada vencida fecha a tela e guarda a fila; a leitura seguinte autorizada reabre e envia', async () => {
+  for (const codigo of ['FESTA_CANCELADA', 'SEM_PERMISSAO', 'PORTA_DESLIGADA', 'sessao']) {
+    const c = cenario(), m = c.abrir(); await m.atualizar();
+    c.s.rede = 'caida'; m.caiu(); m.marcar(familia()); await espera(); c.s.rede = 'ok';
+    if (codigo === 'sessao') c.s.usuario = null; else { c.s.recusaLeitura = { codigo, erro: 'Fechada.' }; c.s.recusas.push({ codigo: 'SEM_PERMISSAO', erro: 'Fechada.' }); }
+    await m.atualizar();
+    assert.deepEqual([m.estado().dados, Boolean(m.estado().erro), c.filaGuardada().length, c.s.gravadas.length], [null, true, 1, 0], codigo);
+    c.s.usuario = 'u1'; c.s.recusaLeitura = null; await m.atualizar(); await espera();
+    assert.deepEqual([m.estado().erro, c.ver(m).contagem.pagantes, c.s.gravadas.length, c.filaGuardada().length], [null, 3, 1, 0], codigo);
+  }
+});
+
+test('envio que falha não impede abrir a tela nem ver os outros aparelhos; a falha e a fila continuam à vista', async () => {
+  const c = cenario(); let m = c.abrir(); await m.atualizar(); c.s.rede = 'caida'; m.marcar(familia()); await espera();
+  c.s.rede = 'ok'; c.s.postFora = true; m = c.abrir(); await m.atualizar();
+  assert.deepEqual([Boolean(m.estado().dados), m.estado().rede, c.ver(m).aEnviar], [true, 'fora', 1]);
+  c.s.gravadas.push({ tipo: 'SEM_CONVITE', adultos: 2, criancas: 0, criancasGratis: 0, babas: 0, aniversariantes: 0, id: id(500), aparelho: id(501), chave: null, nome: null, em: c.agora() });
+  await m.atualizar(); assert.deepEqual([c.ver(m).contagem.pagantes, m.estado().rede], [5, 'fora']);
+  c.s.postFora = false; await m.atualizar(); assert.deepEqual([c.ver(m).aEnviar, m.estado().rede, c.s.gravadas.length], [0, 'ok', 2]);
+});
+
+test('desfeita enquanto era enviada e recusada pela idade: não volta para conferir', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); let a = '';
+  c.s.noEnvio = () => { c.s.noEnvio = null; m.desfazer(a, null); };
+  a = m.marcar(familia()); await espera();
+  assert.deepEqual([c.ver(m).atencao.length, m.estado().fila.length, c.filaGuardada().length, c.s.gravadas.length], [0, 0, 0, 0]);
+});
+
+test('duas abas na mesma pendência de idade: confirma nas duas e grava uma vez; pendência resolvida lá não vira outra marcação', async () => {
+  for (const avisada of [false, true]) {
+    const c = cenario(), a = c.abrir(); await a.atualizar();
+    c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const x = a.marcar(familia()); await espera();
+    const b = c.abrir(); await b.atualizar(); assert.equal(c.ver(b).atencao.length, 1);
+    const nova = familia({ criancaGratisMeses: 59, criancasGratis: 0 });
+    assert.equal(a.corrigir(x, nova), x); await espera();
+    if (avisada) b.outraAba(chaveDaFila(FESTA, 'u1', x), null);
+    assert.equal(b.corrigir(x, nova), null); await espera();
+    assert.deepEqual([c.s.gravadas.length, c.ver(b).contagem.pessoas, c.ver(b).atencao.length], [1, 4, 0]);
+    // As duas ao mesmo tempo, antes de qualquer resposta.
+    const d = cenario(), e = d.abrir(); await e.atualizar(); d.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const y = e.marcar(familia()); await espera();
+    const f = d.abrir(); await f.atualizar(); e.corrigir(y, nova); f.corrigir(y, nova); await espera();
+    assert.deepEqual([d.s.gravadas.length, d.filaGuardada().length], [1, 0]);
+  }
+});
+
+test('duas abas: cancelada numa enquanto a outra envia, com o aviso do navegador atrasado, termina desfeita', async () => {
+  // A segunda aba ainda não sabe que a primeira começou: lê do aparelho e manda desfazer.
+  const c = cenario(), a = c.abrir(); await a.atualizar(); c.s.rede = 'caida'; const x = a.marcar(familia()); await espera();
+  const b = c.abrir(); c.s.rede = 'ok'; c.s.postFora = true; await b.atualizar(); c.s.postFora = false;
+  a.desfazer(x, null); await a.atualizar(); await espera();
+  assert.deepEqual([c.s.desfeitas.has(x), c.ver(a).contagem.pessoas], [true, 0]);
+  // Leitura velha na segunda: ela cancela achando que nunca saiu; a que enviou vê a marca e desfaz.
+  const d = cenario(), e = d.abrir(); await e.atualizar(); let y = '';
+  d.s.noEnvio = () => { d.s.noEnvio = null; d.guarda.gravar(chaveDaCancelada(FESTA, 'u1', y), String(d.agora())); d.guarda.apagar(chaveDaFila(FESTA, 'u1', y)); };
+  y = e.marcar(familia()); await espera();
+  assert.deepEqual([d.s.gravadas.length, d.s.desfeitas.has(y), d.ver(e).contagem.pessoas, d.filaGuardada().length], [1, true, 0, 0]);
+  // O aviso chega depois de a marcação já ter sido lida de volta.
+  const g = cenario(), h = g.abrir(); await h.atualizar(); const z = h.marcar(familia()); await espera(); h.outraAba(chaveDaCancelada(FESTA, 'u1', z), '1'); await espera();
+  assert.deepEqual([g.s.desfeitas.has(z), g.ver(h).contagem.pessoas], [true, 0]);
+  // Cancelada antes de qualquer envio: não sai.
+  const j = cenario(), k = j.abrir(); await k.atualizar(); j.s.rede = 'caida'; const w = k.marcar(familia()); await espera(); const l = j.abrir(); j.s.rede = 'caida'; await l.atualizar();
+  k.desfazer(w, null); j.s.rede = 'ok'; await k.atualizar(); await l.atualizar(); assert.deepEqual([j.s.pedidos.length, j.s.gravadas.length], [0, 0]);
+});
+
+test('endereço da festa com maiúsculas usa a mesma fila; marca de cancelamento antiga sai em 7 dias', async () => {
+  const c = cenario(), alta = c.abrir(FESTA.toUpperCase()); await alta.atualizar(); c.s.rede = 'caida'; alta.marcar(familia()); await espera();
+  c.s.rede = 'ok'; const m = c.abrir(); await m.atualizar(); await espera(); assert.equal(c.s.gravadas.length, 1);
+  c.guarda.gravar(chaveDaCancelada(FESTA, 'u1', id(1)), String(c.agora() - 8 * 24 * 60 * MIN)); c.guarda.gravar(chaveDaCancelada(FESTA, 'u1', id(2)), String(c.agora()));
+  lerFila(c.guarda, FESTA, 'u1', c.agora()); assert.deepEqual([...c.guardado.keys()].filter(k => k.includes('cancelada')), [chaveDaCancelada(FESTA, 'u1', id(2))]);
 });

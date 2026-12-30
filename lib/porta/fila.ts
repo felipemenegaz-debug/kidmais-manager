@@ -33,13 +33,16 @@ export type ItemDaFila = {
 /** O mínimo do localStorage; `gravar` devolve false quando o navegador não guarda. */
 export type Guarda = { chaves(): string[]; ler(chave: string): string | null; gravar(chave: string, valor: string): boolean; apagar(chave: string): void };
 
-const PREFIXO = 'kidmais-porta:';
+const PREFIXO = 'kidmais-porta:', CANCELADA = 'kidmais-porta-cancelada:';
 export const CHAVE_DO_APARELHO = 'kidmais-porta-aparelho';
 /** Marcação que ninguém mais consegue enviar (o servidor aceita até 48 horas) sai do aparelho depois disto. */
 const ESQUECER_MS = 7 * 24 * 3600 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export const chaveDaFila = (festaId: string, usuarioId: string, id: string) => `${PREFIXO}${festaId}:${usuarioId}:${id}`;
+
+/** Marca de cancelamento: outra aba pode já ter começado a enviar a mesma marcação, e apagar só o item não a avisaria. Guarda a hora. */
+export const chaveDaCancelada = (festaId: string, usuarioId: string, id: string) => `${CANCELADA}${festaId}:${usuarioId}:${id}`;
 
 export function gravarItem(guarda: Guarda, festaId: string, usuarioId: string, i: ItemDaFila) {
   const comando = 'nome' in i.comando ? { ...i.comando, nome: null } : i.comando;
@@ -62,6 +65,7 @@ export function lerFila(guarda: Guarda, festaId: string, usuarioId: string, agor
   const itens: ItemDaFila[] = [];
   let deOutraPessoa = 0;
   for (const chave of guarda.chaves()) {
+    if (chave.startsWith(CANCELADA) && !(agora - Number(guarda.ler(chave)) <= ESQUECER_MS)) guarda.apagar(chave);
     if (!chave.startsWith(PREFIXO)) continue;
     const i = interpretarItem(guarda.ler(chave)), minha = chave.startsWith(`${PREFIXO}${festaId}:${usuarioId}:`);
     if (!i || (!minha && agora - i.em > ESQUECER_MS)) { guarda.apagar(chave); continue; }

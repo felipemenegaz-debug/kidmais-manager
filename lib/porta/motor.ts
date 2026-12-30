@@ -1,5 +1,5 @@
 import { contar, DESFAZER_SEM_MOTIVO_S, idadeTravada, situacaoDaPorta, type Contagem, type Marcacao, type Regra, type SituacaoPortaria, type TipoChegada } from './domain.ts';
-import { chaveDaFila, gravarItem, idDoAparelho, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
+import { chaveDaCancelada, chaveDaFila, gravarItem, idDoAparelho, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
 import type { ItemPorta } from '../convites/lista-porta.ts';
 
 /**
@@ -30,10 +30,11 @@ export type Pedidos = {
 };
 export type Dependencias = { festaId: string; pedidos: Pedidos; guarda: Guarda; agora(): number; uuid(): string };
 export type Rede = 'ok' | 'sem-internet' | 'fora' | 'sessao';
+type Falha = Exclude<Rede, 'ok'>;
 
 export type Estado = {
   dados: DadosDaPorta | null;
-  /** Falha que fecha a tela (festa cancelada, sem permissão) ou impede a primeira leitura. */
+  /** Falha que fecha a tela (festa cancelada, sem permissão, entrada vencida, porta desligada) ou impede a primeira leitura. Os dados saem; a fila fica. */
   erro: { codigo: string | null; texto: string } | null;
   rede: Rede;
   /** Hora do aparelho da última leitura e quanto o relógio do servidor está à frente dele. */
@@ -45,26 +46,32 @@ export type Estado = {
 };
 
 const INICIAL: Estado = { dados: null, erro: null, rede: 'ok', lidoEm: null, desvio: 0, fila: [], espera: null, semGuarda: false, deOutraPessoa: 0 };
-const SEM_LEITURA: Record<Exclude<Rede, 'ok'>, string> = {
-  'sem-internet': 'Sem internet. Confira a conexão e tente de novo.', fora: 'O sistema não respondeu. Tente de novo.', sessao: 'Entre de novo para abrir a porta.',
+const SEM_LEITURA: Record<Falha, string> = {
+  'sem-internet': 'Sem internet. Confira a conexão e tente de novo.', fora: 'O sistema não respondeu. Tente de novo.', sessao: 'Sua entrada venceu. O que você marcou está guardado neste aparelho.',
 };
 /** Outra tentativa não muda a resposta. */
 const DEFINITIVAS = new Set(['PORTA_FECHADA', 'ENVIO_VENCIDO', 'MARCACAO_JA_USADA', 'CONVIDADO_NAO_ENCONTRADO', 'LIMITE_ATINGIDO', 'FESTA_CANCELADA', 'FESTA_NAO_ENCONTRADA', 'DADOS_INVALIDOS']);
 /** Vale para a fila inteira: nada adianta enviar o resto nesta volta. */
-const DE_TODOS = new Set(['SEM_PERMISSAO', 'ACESSO_COMERCIAL', 'ASSINATURA_NECESSARIA']);
-/** Folga para a ida até o servidor: quem decide se ainda dispensa motivo é o relógio dele. */
-const SEM_MOTIVO_MS = (DESFAZER_SEM_MOTIVO_S - 10) * 1000;
+const DE_TODOS = new Set(['SEM_PERMISSAO', 'ACESSO_COMERCIAL', 'ASSINATURA_NECESSARIA', 'PORTA_DESLIGADA']);
+/** Se o pedido cruzar o limite no caminho, o servidor devolve MOTIVO_OBRIGATORIO e a pessoa escolhe. */
+const SEM_MOTIVO_MS = DESFAZER_SEM_MOTIVO_S * 1000;
+
+/** O nome do "sem convite" nunca é gravado: o comando que vem de outra aba chega sem ele. */
+const comNome = (novo: ComandoDaFila, daqui: ComandoDaFila): ComandoDaFila => 'nome' in novo && 'nome' in daqui ? { ...novo, nome: daqui.nome } : novo;
 
 export function criarMotor(d: Dependencias) {
   let estado = INICIAL, usuario: string | null = null, rodando = false, deNovo = false;
+  // O servidor aceita o endereço com maiúsculas; a fila é uma só.
+  const festaId = d.festaId.toLowerCase();
   const ouvintes = new Set<() => void>();
   const aparelho = idDoAparelho(d.guarda, d.uuid);
   const mudar = (parte: Partial<Estado>) => { estado = { ...estado, ...parte }; for (const o of [...ouvintes]) o(); };
 
   function guardar(i: ItemDaFila) {
-    if (usuario && !gravarItem(d.guarda, d.festaId, usuario, i) && !estado.semGuarda) mudar({ semGuarda: true });
+    if (usuario && !gravarItem(d.guarda, festaId, usuario, i) && !estado.semGuarda) mudar({ semGuarda: true });
   }
-  const esquecer = (id: string) => { if (usuario) d.guarda.apagar(chaveDaFila(d.festaId, usuario, id)); };
+  const esquecer = (id: string) => { if (usuario) d.guarda.apagar(chaveDaFila(festaId, usuario, id)); };
+  const foiCancelada = (id: string) => usuario !== null && d.guarda.ler(chaveDaCancelada(festaId, usuario, id)) !== null;
   const incluir = (i: ItemDaFila) => { guardar(i); mudar({ fila: [...estado.fila, i] }); };
   function trocar(id: string, parte: Partial<ItemDaFila>) {
     const fila = estado.fila.map(i => i.id === id ? { ...i, ...parte } : i), novo = fila.find(i => i.id === id);
@@ -79,12 +86,27 @@ export function criarMotor(d: Dependencias) {
     mudar({ fila: estado.fila.filter(i => !fora.includes(i)) });
   }
 
-  /** false = parar esta volta (sem rede, sistema fora ou sessão encerrada). */
-  function tratar(i: ItemDaFila, r: Resposta<unknown>, pulados: Set<string>): boolean {
-    if (r.tipo === 'ok') { trocar(i.id, { situacao: 'ENVIADA' }); return true; }
-    if (r.tipo !== 'recusa') { mudar({ rede: r.tipo === 'rede' ? 'sem-internet' : r.tipo }); return false; }
+  /** Entrada vencida fecha a tela; sem rede ou com o sistema fora, a última leitura continua valendo. */
+  function falhou(rede: Falha): Falha {
+    mudar({ rede, ...(rede === 'sessao' ? { dados: null } : {}), ...(rede !== 'sessao' && estado.dados ? {} : { erro: { codigo: null, texto: SEM_LEITURA[rede] } }) });
+    return rede;
+  }
+
+  const desfazerNaFila = (id: string) => estado.fila.find(i => i.comando.acao === 'desfazer' && i.comando.chegadaId === id);
+  /** Outra aba cancelou: se daqui já saiu, o servidor pode ter gravado, e o desfazer vai atrás. */
+  function cancelarDeLa(id: string) {
+    const i = daFila(id), lida = estado.dados?.chegadas.find(c => c.id === id);
+    if (i && i.situacao !== 'ENVIADA' && (!i.tentada || i.situacao !== 'ESPERA')) tirar(id);
+    else if ((i || (lida && !lida.desfeita)) && !desfazerNaFila(id)) incluir(novoItem({ acao: 'desfazer', chegadaId: id, motivo: null }));
+  }
+
+  /** null = seguir com a fila; senão, a falha que para esta volta. */
+  function tratar(i: ItemDaFila, r: Resposta<unknown>, pulados: Set<string>): Falha | null {
+    if (r.tipo === 'ok') { trocar(i.id, { situacao: 'ENVIADA' }); return null; }
+    if (r.tipo !== 'recusa') return falhou(r.tipo === 'rede' ? 'sem-internet' : r.tipo);
     const { codigo, erro } = r;
-    if (codigo === 'IDADE_MUDOU') trocar(i.id, { situacao: 'IDADE', erro });
+    // Nada foi gravado. Se a pessoa já tinha desfeito, não há o que conferir: saem os dois.
+    if (codigo === 'IDADE_MUDOU') { if (desfazerNaFila(i.id)) tirar(i.id); else trocar(i.id, { situacao: 'IDADE', erro }); }
     else if (codigo === 'MOTIVO_OBRIGATORIO') trocar(i.id, { situacao: 'MOTIVO', erro });
     // Outro aparelho já desfez, ou não há o que desfazer: o pedido está atendido.
     else if (codigo === 'JA_DESFEITA') trocar(i.id, { situacao: 'ENVIADA' });
@@ -97,23 +119,23 @@ export function criarMotor(d: Dependencias) {
       if (codigo !== null) mudar({ espera: erro });
       for (const f of estado.fila) if (f.id === i.id || (codigo !== null && (DE_TODOS.has(codigo) || (codigo === 'REGRA_PENDENTE' && f.comando.acao === 'marcar')))) pulados.add(f.id);
     }
-    return true;
+    return null;
   }
 
-  async function enviar(): Promise<boolean> {
-    if (!estado.fila.some(i => i.situacao === 'ESPERA')) { if (estado.espera) mudar({ espera: null }); return true; }
-    // Confirma a sessão antes: sem rede, nada chega a sair, e a marcação ainda pode ser cancelada aqui.
-    if (!await identificar()) return false;
+  async function enviar(): Promise<Falha | null> {
     const pulados = new Set<string>();
     if (estado.espera) mudar({ espera: null });
     for (;;) {
       const i = estado.fila.find(f => f.situacao === 'ESPERA' && !pulados.has(f.id));
-      if (!i) return true;
+      if (!i) return null;
+      if (foiCancelada(i.id) && !i.tentada) { tirar(i.id); continue; }
       const { comando } = i;
       if (comando.acao === 'desfazer' && estado.fila.some(f => f.id === comando.chegadaId && f.situacao === 'ESPERA')) { pulados.add(i.id); continue; }
       trocar(i.id, { tentada: true });
       const r = await d.pedidos.comandar({ ...comando, id: i.id, aparelho: i.aparelho, haSegundos: Math.max(0, Math.floor((d.agora() - i.em) / 1000)) });
-      if (!tratar(i, r, pulados)) return false;
+      const falha = tratar(i, r, pulados);
+      if (foiCancelada(i.id)) cancelarDeLa(i.id);
+      if (falha) return falha;
     }
   }
 
@@ -123,29 +145,28 @@ export function criarMotor(d: Dependencias) {
     if (s.tipo === 'ok' && (usuario === null || s.data.usuarioId === usuario)) {
       if (usuario === null) {
         usuario = s.data.usuarioId;
-        const { itens, deOutraPessoa } = lerFila(d.guarda, d.festaId, usuario, d.agora());
+        const { itens, deOutraPessoa } = lerFila(d.guarda, festaId, usuario, d.agora());
         mudar({ fila: itens, deOutraPessoa });
+        for (const i of itens) if (foiCancelada(i.id)) cancelarDeLa(i.id);
       }
       return true;
     }
-    const rede: Rede = s.tipo === 'rede' ? 'sem-internet' : s.tipo === 'fora' ? 'fora' : 'sessao';
-    mudar({ rede, ...(estado.dados ? {} : { erro: { codigo: null, texto: SEM_LEITURA[rede as Exclude<Rede, 'ok'>] } }) });
+    falhou(s.tipo === 'rede' ? 'sem-internet' : s.tipo === 'fora' ? 'fora' : 'sessao');
     return false;
   }
 
-  async function reler() {
+  /** `falha` do envio continua à vista mesmo quando a leitura dá certo: ainda há o que enviar. */
+  async function reler(falha: Falha | null = null) {
     const enviadas = new Set(estado.fila.filter(i => i.situacao === 'ENVIADA').map(i => i.id));
     const r = await d.pedidos.ler();
     if (r.tipo === 'ok') {
       const agora = d.agora();
-      mudar({ dados: r.data, erro: null, rede: 'ok', lidoEm: agora, desvio: Date.parse(r.data.agora) - agora, fila: estado.fila.filter(i => !enviadas.has(i.id)) });
-    } else if (r.tipo === 'recusa') mudar({ rede: 'ok', erro: { codigo: r.codigo, texto: r.erro } });
-    else {
-      const rede = r.tipo === 'rede' ? 'sem-internet' : r.tipo;
-      mudar({ rede, ...(estado.dados ? {} : { erro: { codigo: null, texto: SEM_LEITURA[rede] } }) });
-    }
+      mudar({ dados: r.data, erro: null, rede: falha ?? 'ok', lidoEm: agora, desvio: Date.parse(r.data.agora) - agora, fila: estado.fila.filter(i => !enviadas.has(i.id)) });
+    } else if (r.tipo === 'recusa') mudar({ rede: 'ok', dados: null, erro: { codigo: r.codigo, texto: r.erro } });
+    else falhou(r.tipo === 'rede' ? 'sem-internet' : r.tipo);
   }
 
+  const temFila = () => estado.fila.some(i => i.situacao === 'ESPERA');
   /** Uma volta por vez; pedida durante outra, roda logo depois. */
   async function atualizar() {
     if (rodando) { deNovo = true; return; }
@@ -153,14 +174,27 @@ export function criarMotor(d: Dependencias) {
     try {
       do {
         deNovo = false;
-        if (usuario === null && !await identificar()) break;
-        if (await enviar()) await reler();
+        // Com fila, confirma a sessão antes de enviar: sem rede, nada chega a sair, e a marcação ainda pode ser cancelada aqui.
+        if ((usuario === null || temFila()) && !await identificar()) break;
+        // A tela abre sem esperar a fila escoar.
+        if (!estado.dados && temFila()) { await reler(); if (estado.rede === 'sessao' || estado.rede === 'sem-internet') break; }
+        const falha = await enviar();
+        if (falha !== 'sessao') await reler(falha);
       } while (deNovo && estado.rede === 'ok');
     } finally { rodando = false; }
   }
 
-  const novoItem = (comando: ComandoDaFila, em = d.agora()): ItemDaFila => ({ id: d.uuid(), aparelho, em, comando, situacao: 'ESPERA', tentada: false, erro: null });
+  const novoItem = (comando: ComandoDaFila): ItemDaFila => ({ id: d.uuid(), aparelho, em: d.agora(), comando, situacao: 'ESPERA', tentada: false, erro: null });
   const daFila = (id: string) => estado.fila.find(i => i.id === id);
+  /** Lê do aparelho o que outra aba já fez com a marcação, sem esperar o aviso do navegador. */
+  function conferirGuardada(id: string) {
+    const i = daFila(id);
+    if (!usuario || !i || i.situacao === 'ENVIADA' || estado.semGuarda) return;
+    const la = interpretarItem(d.guarda.ler(chaveDaFila(festaId, usuario, id)));
+    // Pendência que sumiu do aparelho foi resolvida na outra aba; marcação que sumiu foi enviada por ela.
+    if (!la && i.situacao !== 'ESPERA') tirar(id);
+    else if (!la ? !i.tentada : la.tentada !== i.tentada || la.situacao !== i.situacao) mudar({ fila: estado.fila.map(f => f.id === id ? { ...f, ...(la ? { situacao: la.situacao, comando: comNome(la.comando, f.comando) } : {}), tentada: i.tentada || !la || la.tentada } : f) });
+  }
   const soNoAparelho = (id: string) => { const i = daFila(id); return !!i && (i.situacao === 'RECUSADA' || i.situacao === 'IDADE' || (i.situacao === 'ESPERA' && !i.tentada)); };
   const horaDaMarca = (id: string) => {
     const i = daFila(id), c = estado.dados?.chegadas.find(x => x.id === id);
@@ -183,21 +217,28 @@ export function criarMotor(d: Dependencias) {
       return estado.rede !== 'ok' || !aberta || em === null || d.agora() - em > SEM_MOTIVO_MS;
     },
     desfazer(id: string, motivo: Motivo | null) {
-      if (soNoAparelho(id)) { tirar(id); return; }
-      const antes = estado.fila.find(i => i.comando.acao === 'desfazer' && i.comando.chegadaId === id);
+      conferirGuardada(id);
+      if (soNoAparelho(id)) {
+        // O aviso vai antes de apagar: a aba que estiver enviando desfaz depois.
+        if (usuario && daFila(id)?.situacao === 'ESPERA') d.guarda.gravar(chaveDaCancelada(festaId, usuario, id), String(d.agora()));
+        tirar(id); return;
+      }
+      const antes = desfazerNaFila(id);
       if (antes && antes.situacao !== 'MOTIVO' && antes.situacao !== 'RECUSADA') return;
       if (antes) tirar(antes.id);
       incluir(novoItem({ acao: 'desfazer', chegadaId: id, motivo }));
       void atualizar();
     },
-    /** Crianças conferidas com a idade nova: outra marcação, com a hora da primeira. A recusada nunca foi gravada. */
+    /**
+     * Crianças conferidas com a idade nova. Volta com o mesmo id e a hora da primeira: a recusada nunca foi gravada, e duas abas que
+     * confirmem a mesma pendência gravam uma vez. null = a pendência já saiu daqui (resolvida em outra aba).
+     */
     corrigir(id: string, chegada: Chegada) {
-      const antes = daFila(id);
-      const i = novoItem(chegada, antes?.situacao === 'IDADE' ? antes.em : undefined);
-      incluir(i);
-      if (antes?.situacao === 'IDADE') tirar(id);
+      conferirGuardada(id);
+      if (daFila(id)?.situacao !== 'IDADE') { void atualizar(); return null; }
+      trocar(id, { comando: chegada, situacao: 'ESPERA', tentada: false, erro: null });
       void atualizar();
-      return i.id;
+      return id;
     },
     /** Tira da tela o que não entrou, ou desiste de um desfazer. */
     descartar(id: string) { const i = daFila(id); if (i && ['IDADE', 'MOTIVO', 'RECUSADA'].includes(i.situacao)) tirar(id); },
@@ -211,11 +252,14 @@ export function criarMotor(d: Dependencias) {
     },
     /** Outra aba deste aparelho mexeu na fila da mesma pessoa: `valor` nulo = enviada ou cancelada lá. */
     outraAba(chave: string | null, valor: string | null) {
-      if (!usuario || !chave?.startsWith(chaveDaFila(d.festaId, usuario, ''))) return;
-      const id = chave.slice(chaveDaFila(d.festaId, usuario, '').length), aqui = daFila(id), novo = valor === null ? null : interpretarItem(valor);
+      if (!usuario || !chave) return;
+      const cancelada = chaveDaCancelada(festaId, usuario, ''), item = chaveDaFila(festaId, usuario, '');
+      if (chave.startsWith(cancelada) && valor !== null) { cancelarDeLa(chave.slice(cancelada.length)); void atualizar(); return; }
+      if (!chave.startsWith(item)) return;
+      const id = chave.slice(item.length), aqui = daFila(id), novo = valor === null ? null : interpretarItem(valor);
       if (!novo) { if (aqui && aqui.situacao !== 'ENVIADA') { mudar({ fila: estado.fila.filter(i => i.id !== id) }); void atualizar(); } return; }
       if (!aqui) mudar({ fila: [...estado.fila, novo] });
-      else if (aqui.situacao !== 'ENVIADA') mudar({ fila: estado.fila.map(i => i.id === id ? { ...novo, comando: i.comando, tentada: i.tentada || novo.tentada } : i) });
+      else if (aqui.situacao !== 'ENVIADA') mudar({ fila: estado.fila.map(i => i.id === id ? { ...novo, comando: comNome(novo.comando, i.comando), tentada: i.tentada || novo.tentada } : i) });
     },
   };
 }

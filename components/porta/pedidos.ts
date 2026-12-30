@@ -20,6 +20,8 @@ async function pedir<T>(caminho: string, init: RequestInit = {}): Promise<Respos
   } catch { return { tipo: 'rede' }; } finally { clearTimeout(prazo); }
   // 409 da sessão: a página é de outra sessão ou empresa. Nada mais sai daqui até abrir de novo.
   if (r.status === 401 || (r.status === 409 && corpo?.codigo === 'AUTENTICACAO_ADMINISTRATIVA')) return { tipo: 'sessao' };
+  // Rota da porta sem código no 404: a chave foi desligada com a tela aberta.
+  if (r.status === 404 && !corpo?.codigo && caminho.endsWith('/porta')) return { tipo: 'recusa', codigo: 'PORTA_DESLIGADA', erro: 'A marcação de chegadas foi desligada. Use a lista da porta.' };
   if (r.ok && corpo?.ok === true) return { tipo: 'ok', data: corpo.data as T };
   if (r.status >= 500 || r.status === 429 || !corpo?.erro || corpo.codigo === 'AUTENTICACAO_ADMINISTRATIVA') return { tipo: 'fora' };
   return { tipo: 'recusa', codigo: corpo.codigo ?? null, erro: corpo.erro };

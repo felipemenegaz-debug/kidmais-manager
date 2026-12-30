@@ -150,8 +150,10 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
   }
   const topo = <header className={ui.topo}><Link href={`/admin/festas/${festaId}`} onClick={e => void sair(e)}>← Sair da porta</Link>{dados && visao && <Rede estado={estado} aEnviar={visao.aEnviar} />}
     <h1>{dados?.festa.nome || 'Porta da festa'}</h1>{dados && <p className={ui.ajuda}>{quandoEOnde(dados.festa)}</p>}</header>;
-  const falha = estado.erro && <div role="alert" className={ui.aviso}><p>{estado.erro.texto}</p><button type="button" className={ui.mini} onClick={() => void motor.atualizar()}>Tentar de novo</button>
-    {estado.rede === 'sessao' && <a className={ui.mini} href={loginDestaPagina()}>Entrar</a>}</div>;
+  const guardadas = dados ? 0 : estado.fila.filter(i => i.situacao === 'ESPERA').length;
+  const falha = estado.erro && <div role="alert" className={ui.aviso}><p>{estado.erro.texto}{guardadas > 0 && ` ${contado(guardadas, 'marcação ainda não foi enviada e continua guardada', 'marcações ainda não foram enviadas e continuam guardadas')} neste aparelho.`}</p><button type="button" className={ui.mini} onClick={() => void motor.atualizar()}>Tentar de novo</button>
+    {estado.rede === 'sessao' && <a className={ui.mini} href={loginDestaPagina()}>Entrar de novo</a>}
+    {estado.erro.codigo === 'PORTA_DESLIGADA' && <a className={ui.mini} href={`/admin/festas/${festaId}/porta`}>Abrir a lista da porta</a>}</div>;
   if (!dados || !visao) return <main className={`${ui.base} ${ui.porta}`}>{topo}{falha || <p role="status">Abrindo a porta…</p>}</main>;
 
   const impedimento = impedimentoDe(dados, visao), pendente = dados.regra.situacao === 'PENDENTE';
@@ -162,6 +164,7 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
   function marcar(c: Chegada) {
     const id = painel && 'corrigir' in painel && painel.corrigir ? motor.corrigir(painel.corrigir, c) : motor.marcar(c);
     setAgora(Date.now()); setBusca('');
+    if (!id) { setTorrada({ texto: 'Essa marcação já foi resolvida em outra aba.' }); fechar(true); return; }
     setTorrada({ texto: `${nomeDoAlvo(c)}: ${contado(c.adultos + c.criancas + (c.tipo === 'CASA' ? c.aniversariantes : 0), 'chegada marcada', 'chegadas marcadas')}`, id });
     fechar(true);
   }
@@ -173,9 +176,8 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
   return <main className={`${ui.base} ${ui.porta}`} data-painel={painel ? 'aberto' : undefined}>
     {topo}{falha}
     <Placar visao={visao}>
-      {(semRede || estado.rede === 'sessao' || estado.espera || estado.semGuarda || estado.deOutraPessoa > 0) && <div className={ui.inteira}>
+      {(semRede || estado.espera || estado.semGuarda || estado.deOutraPessoa > 0) && <div className={ui.inteira}>
         {semRede && <p className={ui.aviso}>{impedimento ? '' : 'Pode continuar marcando. '}O total dos outros aparelhos é o das {horaDe((estado.lidoEm ?? agora) + estado.desvio)}. Não feche esta página até aparecer “Tudo enviado”.</p>}
-        {estado.rede === 'sessao' && <p className={ui.aviso}>Sua entrada venceu. O que você marcou está guardado neste aparelho. <a href={loginDestaPagina()}>Entrar de novo para enviar</a></p>}
         {estado.rede === 'ok' && estado.espera && <p className={ui.aviso}>As marcações estão guardadas e ainda não foram enviadas. {estado.espera}</p>}
         {estado.semGuarda && <p className={ui.aviso}>Este navegador não guarda as marcações. Não feche nem atualize esta página até aparecer “Tudo enviado”.</p>}
         {estado.deOutraPessoa > 0 && <p className={ui.aviso}>{contado(estado.deOutraPessoa, 'marcação feita', 'marcações feitas')} neste aparelho com outro login ainda não {estado.deOutraPessoa === 1 ? 'foi enviada' : 'foram enviadas'}. Só aquele login envia.</p>}

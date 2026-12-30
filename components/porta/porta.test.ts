@@ -6,12 +6,13 @@ import * as motorReal from '../../lib/porta/motor.ts';
 import * as textos from '../../lib/porta/textos.ts';
 import * as listaPorta from '../../lib/convites/lista-porta.ts';
 import { REGRA_SUGERIDA, contar, type Regra } from '../../lib/porta/domain.ts';
+import * as dominio from '../../lib/porta/domain.ts';
 import type { DadosDaPorta, Estado } from '../../lib/porta/motor.ts';
 import type { Chegada } from '../../lib/porta/fila.ts';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const AGORA = Date.parse('2027-01-16T18:12:00Z');
-const css = { './porta.module.css': cssFalso, '@/lib/porta/textos': textos };
+const css = { './porta.module.css': cssFalso, '@/lib/porta/textos': textos, '@/lib/porta/domain': dominio };
 type Clique = { onClick: () => void };
 const clicar = (e: Elemento) => (e.props as unknown as Clique).onClick();
 
@@ -46,6 +47,8 @@ test('família: abre com quem falta e marca com dois toques; a criança que não
   assert.deepEqual(p.marcadas, [{ acao: 'marcar', tipo: 'FAMILIA', familiaId: id(10), adultos: 1, criancas: 2, criancasGratis: 1, babas: 0, criancaGratisMeses: 71 }]);
   p.mudar('q-criancas', 0); p.mudar('q-criancas', 2);
   assert.equal(p.passos()[2].props.valor, 0, 'a parte que não paga cai junto com as crianças');
+  // Sem lugar no limite, a criança marcada como "não paga" entra como pagante no placar, e o botão diz o mesmo.
+  const cheio = painel({ tipo: 'FAMILIA', chave: `f:${id(10)}` }, dadosDe({}, { limiteTipo: 'FIXO', limiteFixo: 0 })); cheio.mudar('q-gratis', 2); assert.equal(cheio.botao(), 'Marcar 3 chegadas (3 pagam)');
 });
 
 test('família: quem já chegou sai da conta do que falta; quem disse que não vem abre zerada; link geral envia o código', () => {
@@ -133,7 +136,10 @@ test('sem internet: diz de quando é o total dos outros e quantas faltam enviar;
   const rede = elementos(t.ver()).find(e => typeof e.type === 'function' && (e.type as { name: string }).name === 'Rede')!;
   assert.equal(texto((rede.type as (p: object) => unknown)(rede.props)), 'Sem internet: 1 a enviar');
   assert.match(t.tudo(), /Pode continuar marcando\. O total dos outros aparelhos é o das 15:12\. Não feche esta página/);
-  const s = tela({ rede: 'sessao', fila }); assert.equal(achar(s.ver(), 'a', 'Entrar de novo para enviar').props.href, '/admin/login?voltar=x');
+  const s = tela({ rede: 'sessao', fila, dados: null, erro: { codigo: null, texto: 'Sua entrada venceu.' } }); assert.equal(achar(s.ver(), 'a', 'Entrar de novo').props.href, '/admin/login?voltar=x');
+  assert.match(texto(s.ver()), /1 marcação ainda não foi enviada e continua guardada neste aparelho/);
+  const d = tela({ dados: null, fila, erro: { codigo: 'PORTA_DESLIGADA', texto: 'Desligada.' } }).ver();
+  assert.equal(achar(d, 'a', 'Abrir a lista da porta').props.href, `/admin/festas/${id(1)}/porta`); assert.equal(talvez(d, 'input', ''), undefined);
   assert.match(tela({ deOutraPessoa: 2, semGuarda: true }).tudo(), /não guarda as marcações.*2 marcações feitas neste aparelho com outro login/);
 });
 
