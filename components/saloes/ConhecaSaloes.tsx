@@ -9,6 +9,7 @@ import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
 import type { SalaoPublico } from "@/lib/agenda/salao-publico";
 import { linkContatoBuffet } from "@/components/disponibilidade/convidados-tela";
+import { buscaDaAgenda } from "@/components/disponibilidade/pacotes-da-data";
 import {
   diferencas, faixaCombinado, linhaNumeros, mesPorExtenso, organizar, selecaoInicial, seguirSemEtapa, seloAlternativa, textoAvisoSalao, motivoDaRecusa,
   textoSituacao, type ListaPublica,
@@ -16,7 +17,7 @@ import {
 import styles from "./ConhecaSaloes.module.css";
 
 /** Parâmetros que a disponibilidade passa adiante (o mesmo horário segue para o /fechamento). */
-const PARAMETROS = ["data", "codigoPeriodo", "configuracaoId", "inicio", "fim", "ajuste", "periodo", "convidados"] as const;
+const PARAMETROS = ["data", "codigoPeriodo", "configuracaoId", "inicio", "fim", "ajuste", "periodo", "convidados", "pacote"] as const;
 
 function Galeria({ salao, empresa }: { salao: SalaoPublico; empresa: string }) {
   const [atual, setAtual] = useState(0);
@@ -109,6 +110,9 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       const atuais = new URLSearchParams(window.location.search);
       const consulta = new URLSearchParams(Object.fromEntries(
         ["data", "configuracaoId", "inicio", "fim", "convidados"].map((k) => [k, atuais.get(k) ?? ""])));
+      // Pacote já escolhido na agenda: só aparecem os salões que o recebem.
+      const pacoteEscolhido = atuais.get("pacote");
+      if (pacoteEscolhido) consulta.set("pacote", pacoteEscolhido);
       const seguir = () => {
         const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
         for (const k of PARAMETROS) { const v = atuais.get(k); if (v) p.set(k, v); }
@@ -166,7 +170,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
     navegar.push(`${paginaPublica("/orcamento", empresa, null, embutida)}?${p}`);
   }
 
-  const voltar = paginaPublica("/disponibilidade", empresa, null, embutida) + (convidados > 0 ? `?convidados=${convidados}` : "");
+  const voltar = paginaPublica("/disponibilidade", empresa, null, embutida) + buscaDaAgenda({ convidados, data: params?.get("data"), pacote: params?.get("pacote"), inicio: params?.get("inicio") });
 
   return (
     <main className={styles.page}>

@@ -2,7 +2,7 @@
  * S-C (convidados primeiro): regras da tela pública de disponibilidade, sem React, para os testes de cliente.
  * O servidor só manda contagens e motivos (nunca ids ou nomes de salão); aqui viram os textos do calendário e dos períodos.
  */
-import type { CapacidadeConvidadosPublica, DisponibilidadeDataPublica } from "../../lib/disponibilidade/services/models.ts";
+import type { DisponibilidadeDataPublica } from "../../lib/disponibilidade/services/models.ts";
 import type { ContatoPublico } from "../../lib/fechamentos/marca-publica.ts";
 
 export type EstadoDia = "NEUTRO" | "MINIMO" | "DISPONIVEL" | "PARCIAL" | "INDISPONIVEL" | "SEM_SALAO" | "SEM_PACOTE";
@@ -14,10 +14,9 @@ export function minimoDoDia(dia?: DisponibilidadeDataPublica) {
   return Math.min(...livres.map(p => p.minimoFaturavel!));
 }
 
-export function legendaMinimo(dias: DisponibilidadeDataPublica[], convidados: number | null) {
-  const minimos = new Set(dias.map(minimoDoDia).filter(n => n !== null));
-  if (!minimos.size || !convidados) return null;
-  return minimos.size === 1 ? `Mínimo de ${[...minimos][0]} convidados` : `Cobrança mínima acima de ${convidados} convidados`;
+/** O calendário tem dois estados: há algum horário à venda, ou não há. */
+export function diaVendavel(info: DisponibilidadeDataPublica | undefined) {
+  return Boolean(info?.periodos.some((p) => p.status === "DISPONIVEL"));
 }
 
 /** Dia do calendário: sem salão para N (motivo CAPACIDADE) tem estado próprio, diferente de ocupado. */
@@ -28,14 +27,6 @@ export function estadoDoDia(info: DisponibilidadeDataPublica | undefined): Estad
   if (disponiveis === 0) return info.motivoDia?.motivo === "CAPACIDADE" ? "SEM_SALAO" : "INDISPONIVEL";
   if (minimoDoDia(info) !== null) return "MINIMO";
   return disponiveis < info.periodos.length ? "PARCIAL" : "DISPONIVEL";
-}
-
-/** Texto do período ou do horário; null = sem capacidade por salão (texto de antes). */
-export function textoCapacidade(capacidade: CapacidadeConvidadosPublica | undefined, convidados: number | null) {
-  if (!capacidade || !convidados) return null;
-  if (capacidade.motivo === "CAPACIDADE") return `Sem salão para ${convidados}`;
-  if (capacidade.motivo === "OCUPADO") return "Indisponível";
-  return capacidade.opcoes === 1 ? "Só 1 opção de salão" : `${capacidade.opcoes} opções de salão`;
 }
 
 /**

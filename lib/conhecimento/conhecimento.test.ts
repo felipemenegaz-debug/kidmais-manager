@@ -210,7 +210,7 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "pre-reserva-e-sinal": { versao: 1, sha256: "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827", em: "2026-12-26" },
   "pix-automatico": { versao: 1, sha256: "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89", em: "2026-12-26" },
   // 29/12/2026 (Felipe: "Aprovo e publique"): v2, com o desconto de uma única data e os descontos na Agenda.
-  "descontos-e-promocoes": { versao: 2, sha256: "aaf4a3713987268ae8fc9efe4b993d357bbd57dd5b6a0311dd74d87e9b7f134e", em: "2026-12-29" },
+  "descontos-e-promocoes": { versao: 3, sha256: "dff34b9adeadb70b8dc76fc2b9e5dbe25937cd6e41c85e8a806008afb4792542", em: "2026-12-29" },
   // 27/12/2026 (Felipe: "Aprovo os 2"): lote 4, comercial e marketing.
   "oportunidades": { versao: 1, sha256: "4a050a8a450bc7c5399a4133058e6dca19476f8358b537a045ed846b963f57cd", em: "2026-12-27" },
   "canais-de-aquisicao": { versao: 1, sha256: "3bd2a40f84687306f80f4ecc372317171ae59360146608ea7dc6b73df0f55bc2", em: "2026-12-27" },

@@ -91,7 +91,7 @@
 
 .card {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(330px, .8fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -148,7 +148,6 @@
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 999px; }
 .legendAvailable { background: var(--mint); }
-.legendPartial { background: var(--amber); }
 .legendUnavailable { background: var(--rose); }
 
 .errorBox {
@@ -192,10 +191,7 @@
 .day:not(:disabled):hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(33, 54, 99, .08); }
 .day strong { font-size: 14px; }
 .day small { align-self: flex-end; font-size: 16px; font-weight: 900; }
-.minimumSymbol { color: var(--ia-lilas); }
-.dayMinimum { background: #322447; color: var(--ia-lilas); }
 .dayAvailable { background: #173934; }
-.dayPartial { background: #45331e; color: var(--amber); }
 .dayUnavailable { background: #3f2334; color: var(--rose); }
 .dayNeutral { background: var(--surface); color: var(--muted); }
 .dayPast { opacity: .38; cursor: not-allowed; }
@@ -227,72 +223,14 @@
   gap: 4px;
 }
 .selectedDate span { color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-size: 9px; font-weight: 850; }
-.selectedDate strong { text-transform: capitalize; font-size: 15px; }
+.selectedDate strong { font-size: 15px; }
+.selectedDate strong::first-letter { text-transform: uppercase; }
 
 .selectionStep { margin-top: 20px; }
 .stepHeading { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; }
 .stepHeading div { display: flex; flex-direction: column; gap: 2px; }
-.stepHeading strong { font-size: 14px; }
-.stepHeading small { color: var(--muted); font-size: 11px; }
-
-.periodGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.periodCard {
-  min-height: 95px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
-  display: flex;
-  gap: 10px;
-  text-align: left;
-  cursor: pointer;
-  color: var(--text);
-}
-.periodCard > span { font-size: 20px; }
-.periodCard > div { display: flex; flex-direction: column; gap: 3px; }
-.periodCard strong { font-size: 12px; }
-.periodCard small { color: var(--muted); font-size: 11px; }
-.periodCard b { margin-top: 3px; color: var(--mint); font-size: 10px; }
-.periodCard:disabled { background: var(--surface); opacity: .55; cursor: not-allowed; }
-.periodCard:disabled b { color: var(--rose); }
-.periodSelected { border-color: var(--lilac); box-shadow: 0 0 0 2px rgba(116, 73, 216, .1); }
-
-.timeList { display: grid; gap: 8px; }
-.timeButton {
-  min-height: 58px;
-  padding: 0 13px;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--surface);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-}
-.timeButton span { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.timeButton strong { font-size: 13px; }
-.timeButton small { color: var(--sky); font-size: 9px; font-weight: 850; }
-.timeButton b { color: var(--sky); font-size: 10px; }
-.timeButton:disabled { background: #3f2334; border-color: #684453; cursor: not-allowed; opacity: .7; }
-.timeButton:disabled b { color: var(--rose); }
-.timeSelected { border-color: var(--lilac); background: #2c2447; box-shadow: 0 0 0 2px rgba(116, 73, 216, .1); }
-
-.summary {
-  margin-top: 18px;
-  padding: 14px 15px;
-  border: 1px solid #396859;
-  border-radius: 14px;
-  background: #173934;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.summary span { color: var(--mint); font-size: 9px; text-transform: uppercase; letter-spacing: .08em; font-weight: 850; }
-.summary strong { color: var(--mint); font-size: 16px; }
-.summary small { color: var(--mint); text-transform: capitalize; }
+.stepHeading strong, .stepHeading h2 { margin: 0; font-size: 16px; }
+.stepHeading small { color: var(--muted); font-size: 13px; }
 
 .continueButton {
   width: 100%;
@@ -314,8 +252,107 @@
   margin: 12px 3px 0;
   color: var(--muted);
   line-height: 1.5;
-  font-size: 10px;
+  font-size: 13px;
 }
+
+/* Pacote e horário na mesma tela (D-AG-1, 28/12/2026). */
+.packageList { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.packageOption {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.packageOptionSelected { border-color: var(--lilac); background: #241f42; box-shadow: 0 0 0 2px #b990ff33; }
+.packageHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.packageHead > div:first-child { min-width: 0; }
+.packageHead h3 { margin: 0; color: var(--text); font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.packageTag {
+  display: inline-block;
+  margin-top: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--mint);
+  border-radius: 999px;
+  color: var(--mint);
+  font-size: 12px;
+  font-weight: 750;
+}
+.packagePrice { flex: none; display: grid; justify-items: end; font-variant-numeric: tabular-nums; }
+.packagePrice s { color: var(--muted); font-size: 13px; }
+.packagePrice strong { color: var(--text); font-size: 18px; }
+.packagePrice strong small { color: var(--muted); font-size: 12px; font-weight: 500; }
+.packageNote { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.packagePix { margin: 4px 0 0; color: var(--mint); font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.packageDescription { margin: 6px 0 0; color: var(--text); font-size: 14px; line-height: 1.5; }
+.startList { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.startButton,
+.adjust button,
+.moreButton,
+.otherPackages button,
+.retry {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0b1530;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.startButton { display: grid; place-items: center; min-width: 78px; }
+.startButton small { color: var(--muted); font-size: 12px; font-weight: 600; }
+.startButton[aria-pressed="true"],
+.adjust button[aria-pressed="true"] { border-color: transparent; background: var(--lilac); color: var(--ia-tinta); }
+.startButton[aria-pressed="true"] small { color: var(--ia-tinta); }
+.adjust { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.adjust > span { color: var(--muted); font-size: 13px; }
+.adjust > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.freeStart { display: grid; gap: 6px; margin-top: 12px; color: var(--muted); font-size: 13px; }
+.freeStart select {
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0b1530;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+.freeStart select:focus-visible,
+.otherPackages summary:focus-visible { outline: 3px solid var(--lilac); outline-offset: 3px; }
+.moreButton { width: 100%; margin-top: 12px; font-size: 14px; }
+.otherPackages { margin-top: 12px; color: var(--muted); font-size: 14px; }
+.otherPackages summary { padding: 12px 2px; min-height: 44px; cursor: pointer; }
+.otherPackages ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.otherPackages li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.otherPackages li strong { color: var(--text); }
+.otherPackages li a { color: var(--sky); font-weight: 750; padding: 10px 0; }
+.otherPackages li button { margin-left: auto; padding: 8px 12px; font-size: 13px; }
+.loadingPackages { margin: 20px 2px; color: var(--muted); font-size: 14px; }
+.retry { min-height: 44px; margin-left: 6px; font-size: 13px; }
+/* Resumo que acompanha a rolagem; na página embutida o quadro tem a altura do conteúdo e ele fica no fim da lista. */
+/* Só acompanha a rolagem depois da escolha: antes, cobriria os horários do último cartão. */
+.bookingBarReady { position: sticky; bottom: 12px; z-index: 2; }
+.bookingBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--lilac);
+  border-radius: 16px;
+  background: #0d1836;
+  box-shadow: 0 12px 30px #010513b3;
+}
+.bookingBar > div { display: grid; gap: 2px; min-width: 0; }
+.bookingBar strong { color: var(--text); font-size: 15px; }
+.bookingBar span { color: var(--muted); font-size: 13px; }
+.bookingBar .continueButton { flex: none; width: auto; margin-top: 0; padding: 0 18px; font-size: 14px; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (max-width: 860px) {
   .card { grid-template-columns: 1fr; }
@@ -336,13 +373,19 @@
   .day { padding: 7px; }
   .day strong { font-size: 12px; }
   .legend { gap: 8px; }
-  .periodGrid { grid-template-columns: 1fr; }
+  .packageOption { padding: 14px; }
+  .bookingBar { flex-wrap: wrap; }
+  .bookingBarReady { bottom: 8px; }
+  .bookingBar .continueButton { flex: 1 1 100%; }
 }
 
 @media (prefers-reduced-motion: reduce), (hover: none) {
   .day { transition: none; }
   .day:not(:disabled):hover { transform: none; }
 }
+
+/* Foco posto pela página (não pelo Tab) depois de trocar de data ou de "Ver mais". */
+.selectionPanel:focus, .packageHead h3:focus { outline: none; }
 
 /* S-C: convidados primeiro (passo 1), dia "sem salão para N" e sugestões quando a data não tem encaixe. */
 .guestCard {
@@ -386,8 +429,6 @@
 .guestSummary span { color: var(--muted); font-size: 10px; font-weight: 850; text-transform: uppercase; letter-spacing: .08em; }
 .guestSummary strong { color: var(--text); font-size: 17px; }
 .guestSummary button { margin-left: auto; color: var(--lilac); }
-.dayNoRoom { background: #2c2447; color: var(--lilac); border-style: dashed !important; }
-.legendNoRoom { background: var(--lilac); }
 .noFit {
   display: grid;
   gap: 10px;
@@ -401,14 +442,12 @@
 }
 .noFit strong { color: var(--text); font-size: 14px; }
 .noFitDates { display: flex; flex-wrap: wrap; gap: 8px; }
-.noFitDates button { text-transform: capitalize; }
+.noFitDates button::first-letter { text-transform: uppercase; }
 .noFit a, .errorBox a { color: var(--lilac); font-weight: 850; }
 @media (max-width: 620px) {
   .guestCard { padding: 13px; border-radius: 18px; }
   .guestInputRow .continueButton { flex: 1 1 100%; }
 }
-
-.dayNoPackage { background: var(--surface); color: var(--muted); border: 1px dashed var(--muted); }
 
 /* Desconto por dia da semana (23/11/2026): faixa, selo no dia e aviso no painel, no padrão iA.Fest (prévia aprovada). */
 @property --angulo-desconto { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
@@ -488,11 +527,11 @@
 
 .day { position: relative; }
 /* Promoção de pacote (154): estrela num canto livre do dia (Fable r1: no topo esquerdo cobria o número) e na legenda.
-   Desktop: rodapé esquerdo (selo no topo direito, símbolo no rodapé direito). Até 620px: topo direito (o selo desce ao rodapé). */
+   Topo direito: o número fica no topo esquerdo e o selo no rodapé, em qualquer largura. */
 .promoStar {
   position: absolute;
-  bottom: 9px;
-  left: 10px;
+  top: 9px;
+  right: 9px;
   font-style: normal;
   font-size: 11px;
   line-height: 1;
@@ -500,15 +539,17 @@
   text-shadow: 0 0 8px #7dd3fc66;
 }
 .promoLegend { font-style: normal; color: var(--sky); }
-.discountOrigins { margin: 4px 0 2px; padding-left: 16px; font-size: 12px; line-height: 1.45; color: var(--muted); }
 .dayDiscount { background-image: radial-gradient(ellipse at 100% 0%, #3b1d7a66, transparent 65%); }
+/* O selo fica no rodapé, no lugar do símbolo: no topo cobria o número do dia (a cor da célula continua dizendo o estado). */
+.dayDiscount small { visibility: hidden; }
 .discountBadge {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
   overflow: hidden;
   font-style: normal;
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 900;
@@ -528,44 +569,15 @@
   mix-blend-mode: soft-light;
 }
 
-.discountInfo {
-  position: relative;
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  margin-top: 16px;
-  padding: 13px 15px;
-  border-radius: 14px;
-  text-align: left;
-  color: var(--text);
-  background: radial-gradient(ellipse at 0% 0%, #3b1d7a88, transparent 60%), #1a1838cc;
-}
-.discountInfo::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(110deg, var(--lilac), var(--sky));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  opacity: .7;
-  pointer-events: none;
-}
-.discountInfo > .discountChip { margin-top: 2px; }
-.discountInfo div span { display: block; color: var(--lilac); font-size: 9px; font-weight: 850; text-transform: uppercase; letter-spacing: .08em; }
-.discountInfo strong { display: block; margin-top: 3px; font-size: 15px; }
-.discountInfo small { display: block; margin-top: 3px; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
-.discountInfoNeutral { background: var(--surface); }
-.discountInfoNeutral::before { background: var(--line); }
-.discountInfoNeutral div span { color: var(--muted); }
-
 @media (max-width: 620px) {
-  /* Célula estreita: o selo desce para o rodapé (no lugar do símbolo; a cor da célula continua dizendo o estado). */
-  .discountBadge { top: auto; right: auto; bottom: 6px; left: 50%; transform: translateX(-50%); padding: 1px 4px; font-size: 8.5px; }
-  .dayDiscount small { visibility: hidden; }
-  .promoStar { bottom: auto; left: auto; top: 4px; right: 4px; font-size: 9px; }
+  .promoStar { top: 4px; right: 4px; font-size: 9px; }
+}
+
+/* Célula estreita: no celular e quando as duas colunas dividem uma tela média. */
+@media (max-width: 620px), (min-width: 861px) and (max-width: 1100px) {
+  .discountBadge { bottom: 6px; padding: 1px 4px; font-size: 8.5px; }
+  /* "até 23,5%" em duas linhas para caber na célula. */
+  .discountBadgeLong { bottom: 4px; width: min-content; border-radius: 8px; line-height: 1.05; text-align: center; white-space: normal; }
 }
 
 /* Telas de ~320px (Fable r4 P3): a ★ menor e no canto, longe do segundo dígito. */
