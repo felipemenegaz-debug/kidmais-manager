@@ -343,11 +343,11 @@ export function formularioDoConjunto(opcoes: Array<{ nome: string; recomendada: 
 /** Preço da tabela lido do servidor para uma parte: null = a tabela não tem preço para este caso. */
 export type PrecoDaTabela = { modo: Cobranca; centavos: number };
 
-/** Convidados cobrados (o maior entre os reais e o mínimo faturável), ou null enquanto não der para saber. */
+/** Convidados reais e cobrados (o maior entre os reais e o mínimo faturável), ou null enquanto não der para saber. */
 export function convidadosDoPreco(f: Pick<Formulario, 'convidados' | 'minimoFaturavel'>) {
   const reais = lerInteiro(f.convidados, 1, LIMITE_CONVIDADOS);
   const minimo = f.minimoFaturavel.trim() ? lerInteiro(f.minimoFaturavel, 1, LIMITE_CONVIDADOS) : reais;
-  return 'valor' in reais && 'valor' in minimo ? Math.max(reais.valor, minimo.valor) : null;
+  return 'valor' in reais && 'valor' in minimo ? { reais: reais.valor, cobrados: Math.max(reais.valor, minimo.valor) } : null;
 }
 
 /** Endereço da leitura do preço de um pacote para a festa do formulário; null enquanto falta data, horário ou convidados. */
@@ -355,7 +355,7 @@ export function consultaDoPreco(f: Formulario, pacote: string) {
   const { configuracaoId } = partesDoHorario(f.horario);
   const convidados = convidadosDoPreco(f);
   if (!f.data || !configuracaoId || !pacote || convidados === null) return null;
-  return `/api/admin/propostas-fechamento/preco-tabela?${new URLSearchParams({ pacote, data: f.data, configuracaoId, convidados: String(convidados) })}`;
+  return `/api/admin/propostas-fechamento/preco-tabela?${new URLSearchParams({ pacote, data: f.data, configuracaoId, convidados: String(convidados.reais), cobrados: String(convidados.cobrados) })}`;
 }
 
 /** Valor em vigor de uma parte: o digitado, ou o da tabela enquanto ninguém digitou. Sem preço lido, o campo fica vazio. */
