@@ -19,7 +19,7 @@ import type { PortaWallE } from "./worker.ts";
  *  outro mês ou fora do escopo não envia; o 80% pendente sai mesmo depois de 100%, nas duas conversas ou na mesma; prazo
  *  vencido desfaz a tentativa; U7 reserva desfeita não deixa marca; U8 motivos na lista; U9 marca que falha não desfaz a
  *  mensagem nem a contagem (Wall-e e painel); U10 sem vaga para o grupo, resposta revogada e envio recusado ou incerto;
- *  U11 o 100% espera o 80% da empresa, em conversas distintas; U12 dois workers não perdem a última tentativa; U13 repetição
+ *  U11 o 100% espera o 80% da empresa, em conversas distintas; U12 dois workers não perdem a última tentativa nem trocam a ordem dos e-mails; U13 repetição
  *  com o mesmo conteúdo depois de mudar nome e endereço; U14 resposta vencida na fila; U15 total da recusa sob a trava.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
@@ -185,25 +185,49 @@ test("F2: uso do mês, motivo do silêncio e e-mails de 80% e 100%, uma vez por 
     // U12 — última tentativa: enquanto um worker a reserva e perde o prazo, o outro não encerra a marca.
     const opcoes = { escopo: async () => ({ multi: false, piloto: A }) }, ha = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
     const pendente = (extra: object) => marcar({ mes: mesAtual, nivel: "AVISO", ...extra });
-    const antes12 = doLimite().length;
-    for (const atraso of [0, 11]) {
-      await pendente({ feitos: [resumoDe(adm.email)], destinos: { [resumoDe(rep.email)]: { n: 2, em: ha(11), primeira: ha(60) } } });
-      let abriu = false, passos12 = 0, noMeio = "";
+    // As duas marcas pendentes na mesma conversa; falta só rep, com a última tentativa de 80%.
+    const duas = async () => {
+      const base = { mes: mesAtual, limite: 1000, aviso: 800, acaba: null, estado: "PENDENTE", feitos: [resumoDe(adm.email)] };
+      await q("UPDATE whatsapp_atendimento_conversas SET contexto = contexto || jsonb_build_object('avisoLimite', $2::jsonb) WHERE id = $1", [cv2.id, JSON.stringify({
+        AVISO: { ...base, nivel: "AVISO", destinos: { [resumoDe(rep.email)]: { n: 2, em: ha(11), primeira: ha(60) } } }, LIMITE: { ...base, nivel: "LIMITE", destinos: {} } })]);
+    };
+    // O 1º worker para logo depois da transação `parada` (1 reserva, 2 despacho); o 2º roda inteiro `atraso` minutos à frente;
+    // o 1º volta com o prazo vencido (ou não, em `semPrazo`).
+    const corrida = async (parada: number, atraso: number, semPrazo = false) => {
+      await duas();
+      const inicio = doLimite().length;
+      let feitas = 0, voltou = false, noMeio = "";
       await avisarLimitesPendentes(async (f) => {
         const r = await withTransaction(f as never);
-        if (!abriu) {
-          abriu = true;
+        if (++feitas === parada) {
           await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", { ...opcoes, agora: () => new Date(Date.now() + atraso * 60_000) });
-          noMeio = (await conversa(c2)).contexto.avisoLimite.AVISO.estado;
+          noMeio = (await conversa(c2)).contexto.avisoLimite.AVISO.estado; voltou = true;
         }
         return r as never;
-      }, "staging", enviarEmail, "https://x.test", { ...opcoes, prazo: 1, relogio: () => passos12++ });
-      const m12 = (await conversa(c2)).contexto.avisoLimite.AVISO;
-      assert.equal(noMeio, atraso ? "FEITO" : "PENDENTE", "U12: o outro worker só encerra depois de 10 minutos");
-      assert.deepEqual([m12.estado, m12.destinos[resumoDe(rep.email)].n, doLimite().length], ["PENDENTE", 2, antes12], `U12: a tentativa voltou e a marca segue pendente (${atraso} min)`);
+      }, "staging", enviarEmail, "https://x.test", { ...opcoes, prazo: 1, relogio: () => (voltou && !semPrazo ? 1 : 0) });
+      const m = (await conversa(c2)).contexto.avisoLimite;
+      return { noMeio, sairam: niveis(inicio), aviso: m.AVISO.estado, n: m.AVISO.destinos[resumoDe(rep.email)].n, inicio };
+    };
+    const terminar = async (inicio: number) => { await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes); return niveis(inicio); };
+    for (const parada of [1, 2]) {
+      const r = await corrida(parada, 0);
+      assert.deepEqual([r.noMeio, r.sairam, r.aviso, r.n], ["PENDENTE", [], "PENDENTE", 2], `U12: na hora, o outro espera e a tentativa volta (parada ${parada})`);
+      assert.deepEqual(await terminar(r.inicio), ["AVISO", "LIMITE"], `U12: a última tentativa sai, e antes do de 100% (parada ${parada})`);
     }
-    await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes);
-    assert.deepEqual(doLimite().slice(antes12).map((m) => m.para), [rep.email], "U12: a última tentativa sai");
+    for (const semPrazo of [false, true]) {
+      const r = await corrida(1, 11, semPrazo);
+      assert.deepEqual([r.noMeio, r.sairam, r.aviso, r.n], ["FEITO", ["AVISO", "LIMITE"], "FEITO", 3], "U12: reserva parada há 11 minutos: o outro envia os dois, na ordem");
+      assert.deepEqual(await terminar(r.inicio), ["AVISO", "LIMITE"], "U12: quem voltou não envia nem reabre");
+    }
+    const parado = await corrida(2, 11);
+    assert.deepEqual([parado.noMeio, parado.sairam, parado.aviso, parado.n], ["FEITO", ["LIMITE"], "FEITO", 3], "U12: parado depois do despacho, a tentativa conta como usada");
+    assert.deepEqual(await terminar(parado.inicio), ["LIMITE"], "U12: o de 80% nunca sai depois do de 100%");
+    // Primeira tentativa (n=0): a reserva recente de um worker também segura o outro.
+    await pendente({ feitos: [resumoDe(adm.email)], destinos: { [resumoDe(rep.email)]: { n: 0, em: ha(1) } } });
+    assert.equal((await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes)).enviados, 0, "U12: primeira reserva recente espera");
+    assert.equal((await conversa(c2)).contexto.avisoLimite.AVISO.estado, "PENDENTE");
+    await pendente({ feitos: [resumoDe(adm.email)], destinos: { [resumoDe(rep.email)]: { n: 0, em: ha(11) } } });
+    assert.equal((await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes)).enviados, 1, "U12: primeira reserva abandonada volta");
 
     // U13 — aceito sem confirmação e, antes da repetição, a empresa muda de nome e o painel de endereço.
     await pendente({ feitos: [resumoDe(adm.email)] });
@@ -268,10 +292,18 @@ test("F2: uso do mês, motivo do silêncio e e-mails de 80% e 100%, uma vez por 
     await receber(c14); await processar();
     assert.deepEqual([(await conversa(c14)).estado, (await sinalDe(c14)).respostaVencida], ["IA", false], "U14: a entrada nova supera o sinal");
     // U14b — vence entre a reserva e o despacho, com a contagem do mês indisponível.
-    const semConta = carregarAtendimento(A, "staging", {}, { ...tetoA, tem135: async () => { await new Promise((ok) => setTimeout(ok, 5000)); return false; } }).worker;
     const c15 = contato(); await receber(c15); await worker.processarLote(deps, { maxTarefas: 1 });
-    await q("UPDATE whatsapp_atendimento_mensagens SET criada_em = clock_timestamp() - interval '14 minutes 57 seconds' WHERE conversa_id = $1 AND direcao = 'SAIDA' AND estado = 'PENDENTE'", [(await conversa(c15)).id]);
-    await semConta.processarLote(deps, { maxTarefas: 1 });
+    const cv15 = await conversa(c15);
+    const saida15 = async (tx: { query: (sql: string, v: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }) => (await tx.query("SELECT estado FROM whatsapp_atendimento_mensagens WHERE conversa_id = $1 AND direcao = 'SAIDA'", [cv15.id])).rows[0]?.estado;
+    let noDespacho = 0;
+    const semConta = carregarAtendimento(A, "staging", {}, { ...tetoA, tem135: async (tx: never) => {
+      // Só no despacho a saída já está PROCESSANDO: o relógio avança aqui, nunca antes da reserva.
+      if (!noDespacho && await saida15(tx) === "PROCESSANDO") { noDespacho++; t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 16 * 60_000 }); }
+      return false;
+    } }).worker;
+    try { await semConta.processarLote(deps, { maxTarefas: 1 }); } finally { t.mock.timers.reset(); }
+    assert.equal(noDespacho, 1, "U14b: a saída chegou ao despacho dentro do prazo");
+    assert.equal(await saida15(c as never), "CANCELADA");
     assert.deepEqual([(await conversa(c15)).estado, (await sinalDe(c15)).respostaVencida], ["IA", true], "U14b: vencida no despacho");
     const c8 = contato(); await receber(c8); await worker.processarLote(deps, { maxTarefas: 1 });
     await servico.salvarConfiguracao(sessao, { ativo: true, nome: "Buffet sintético novo", perguntas: [], limites: { respostasPor24h: 20 }, wallE: { ativo: true }, avisoEquipe: { emails: [] } });
