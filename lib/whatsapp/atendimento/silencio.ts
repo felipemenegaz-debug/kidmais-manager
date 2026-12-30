@@ -105,6 +105,9 @@ export function paradaSoPeloLimiteDe(motivos: unknown, limite: unknown, mesAtual
   return (l?.causa === 'MES_ATINGIDO' || l?.causa === 'SEM_VAGA') && !!l.mes && l.mes < mesAtual;
 }
 
+/** A família escreveu (`em`, hora do WhatsApp) já no mês do teto atual, numa conversa parada só pelo limite de um mês anterior. */
+export const voltaNaVirada = (motivos: unknown, limite: unknown, mesAtual: string, em: string) => mesDoInstante(em) === mesAtual && paradaSoPeloLimiteDe(motivos, limite, mesAtual);
+
 const horaSp = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const partes = (iso: string) => { const p = Object.fromEntries(horaSp.formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return { dia: `${p.day}/${p.month}`, hora: `${p.hour}:${p.minute}` }; };
 function noCelular(c: SilencioCelular): MotivoSilencio {

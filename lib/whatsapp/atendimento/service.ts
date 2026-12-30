@@ -5,8 +5,8 @@ import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado, ty
 import { atendimentoAtivo, audioAtivo, ambienteAtendimento, contatoPermitido, ecosMetaAtivos, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
 import { contaNoTeto, reservarConsumo, tetoDoMes, type ConsumoSomado } from './teto-mensal.ts';
 import { marcarAvisoLimite } from './aviso-limite.ts';
-import { mesDoInstante, usoDoMes, type UsoDoMes } from './uso-mes.ts';
-import { lerSinalSilencio, paradaSoPeloLimiteDe, type CausaSilencio, type SinalSilencio } from './silencio.ts';
+import { usoDoMes, type UsoDoMes } from './uso-mes.ts';
+import { lerSinalSilencio, voltaNaVirada, type CausaSilencio, type SinalSilencio } from './silencio.ts';
 import { EM_SILENCIO_SQL, periodoDeSilencio, silencioPeloCelular, ULTIMA_DO_CELULAR_SQL } from './silencio-celular.ts';
 import { chegadaDaConversa, registrarOrigemDaEntrada } from './origem-chegada.ts';
 import { retirarProtocolo } from '../../marketing/protocolo-whatsapp.ts';
@@ -54,7 +54,7 @@ async function voltaDepoisDaVirada(tx: DbExecutor, conversa: Conversa, em: strin
   const motivos = marca && typeof marca === 'object' && !Array.isArray(marca) ? marca.motivos : passagem?.motivos;
   if (!Array.isArray(motivos) || motivos[0] !== 'LIMITE_MENSAL') return false;
   const teto = await tetoDoMes(tx, conversa.empresa_id, conversa.ambiente);
-  return !!teto && teto.estado !== 'ATINGIDO' && mesDoInstante(em) === teto.mes && paradaSoPeloLimiteDe(motivos, passagem?.limite, teto.mes);
+  return !!teto && teto.estado !== 'ATINGIDO' && voltaNaVirada(motivos, passagem?.limite, teto.mes, em);
 }
 /** Leitura complementar da tela: se falhar, a lista abre sem ela (o SAVEPOINT protege a transação). */
 async function semDerrubar<T>(tx: DbExecutor, ler: () => Promise<T>): Promise<T | null> {
@@ -822,8 +822,9 @@ export async function recuperarTrabalhosInterrompidos() {
   // Estado incerto nunca é reenviado automaticamente após reinício.
   // Fatia 8 (Astra r2, P2): a conversa que vai para a equipe aqui também recebe a marca do aviso e a hora da transição.
   // F3 do Essencial: com a equipe respondendo pelo celular, a tarefa que o worker largou só termina; a conversa segue em
-  // silêncio, fora da fila. O envio INCERTO continua indo para a equipe.
+  // silêncio, fora da fila. O mesmo vale para a tarefa de uma versão que já passou (eco, devolução ou mensagem nova, que tem
+  // a própria tarefa). O envio INCERTO continua indo para a equipe.
   const com082 = await tem082(db());
   const emSilencio = com082 ? ` AND NOT (NOT EXISTS(SELECT 1 FROM interrompidas i WHERE i.conversa_id=whatsapp_atendimento_conversas.id AND i.estado='INCERTO') AND EXISTS(SELECT 1 FROM whatsapp_atendimento_conversas c WHERE c.id=whatsapp_atendimento_conversas.id AND ${EM_SILENCIO_SQL}))` : '';
-  await db().query(`WITH interrompidas AS (UPDATE whatsapp_atendimento_mensagens SET estado=CASE WHEN estado='ENVIANDO' THEN 'INCERTO' ELSE 'FALHOU' END WHERE ambiente=$1 AND estado IN ('PROCESSANDO','ENVIANDO') AND iniciada_em < clock_timestamp()-interval '10 minutes' RETURNING conversa_id,estado) UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, "CASE WHEN EXISTS(SELECT 1 FROM interrompidas i WHERE i.conversa_id=whatsapp_atendimento_conversas.id AND i.estado='INCERTO') THEN 'ENVIO_INCERTO' ELSE 'FALHA_AO_RESPONDER' END")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id IN(SELECT conversa_id FROM interrompidas) AND estado='IA'${emSilencio}`, [ambienteAtendimento()]);
+  await db().query(`WITH interrompidas AS (UPDATE whatsapp_atendimento_mensagens SET estado=CASE WHEN estado='ENVIANDO' THEN 'INCERTO' ELSE 'FALHOU' END WHERE ambiente=$1 AND estado IN ('PROCESSANDO','ENVIANDO') AND iniciada_em < clock_timestamp()-interval '10 minutes' RETURNING conversa_id,estado,versao_conversa) UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, "CASE WHEN EXISTS(SELECT 1 FROM interrompidas i WHERE i.conversa_id=whatsapp_atendimento_conversas.id AND i.estado='INCERTO') THEN 'ENVIO_INCERTO' ELSE 'FALHA_AO_RESPONDER' END")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id IN(SELECT i.conversa_id FROM interrompidas i WHERE i.estado='INCERTO' OR i.versao_conversa=whatsapp_atendimento_conversas.versao) AND estado='IA'${emSilencio}`, [ambienteAtendimento()]);
 }

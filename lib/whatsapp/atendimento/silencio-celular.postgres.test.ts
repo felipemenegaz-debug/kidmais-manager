@@ -71,7 +71,8 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     type Emp = Awaited<ReturnType<typeof empresa>>;
     const envios: { contato: string; texto: string }[] = [];
     let noModelo: () => Promise<void> = async () => {}, noEnvio: () => Promise<void> = async () => {}, naTranscricao: () => Promise<void> = async () => {};
-    const wallE: PortaWallE = { responder: async () => { await noModelo(); return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: {} as never, passagem: null }; } };
+    let passagem: unknown = null, silencio = false;
+    const wallE: PortaWallE = { responder: async () => { await noModelo(); if (passagem) return { saidas: silencio ? [] : [{ texto: "Vou chamar a equipe", anexo: null, fontes: [] }], contexto: {} as never, passagem: passagem as never, silencio }; return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: {} as never, passagem: null }; } };
     const deps = { interpretar: async () => ({ intencao: "OUTRO" as const, perguntaId: null, data: null, convidados: null }), wallE,
       enviar: async (contato: string, conteudo: ConteudoSaida) => { await noEnvio(); envios.push({ contato, texto: conteudo.tipo === "TEXTO" ? conteudo.texto : conteudo.tipo }); return cod("gs-"); },
       direitoModelo: async () => true, direitoAudio: async () => true, transcricaoDisponivel: () => true, baixarAudio: async () => ({}) as never,
@@ -163,6 +164,10 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     await q("UPDATE whatsapp_atendimento_mensagens SET estado = 'PROCESSANDO', iniciada_em = clock_timestamp() - interval '11 minutes' WHERE conversa_id = $1", [(await conversa(A, s4g)).id]);
     await A.servico.recuperarTrabalhosInterrompidos();
     assert.equal((await conversa(A, s4g)).estado, "AGUARDANDO_HUMANO", "S4: sem resposta pelo celular, vai para a equipe como antes");
+    const s4i = contato(); await receber(A, s4i);
+    await q("UPDATE whatsapp_atendimento_mensagens SET estado = 'PROCESSANDO', iniciada_em = clock_timestamp() - interval '11 minutes' WHERE conversa_id = $1", [(await conversa(A, s4i)).id]);
+    await eco(A, s4i); await agir(A, s4i, "retomar"); await A.servico.recuperarTrabalhosInterrompidos();
+    assert.equal((await conversa(A, s4i)).estado, "IA", "S4: tarefa largada antes do eco não desfaz a devolução ao Wall-e"); assert.equal(await responde(A, s4i), true);
     // Prazo de 1 dia e eco de 2 dias: não cala. Salvar 7 dias com a tarefa no meio do caminho passa a calar.
     for (const [caso, passos] of [["entrada na fila", 0], ["resposta na fila", 1]] as const) {
       await A.configurar({ silencioCelularDias: 1 });
@@ -174,6 +179,19 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     await A.configurar({ silencioCelularDias: 1 });
     const s4h = await atendida(A); await eco(A, s4h, 2 * DIA); noModelo = async () => { await A.configurar(); }; await receber(A, s4h, "E o preço?"); await processar(A); noModelo = async () => {};
     assert.equal(respostas(s4h), 1, "S4: prazo aumentado enquanto o modelo escrevia"); await A.configurar();
+    // O mesmo com o Wall-e passando a conversa para a equipe, com texto e em silêncio: nada é aplicado. Pedido de pausa vale.
+    const usadas = async () => Number((await q("SELECT coalesce(sum(usadas),0)::int AS n FROM whatsapp_atendimento_consumo_mensal WHERE empresa_id = $1", [A.e])).rows[0].n);
+    for (const [motivo, emSilencio, estado] of [["NEGOCIACAO", false, "IA"], ["NEGOCIACAO", true, "IA"], ["PARAR_A_CONFIRMAR", true, "AGUARDANDO_HUMANO"]] as const) {
+      await A.configurar({ silencioCelularDias: 1 });
+      const x = await atendida(A); await eco(A, x, 2 * DIA); const gasto = await usadas();
+      passagem = { motivos: [motivo], em: new Date().toISOString(), resumo: "" }; silencio = emSilencio; noModelo = async () => { await A.configurar(); };
+      await receber(A, x, "Consegue um desconto?"); await processar(A); noModelo = async () => {}; passagem = null; silencio = false;
+      const k = await conversa(A, x), caso = `S4: ${motivo}${emSilencio ? " em silêncio" : ""}`;
+      assert.equal(k.estado, estado, caso); assert.equal(respostas(x), 1, caso); assert.equal(await usadas(), gasto, `${caso}: nada consumido`);
+      if (estado === "IA") { assert.equal(k.passagem ?? null, null, `${caso}: sem passagem`); assert.equal(k.contexto?.avisoEquipe, undefined, `${caso}: sem aviso`); }
+      else assert.ok(k.contexto?.semAutomatico, `${caso}: a marca fica`);
+    }
+    await A.configurar();
 
     // S5
     const s5 = await atendida(A); await eco(A, s5); await agir(A, s5, "encerrar");
