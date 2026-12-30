@@ -76,12 +76,11 @@ async function pausar(tx: DbExecutor, empresa: string, usuario: string, lista: L
   // pausou, também recebe 409 e a lista nova: um sucesso sem registro deixaria este pedido, repetido depois, pausar de novo.
   const l = lista.livres.find((x) => (pedido.alcance === "FAMILIA" ? x.clienteId === pedido.clienteId : iguais(x.chaves, pedido.chaves)));
   if (!l) throw mudou();
-  // Uma linha por parcela; a família inteira é uma linha só, sem alvo.
-  for (const a of pedido.alcance === "FAMILIA" ? [null] : alvos(l)) {
-    await tx.query(`INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, parcela_id, festa_id, referencia, operacao, criada_por)
-      VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6::uuid, $7::date, $8::uuid, $9::uuid)`,
-      [empresa, l.clienteId, pedido.alcance, a && l.tipo, a && a.parcelaId, a && a.festaId, a && a.referencia, pedido.operacao, usuario]);
-  }
+  // Uma linha por parcela, num comando só: a empresa está travada. A família inteira é uma linha, sem alvo.
+  const familia = pedido.alcance === "FAMILIA", a = familia ? [{ parcelaId: null, festaId: null, referencia: null }] : alvos(l);
+  await tx.query(`INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, parcela_id, festa_id, referencia, operacao, criada_por)
+    SELECT $1::uuid, $2::uuid, $3, $4, a.parcela, a.festa, a.referencia, $8::uuid, $9::uuid FROM unnest($5::uuid[], $6::uuid[], $7::date[]) AS a (parcela, festa, referencia)`,
+    [empresa, l.clienteId, pedido.alcance, familia ? null : l.tipo, a.map((x) => x.parcelaId), a.map((x) => x.festaId), a.map((x) => x.referencia), pedido.operacao, usuario]);
   await auditar(tx, usuario, ctx, "LEMBRETE_PAUSADO", l, { alcance: pedido.alcance, ...(pedido.alcance === "MENSAGEM" ? { mensagens: l.chaves } : {}) });
 }
 
@@ -106,10 +105,10 @@ async function liberar(tx: DbExecutor, empresa: string, usuario: string, lista: 
     if (await todosLiberados(tx, empresa, pedido)) return;
     throw mudou();
   }
-  for (const f of l.liberar.fatos) {
-    await tx.query(`INSERT INTO lembrete_liberacoes (empresa_id, parcela_id, ${f.origem === "CONFERENCIA" ? "conferencia_id" : "cobranca_id"}, liberada_por)
-      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid)`, [empresa, pedido.parcelaId, f.id, usuario]);
-  }
+  const ids = (origem: string) => l.liberar!.fatos.map((f) => (f.origem === origem ? f.id : null));
+  await tx.query(`INSERT INTO lembrete_liberacoes (empresa_id, parcela_id, conferencia_id, cobranca_id, liberada_por)
+    SELECT $1::uuid, $2::uuid, f.conferencia, f.cobranca, $5::uuid FROM unnest($3::uuid[], $4::uuid[]) AS f (conferencia, cobranca)`,
+    [empresa, pedido.parcelaId, ids("CONFERENCIA"), ids("COBRANCA"), usuario]);
   await auditar(tx, usuario, ctx, "LEMBRETE_LIBERADO", l, { parcelaId: pedido.parcelaId, motivo: l.motivo, fatos: l.liberar.fatos });
 }
 

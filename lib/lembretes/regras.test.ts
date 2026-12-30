@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { somarDias } from "../financeiro/calculos.ts";
 import { anteciparDiaUtil, chaveDaMensagem, montarLista, type Familia, type FestaProxima, type ParcelaAberta } from "./regras.ts";
 import type { ListaLembretes } from "./servico.ts";
-import { MOTIVOS, avisoDaDecisao, textoDaMensagem } from "./textos.ts";
+import { MOTIVOS, acaoDaLinha, avisoDaDecisao, textoDaMensagem } from "./textos.ts";
 
 /** Regras aprovadas em 29/12/2026. 2027-01-04 é segunda-feira; 10/01 é domingo. */
 const HOJE = "2027-01-04";
@@ -227,13 +227,16 @@ test("aviso da decisão: diz como a lista ficou, parcela por parcela, mesmo no p
   const linhaM = pausada.impedidas[0], linhaF = todas.impedidas[0], voltar = { acao: "voltar" as const, pausas: ["x"] };
   // O grupo se dividiu: uma parcela pausada e a outra livre.
   const dividida = { ...livre, livres: [{ ...l, chaves: [l.chaves[1]] }], impedidas: [{ ...linhaM, chaves: [l.chaves[0]] }] } as ListaLembretes;
+  // Parte pausada e parte presa pelo Pix; parte livre e parte fora da lista.
+  const comPix = { ...livre, livres: [], impedidas: [{ ...linhaM, chaves: [l.chaves[0]] }, { ...linhaM, motivo: "PIX_CONFERIR", chaves: [l.chaves[1]] }] } as ListaLembretes;
+  const soUma = { ...livre, livres: [{ ...l, chaves: [l.chaves[0]] }], impedidas: [] } as ListaLembretes;
   const desfeita = `Nada foi pausado, porque alguém já desfez essa pausa. ${l.familia} continua em Para lembrar.`;
-  const partes = `A mensagem de ${l.familia} se dividiu. Uma parte está em Para lembrar e outra em Não lembrar agora.`;
+  const partes = `A mensagem de ${l.familia} mudou. Confira as parcelas dela em Para lembrar e em Não lembrar agora.`;
   const sumiu = `Esta mensagem de ${l.familia} não aparece mais na lista.`;
 
   assert.equal(avisoDaDecisao(mensagem, l, pausada), `1 mensagem pausada para ${l.familia}.`);
   assert.equal(avisoDaDecisao(mensagem, l, livre), desfeita);
-  assert.equal(avisoDaDecisao(mensagem, l, dividida), partes);
+  for (const parcial of [dividida, comPix, soUma]) for (const [p, x] of [[mensagem, l], [voltar, linhaM]] as const) assert.equal(avisoDaDecisao(p, x, parcial), partes);
   assert.equal(avisoDaDecisao(mensagem, l, vazia), sumiu);
 
   assert.equal(avisoDaDecisao(familiaToda, l, todas), `${total} mensagens pausadas para ${l.familia}.`);
@@ -245,7 +248,6 @@ test("aviso da decisão: diz como a lista ficou, parcela por parcela, mesmo no p
   assert.equal(avisoDaDecisao(familiaToda, l, vazia), `${l.familia} não tem mais mensagens na lista.`);
 
   assert.equal(avisoDaDecisao(voltar, linhaM, livre), `A mensagem de ${l.familia} voltou para a lista.`);
-  assert.equal(avisoDaDecisao(voltar, linhaM, dividida), partes);
   assert.equal(avisoDaDecisao(voltar, linhaM, pausada), `Ainda há uma pausa para ${l.familia}. Veja em Não lembrar agora.`);
   assert.equal(avisoDaDecisao(voltar, linhaM, vazia), sumiu);
   assert.equal(avisoDaDecisao(voltar, linhaF, livre), `${l.familia} voltou para a lista.`);
@@ -257,4 +259,13 @@ test("aviso da decisão: diz como a lista ficou, parcela por parcela, mesmo no p
   assert.equal(avisoDaDecisao(liberar, l, livre), `Lembrete de ${l.familia} liberado. Ele está em Para lembrar.`);
   assert.equal(avisoDaDecisao(liberar, l, outroMotivo), `Liberado, mas ainda há outro motivo para não lembrar ${l.familia}. Veja em Não lembrar agora.`);
   assert.equal(avisoDaDecisao(liberar, l, vazia), `Esta parcela de ${l.familia} não aparece mais na lista.`, "quitada depois de liberar");
+});
+
+test("conferido sem baixa: só aponta o botão quando ele existe; com outro sinal de pagamento, manda conferir", () => {
+  const l = lista({ parcelas: [parcela("p1", "2027-01-14", { bloqueio: "PIX_CONFERIDO_SEM_BAIXA" })] }).impedidas[0];
+  const linha = (liberar: boolean) => ({ ...l, texto: null, liberar: liberar ? { parcelaId: "p1", fatos: [] } : null });
+  assert.match(acaoDaLinha(linha(true), true), /libere o lembrete/);
+  assert.match(acaoDaLinha(linha(false), true), /Confira em Contas a receber antes de cobrar/);
+  assert.doesNotMatch(acaoDaLinha(linha(false), true), /fale com a família|libere/);
+  assert.equal(acaoDaLinha(linha(false), false), MOTIVOS.PIX_CONFERIDO_SEM_BAIXA.acao, "sem a tabela, o texto de antes");
 });
