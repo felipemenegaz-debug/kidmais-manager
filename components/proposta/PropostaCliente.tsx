@@ -462,7 +462,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   if (estado.tipo === "INDISPONIVEL") return <Moldura><Aviso titulo="Link indisponível" texto={estado.mensagem} /></Moldura>;
   if (estado.tipo === "EXPIRADA") return <Moldura><Aviso titulo="Proposta vencida" texto="O prazo desta proposta terminou. Fale com o buffet para receber uma nova." /></Moldura>;
   if (estado.tipo === "CONCLUIDA") {
-    return <Moldura><Aviso titulo="Proposta já concluída" texto={`Esta proposta já foi concluída${estado.opcao ? ` com a opção ${estado.opcao.nome}, por ${moeda(estado.opcao.valorContratoCentavos)}` : ""}${estado.protocolo ? ` (protocolo ${estado.protocolo})` : ""}. O buffet vai entrar em contato com os próximos passos.`} /></Moldura>;
+    return <Moldura><Aviso titulo="Proposta já concluída" texto={`Esta proposta já foi concluída${estado.opcao ? `: ${estado.opcao.nome}, por ${moeda(estado.opcao.valorContratoCentavos)}` : ""}${estado.protocolo ? ` (protocolo ${estado.protocolo})` : ""}. O buffet vai entrar em contato com os próximos passos.`} /></Moldura>;
   }
   const v = vista ?? estado.vista;
   const escolhendo = opcoes !== null && etapa === "PROPOSTA";

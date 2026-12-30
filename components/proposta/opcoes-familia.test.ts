@@ -168,7 +168,7 @@ test("186: resposta perdida e outra opção marcada: a página diz qual opção 
     aberta = { situacao: "CONCLUIDA", protocolo: "KM-1", opcao: { nome: "Completa", valorContratoCentavos: 845500 } };
     t.responder(() => Response.json({ codigo: "PROPOSTA_JA_CONCLUIDA", erro: "x" }, { status: 409 }));
     await clicar(await t.desenhar(), "Enviar pedido");
-    assert.match(texto(await t.desenhar()), /já foi concluída com a opção Completa, por R\$\s?8\.455,00 \(protocolo KM-1\)/);
+    assert.match(texto(await t.desenhar()), /já foi concluída: Completa, por R\$\s?8\.455,00 \(protocolo KM-1\)/);
   } finally { t.fim(); }
 });
 
