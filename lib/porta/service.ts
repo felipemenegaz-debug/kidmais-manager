@@ -9,7 +9,7 @@ import { flagLigada, type Ambiente } from '../config/ler.ts';
 import { validarAmbienteFesta } from '../festas/ambiente';
 import type { Familia } from '../convites/familias-domain';
 import { montarListaPorta, type RespostaLida } from '../convites/lista-porta';
-import { ATRASO_MAXIMO_S, contar, contratadosDoSnapshot, DESFAZER_SEM_MOTIVO_S, janelaDaPorta, REGRA_SUGERIDA, repetidas, situacaoDaPorta, type LimiteTipo, type Marcacao, type Regra } from './domain';
+import { ATRASO_MAXIMO_S, contar, contratadosDoSnapshot, DESFAZER_SEM_MOTIVO_S, idadeTravada, janelaDaPorta, REGRA_SUGERIDA, repetidas, situacaoDaPorta, type LimiteTipo, type Marcacao, type Regra } from './domain';
 import { comandoPortaSchema, salvarRegraSchema, type ComandoPorta } from './schema';
 
 /**
@@ -27,14 +27,16 @@ type Prova = { empresaComprovada: string; membershipId: string };
 export const MSG_PORTA_INDISPONIVEL = 'A porta da festa ainda não está disponível.';
 export const MSG_REGRA_PENDENTE = 'A Gestão precisa confirmar quem não paga nesta festa antes da primeira chegada.';
 export const MSG_REGRA_MUDOU = 'A regra foi alterada por outra pessoa. Atualize a tela.';
+export const MSG_IDADE_MUDOU = 'A idade de quem não paga mudou nesta festa. Confira as crianças e marque de novo.';
+export const MSG_IDADE_TRAVADA = 'Já há crianças marcadas com a idade atual. Desfaça essas chegadas, mude a idade e marque de novo.';
 const MSG_ID_USADO = 'Esta marcação já foi usada com outros dados. Atualize a tela.';
 
 /**
  * Recusa com código estável, para a fila do aparelho (F1b) decidir sem ler o texto: REGRA_PENDENTE se resolve depois e merece nova
- * tentativa; PORTA_FECHADA, ENVIO_VENCIDO, MARCACAO_JA_USADA e JA_DESFEITA não mudam com outra tentativa.
+ * tentativa; IDADE_MUDOU pede que a pessoa confira as crianças antes de reenviar; PORTA_FECHADA, ENVIO_VENCIDO, MARCACAO_JA_USADA e JA_DESFEITA não mudam com outra tentativa.
  */
 export class PortaError extends Error {
-  constructor(message: string, readonly code: 'INDISPONIVEL' | 'SEM_PERMISSAO' | 'ACESSO_COMERCIAL' | 'FESTA_NAO_ENCONTRADA' | 'CONVIDADO_NAO_ENCONTRADO' | 'CHEGADA_NAO_ENCONTRADA' | 'LIMITE_ATINGIDO' | 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'PORTA_FECHADA' | 'ENVIO_VENCIDO' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
+  constructor(message: string, readonly code: 'INDISPONIVEL' | 'SEM_PERMISSAO' | 'ACESSO_COMERCIAL' | 'FESTA_NAO_ENCONTRADA' | 'CONVIDADO_NAO_ENCONTRADO' | 'CHEGADA_NAO_ENCONTRADA' | 'LIMITE_ATINGIDO' | 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'IDADE_MUDOU' | 'IDADE_TRAVADA' | 'PORTA_FECHADA' | 'ENVIO_VENCIDO' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
 }
 function exigirPorta(condicao: unknown, code: PortaError['code'], mensagem: string, status = 409): asserts condicao { if (!condicao) throw new PortaError(mensagem, code, status); }
 
@@ -54,17 +56,19 @@ async function capacidades(tx: DbExecutor, t: Prova) {
 async function exigirAcesso(tx: DbExecutor, empresaId: string, escrever: boolean) {
   const { nivel } = (await lerEstadoComercial(tx, empresaId)).acesso;
   exigirPorta(nivel === 'COMPLETO' || (!escrever && nivel === 'SOMENTE_LEITURA'), 'ACESSO_COMERCIAL', 'O buffet precisa regularizar o acesso ao sistema.', 402);
+  return nivel;
 }
 
-const abrirLeitura = <T>(ctx: Contexto, fn: (tx: DbExecutor, t: Prova, caps: string[]) => Promise<T>) => withTransacaoLeitura(async tx => {
+/** `pode` diz o que a escrita aceitaria agora: capacidade e acesso comercial completo. */
+const abrirLeitura = <T>(ctx: Contexto, fn: (tx: DbExecutor, t: Prova, pode: (c: 'FESTA_OPERAR' | 'FESTA_CORRIGIR') => boolean) => Promise<T>) => withTransacaoLeitura(async tx => {
   await validarAmbienteFesta(tx);
   const s = await consultarSessao(ctx.token, tx, false);
   const t = await provarTenantParaLeitura(tx, s, ctx.empresaSolicitada);
   await exigirInstalada(tx);
   const caps = await capacidades(tx, t);
   exigirPorta(caps.includes('FESTA_CONSULTAR'), 'SEM_PERMISSAO', 'Capacidade necessária: FESTA_CONSULTAR.', 403);
-  await exigirAcesso(tx, t.empresaComprovada, false);
-  return fn(tx, t, caps);
+  const nivel = await exigirAcesso(tx, t.empresaComprovada, false);
+  return fn(tx, t, c => nivel === 'COMPLETO' && caps.includes(c));
 });
 const abrirEscrita = <T>(ctx: Contexto, capacidade: 'FESTA_OPERAR' | 'FESTA_CORRIGIR', fn: (tx: DbExecutor, s: SessaoAdmin, t: Prova, caps: string[]) => Promise<T>) => withTransaction(async tx => {
   await validarAmbienteFesta(tx);
@@ -98,9 +102,9 @@ function auditar(tx: DbExecutor, s: SessaoAdmin, ctx: Contexto, acao: string, ti
 }
 
 export async function consultarRegraDaEmpresa(ctx: Contexto) {
-  return abrirLeitura(ctx, async (tx, t, caps) => {
+  return abrirLeitura(ctx, async (tx, t, pode) => {
     const l = await regraDaEmpresa(tx, t.empresaComprovada);
-    return { regra: l ? daLinha(l) : REGRA_SUGERIDA, revisao: l?.revisao ?? 0, salva: !!l, podeEditar: caps.includes('FESTA_CORRIGIR') };
+    return { regra: l ? daLinha(l) : REGRA_SUGERIDA, revisao: l?.revisao ?? 0, salva: !!l, podeEditar: pode('FESTA_CORRIGIR') };
   });
 }
 
@@ -182,7 +186,7 @@ async function lerLista(tx: DbExecutor, conviteId: string | null, contratados: n
 }
 
 export async function consultarPorta(festaId: string, ctx: Contexto) {
-  return abrirLeitura(ctx, async (tx, t, caps) => {
+  return abrirLeitura(ctx, async (tx, t, pode) => {
     const f = await festaNaPorta(tx, t.empresaComprovada, festaId);
     const regra = await regraDaFesta(tx, t.empresaComprovada, festaId);
     const { marcacoes, desfeitas, validas } = await lerChegadas(tx, festaId);
@@ -199,8 +203,8 @@ export async function consultarPorta(festaId: string, ctx: Contexto) {
       festa: { nome: f.aniversariante?.trim().split(/\s+/)[0] ?? '', data: evento?.data?.slice(0, 10) ?? null, inicio: evento?.horarioInicio?.slice(0, 5) ?? null,
         fim: evento?.horarioFim?.slice(0, 5) ?? null, salao: f.salao },
       porta: { situacao: situacaoDaPorta(janela, f.agora), abre: janela?.abre ?? null, fecha: janela?.fecha ?? null },
-      pode: { marcar: caps.includes('FESTA_OPERAR'), definirRegra: caps.includes('FESTA_CORRIGIR') },
-      temConvite: !!conviteId, regra, contagem: contarValidas(validas, regra.regra, f.snapshot),
+      pode: { marcar: pode('FESTA_OPERAR'), definirRegra: pode('FESTA_CORRIGIR') },
+      temConvite: !!conviteId, regra, idadeTravada: idadeTravada(validas), contagem: contarValidas(validas, regra.regra, f.snapshot),
       itens: itens.map(({ chave, nome, situacao, adultos, criancas }) => ({ chave, nome, situacao, adultos, criancas })),
       chegadas, repetidas: repetidas(itens, validas.map(m => ({ chave: chaveDa(m), aparelho: m.aparelho, adultos: m.adultos, criancas: m.criancas }))),
     };
@@ -260,8 +264,12 @@ async function registrar(festaId: string, i: Marcar, ctx: Contexto) {
       // Pela hora do servidor, não pela idade que o aparelho manda: o desfazer que chega depois do prazo leva motivo.
       const naHora = !acertoDaGestao && f.agora.getTime() - alvo.marcado_em.getTime() <= DESFAZER_SEM_MOTIVO_S * 1000;
       exigirPorta(naHora || i.motivo, 'MOTIVO_OBRIGATORIO', 'Escolha o motivo para desfazer.', 400);
-    } else if (regra.situacao !== 'CONFIRMADA') {
-      exigirPorta(regra.situacao === 'AUTOMATICA', 'REGRA_PENDENTE', MSG_REGRA_PENDENTE);
+    } else {
+      exigirPorta(regra.situacao !== 'PENDENTE', 'REGRA_PENDENTE', MSG_REGRA_PENDENTE);
+      // Aparelho com a tela antiga ou sem internet: a separação das crianças foi feita com outra idade. Sem criança, a idade não importa.
+      if (i.tipo !== 'CASA' && i.criancas > 0) exigirPorta(i.criancaGratisMeses === regra.regra.criancaGratisMeses, 'IDADE_MUDOU', MSG_IDADE_MUDOU);
+    }
+    if (i.acao === 'marcar' && regra.situacao === 'AUTOMATICA') {
       await tx.query(`INSERT INTO festa_porta_regras (festa_id, empresa_id, origem, atualizado_por, ${COLUNAS_REGRA}) VALUES ($1::uuid, $2::uuid, 'AUTOMATICA', $3::uuid, $4, $5, $6, $7, $8, $9)`,
         [festaId, empresaId, s.usuario_id, ...valores(regra.regra)]);
       regra = { ...regra, situacao: 'CONFIRMADA', revisao: 1 };
@@ -274,19 +282,24 @@ async function registrar(festaId: string, i: Marcar, ctx: Contexto) {
       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6::uuid, $7, $8, $9, $10, $11, $12, $13, $14::uuid, $15, $16::uuid, $17::timestamptz, $18::uuid, $19)
       ON CONFLICT (id) DO NOTHING RETURNING id`, [i.id, empresaId, festaId, i.acao === 'desfazer' ? 'DESFAZER' : i.tipo, o.conviteId, o.familiaId, o.codigo,
       i.acao === 'marcar' && i.tipo === 'SEM_CONVITE' ? i.nome : null, ...q, i.acao === 'desfazer' ? i.chegadaId : null, i.acao === 'desfazer' ? i.motivo : null, i.aparelho,
-      marcadoEm.toISOString(), s.usuario_id, hash]);
+      // O desfazer também é gravado com a hora do servidor: nunca aparece antes da chegada que ele desfaz.
+      (i.acao === 'desfazer' ? f.agora : marcadoEm).toISOString(), s.usuario_id, hash]);
     // A empresa está travada, então o mesmo id só pode ter vindo de outra empresa: responde sem dizer isso.
     exigirPorta(gravada.rows.length, 'MARCACAO_JA_USADA', MSG_ID_USADO);
     return responder(false);
   });
 }
 
-/** A Gestão confirma (ou corrige) a regra desta festa. Pode mudar depois das chegadas: a contagem é recalculada e a mudança fica na auditoria. */
+/** A Gestão confirma (ou corrige) a regra desta festa. Pode mudar depois das chegadas, menos a idade de corte se
+ * já há criança marcada: a contagem é recalculada e a mudança fica na auditoria. */
 async function confirmarRegra(festaId: string, i: Extract<ComandoPorta, { acao: 'confirmar_regra' }>, ctx: Contexto) {
   const regra = soRegra(i.regra);
   return abrirEscrita(ctx, 'FESTA_CORRIGIR', async (tx, s, t) => {
     const f = await festaNaPorta(tx, t.empresaComprovada, festaId), antes = await regraDaFesta(tx, t.empresaComprovada, festaId);
     exigirPorta(antes.revisao === i.revisao, 'REGRA_MUDOU', MSG_REGRA_MUDOU);
+    // provarTenant já travou a empresa: nenhuma marcação entra entre esta leitura e a gravação.
+    const { validas } = await lerChegadas(tx, festaId);
+    exigirPorta(antes.regra.criancaGratisMeses === regra.criancaGratisMeses || !idadeTravada(validas), 'IDADE_TRAVADA', MSG_IDADE_TRAVADA);
     const r = (await tx.query<{ revisao: number }>(`INSERT INTO festa_porta_regras (festa_id, empresa_id, origem, atualizado_por, ${COLUNAS_REGRA})
       VALUES ($1::uuid, $2::uuid, 'GESTAO', $3::uuid, $4, $5, $6, $7, $8, $9)
       ON CONFLICT (festa_id) DO UPDATE SET crianca_gratis_meses=excluded.crianca_gratis_meses, limite_tipo=excluded.limite_tipo, limite_fixo=excluded.limite_fixo,
@@ -294,7 +307,7 @@ async function confirmarRegra(festaId: string, i: Extract<ComandoPorta, { acao: 
         revisao=festa_porta_regras.revisao+1, atualizado_por=excluded.atualizado_por, atualizado_em=clock_timestamp()
       RETURNING revisao`, [festaId, t.empresaComprovada, s.usuario_id, ...valores(regra)])).rows[0];
     await auditar(tx, s, ctx, 'PORTA_REGRA_FESTA_CONFIRMADA', 'FESTA', festaId, antes.situacao === 'CONFIRMADA' ? antes.regra : null, regra);
-    return { regra: { situacao: 'CONFIRMADA' as const, regra, revisao: r.revisao }, contagem: contarValidas((await lerChegadas(tx, festaId)).validas, regra, f.snapshot) };
+    return { regra: { situacao: 'CONFIRMADA' as const, regra, revisao: r.revisao }, contagem: contarValidas(validas, regra, f.snapshot) };
   });
 }
 

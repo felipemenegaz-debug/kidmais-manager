@@ -51,10 +51,10 @@ async function usuario(db: Client, vinculos: Vinculo[], papelGlobal = "REPRESENT
     }
     memberships[v.empresa] = m;
   }
-  const token = randomBytes(32).toString("base64url");
+  const token = randomBytes(32).toString("base64url"), csrf = randomBytes(32).toString("base64url");
   await db.query(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em)
-     VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours')`, [u, hashToken(token), hashToken(randomBytes(32).toString("base64url"))]);
-  return { id: u, token, email, memberships, sessao: { usuario_id: u, papel: papelGlobal } };
+     VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours')`, [u, hashToken(token), hashToken(csrf)]);
+  return { id: u, token, csrf, email, memberships, sessao: { usuario_id: u, papel: papelGlobal } };
 }
 
 /** Contrato ASSINADO com versão vigente e a Festa dele, na empresa dada. */
@@ -110,8 +110,8 @@ const evento = (emHoras: number) => {
 const EQUIPE = ["FESTA_CONSULTAR", "FESTA_OPERAR"], GESTAO = [...EQUIPE, "FESTA_CORRIGIR"];
 type Contagem = { pessoas: number; pagantes: number; acima: number; contratados: number | null };
 type Item = { chave: string; nome: string; situacao: string; adultos: number; criancas: number };
-type Porta = { festa: Record<string, unknown>; porta: { situacao: string }; pode: { marcar: boolean; definirRegra: boolean }; temConvite: boolean; regra: { situacao: string; revisao: number; regra: Record<string, unknown> };
-  contagem: Contagem; itens: Item[]; chegadas: Array<{ id: string; chave: string | null; nome: string | null; desfeita: { motivo: string | null } | null }>; repetidas: string[] };
+type Porta = { festa: Record<string, unknown>; porta: { situacao: string }; pode: { marcar: boolean; definirRegra: boolean }; temConvite: boolean; idadeTravada: boolean; regra: { situacao: string; revisao: number; regra: Record<string, unknown> };
+  contagem: Contagem; itens: Item[]; chegadas: Array<{ id: string; chave: string | null; nome: string | null; marcadoEm: Date; desfeita: { em: Date; motivo: string | null } | null }>; repetidas: string[] };
 type Resposta = { id: string; repetida: boolean; contagem: Contagem };
 
 test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, horário, cancelada, regra e desfazer", { skip: !opt(), timeout: 300_000 }, async (t) => {
@@ -167,7 +167,7 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
     await db.query("INSERT INTO convite_respostas (convite_id, chave, nome, presenca, adultos, criancas) VALUES ($1::uuid, $2::uuid, 'Rocha', true, 2, 1)", [convite, chaveReal]);
 
     const T1 = randomUUID(), T2 = randomUUID();
-    const marcar = (extra: Record<string, unknown>) => ({ acao: "marcar", id: randomUUID(), aparelho: T1, haSegundos: 0, adultos: 2, criancas: 1, criancasGratis: 0, babas: 0, ...extra });
+    const marcar = (extra: Record<string, unknown>) => ({ acao: "marcar", id: randomUUID(), aparelho: T1, haSegundos: 0, adultos: 2, criancas: 1, criancasGratis: 0, babas: 0, criancaGratisMeses: 71, ...extra });
     const daFamilia = (familiaId: string, extra: Record<string, unknown> = {}) => marcar({ tipo: "FAMILIA", familiaId, ...extra });
     const desfazer = (chegadaId: string, extra: Record<string, unknown> = {}) => ({ acao: "desfazer", id: randomUUID(), aparelho: T1, haSegundos: 0, chegadaId, ...extra });
     const total = async (f = f1.festa) => Number((await db.query<{ n: string }>("SELECT count(*) n FROM festa_chegadas WHERE festa_id = $1::uuid", [f])).rows[0].n);
@@ -266,8 +266,10 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
       await recusa(svc.comandarPorta(f1.festa, desfazer(d, { motivo: "CONTEI_ERRADO" }), ctx(equipe)), 404, /não encontrada/, "desfazer o desfazer");
       const nova = marcar({ tipo: "SEM_CONVITE" });
       await svc.comandarPorta(f1.festa, nova, ctx(equipe));
-      const volta = desfazer(nova.id as string);
+      const volta = desfazer(nova.id as string, { haSegundos: 120 });
       await svc.comandarPorta(f1.festa, volta, ctx(equipe));
+      const h = (await svc.consultarPorta(f1.festa, ctx(equipe))).chegadas.find((c) => c.id === nova.id)!;
+      assert.ok(h.desfeita!.em >= h.marcadoEm, "o desfazer nunca aparece antes da chegada");
       assert.equal((await svc.comandarPorta(f1.festa, { ...volta, haSegundos: 172801 }, ctx(equipe))).repetida, true, "reenvio do desfazer já gravado");
     });
 
@@ -315,6 +317,69 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
       const alheia = await resposta(svc.consultarPorta(f1.festa, ctx(outra)));
       assert.deepEqual([alheia.status, alheia.corpo.codigo], [404, "FESTA_NAO_ENCONTRADA"]);
       assert.deepEqual(alheia, await resposta(svc.consultarPorta(randomUUID(), ctx(outra))));
+    });
+
+    await t.test("idade: com criança marcada não muda; desfeita, muda; marcação com a idade antiga recusa e não grava", async () => {
+      const f = await novaFesta(A, gestao.id, -1);
+      const codigo = (p: Promise<unknown>, code: string) => assert.rejects(p, (e: { code?: string; httpStatus?: number }) => { assert.deepEqual([e.code, e.httpStatus], [code, 409]); return true; });
+      const confirmar = (r: Record<string, unknown>, revisao: number) => svc.comandarPorta(f.festa, { acao: "confirmar_regra", regra: { ...regra, ...r }, revisao }, ctx(gestao));
+      await confirmar({}, 0);
+      await svc.comandarPorta(f.festa, marcar({ tipo: "SEM_CONVITE", criancas: 0, criancaGratisMeses: 59 }), ctx(equipe));
+      await svc.comandarPorta(f.festa, { acao: "marcar", tipo: "CASA", id: randomUUID(), aparelho: T1, haSegundos: 0, adultos: 2, criancas: 1, aniversariantes: 1 }, ctx(equipe));
+      assert.equal((await svc.consultarPorta(f.festa, ctx(equipe))).idadeTravada, false, "sem criança separada por idade");
+      assert.equal((await confirmar({ criancaGratisMeses: 83 }, 1)).regra.revisao, 2);
+      // Fila sem internet, separada com a idade de antes.
+      const antiga = marcar({ tipo: "SEM_CONVITE", haSegundos: 600 });
+      await codigo(svc.comandarPorta(f.festa, antiga, ctx(equipe)), "IDADE_MUDOU");
+      assert.equal(await total(f.festa), 2);
+      const conferida = { ...antiga, criancasGratis: 1, criancaGratisMeses: 83 };
+      assert.equal((await svc.comandarPorta(f.festa, conferida, ctx(equipe))).repetida, false, "o mesmo id vale depois de conferir");
+      assert.equal((await svc.consultarPorta(f.festa, ctx(equipe))).idadeTravada, true);
+      for (const criancaGratisMeses of [71, null]) await codigo(confirmar({ criancaGratisMeses }, 2), "IDADE_TRAVADA");
+      assert.equal((await confirmar({ criancaGratisMeses: 83, limiteTipo: "SEM_LIMITE", babaPaga: false }, 2)).regra.revisao, 3, "o resto continua editável");
+      await svc.comandarPorta(f.festa, desfazer(conferida.id as string, { motivo: "CONTEI_ERRADO" }), ctx(gestao));
+      assert.equal((await confirmar({}, 3)).regra.revisao, 4);
+      assert.equal((await svc.comandarPorta(f.festa, conferida, ctx(equipe))).repetida, true, "reenvio do que já foi gravado responde antes da idade");
+      // Mudança e chegada ao mesmo tempo: uma das duas é recusada, nunca as duas entram.
+      const r = await Promise.allSettled([confirmar({ criancaGratisMeses: 59 }, 4), svc.comandarPorta(f.festa, marcar({ tipo: "SEM_CONVITE" }), ctx(equipe))]);
+      assert.deepEqual(r.map((x) => x.status).sort(), ["fulfilled", "rejected"]);
+      assert.match(String((r.find((x) => x.status === "rejected") as PromiseRejectedResult).reason.code), /^IDADE_(MUDOU|TRAVADA)$/);
+      // Regra do buffet ainda não copiada: a recusa pela idade também não deixa a cópia para trás.
+      const g = await novaFesta(A, gestao.id, -1);
+      await codigo(svc.comandarPorta(g.festa, marcar({ tipo: "SEM_CONVITE", criancaGratisMeses: 59 }), ctx(equipe)), "IDADE_MUDOU");
+      assert.equal((await svc.consultarPorta(g.festa, ctx(equipe))).regra.situacao, "AUTOMATICA");
+    });
+
+    await t.test("buffet em somente leitura: consulta abre e nada diz que pode gravar", async () => {
+      const C = await gravar(() => empresa(db));
+      const dona = await gravar(() => usuario(db, [{ empresa: C, capacidades: GESTAO }])), recepcao = await gravar(() => usuario(db, [{ empresa: C, papel: "ADMINISTRATIVO", capacidades: EQUIPE }], "ADMINISTRATIVO"));
+      const f = await novaFesta(C, dona.id, -1);
+      assert.deepEqual((await svc.consultarPorta(f.festa, ctx(dona))).pode, { marcar: true, definirRegra: true });
+      await db.query("INSERT INTO empresa_assinaturas (empresa_id, situacao, teste_inicio, teste_fim) VALUES ($1::uuid, 'TESTE', clock_timestamp() - interval '40 days', clock_timestamp() - interval '10 days')", [C]);
+      for (const u of [dona, recepcao]) assert.deepEqual((await svc.consultarPorta(f.festa, ctx(u))).pode, { marcar: false, definirRegra: false });
+      assert.equal((await svc.consultarRegraDaEmpresa(ctx(dona))).podeEditar, false);
+      await assert.rejects(svc.comandarPorta(f.festa, marcar({ tipo: "SEM_CONVITE" }), ctx(recepcao)), (e: { code?: string; httpStatus?: number }) => e.code === "ACESSO_COMERCIAL" && e.httpStatus === 402);
+    });
+
+    await t.test("rotas: dado inválido e JSON quebrado respondem 400 com código fixo", async () => {
+      const { NextRequest } = exigir("next/server") as typeof import("next/server");
+      type Rota = { POST(r: unknown, c?: unknown): Promise<Response> };
+      const festaRota = exigir(resolve(root, "app/api/admin/festas/[festaId]/porta/route.ts")) as Rota, regraRota = exigir(resolve(root, "app/api/admin/configuracoes/porta/route.ts")) as Rota;
+      const antes = process.env.PORTA_FESTA_ENABLED;
+      process.env.PORTA_FESTA_ENABLED = "true";
+      try {
+        const pedir = (caminho: string, body: string) => new NextRequest(`http://localhost:3000${caminho}`, { method: "POST", body, headers: { "content-type": "application/json", host: "localhost:3000", origin: "http://localhost:3000",
+          cookie: `kidmais_admin_dev=${gestao.token}`, "x-csrf-token": gestao.csrf } });
+        const naFesta = (body: string, festaId = f1.festa) => festaRota.POST(pedir(`/api/admin/festas/${festaId}/porta`, body), { params: Promise.resolve({ festaId }) });
+        const naRegra = (body: string) => regraRota.POST(pedir("/api/admin/configuracoes/porta", body), {});
+        const esperado = { ok: false, erro: "Dados inválidos. Confira os campos.", codigo: "DADOS_INVALIDOS" };
+        for (const [rotulo, p] of [["adultos 51", naFesta(JSON.stringify(marcar({ tipo: "SEM_CONVITE", adultos: 51 })))], ["JSON quebrado", naFesta("{")], ["festa sem id", naFesta("{}", "x")],
+          ["regra inválida", naRegra(JSON.stringify({ ...regra, limiteFixo: 3, revisao: 0 }))], ["regra quebrada", naRegra("{")]] as Array<[string, Promise<Response>]>) {
+          const r = await p; assert.deepEqual([r.status, await r.json()], [400, esperado], rotulo);
+        }
+        const boa = await naFesta(JSON.stringify(desfazer(randomUUID())));
+        assert.deepEqual([boa.status, (await boa.json() as { codigo?: string }).codigo], [404, "CHEGADA_NAO_ENCONTRADA"], "a regra de negócio segue com o código dela");
+      } finally { if (antes === undefined) delete process.env.PORTA_FESTA_ENABLED; else process.env.PORTA_FESTA_ENABLED = antes; }
     });
 
     await t.test("horário: antes e depois recusa; atraso dentro do horário entra; reenvio depois de fechar responde igual", async () => {

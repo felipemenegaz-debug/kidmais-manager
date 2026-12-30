@@ -17,6 +17,12 @@ export const REGRA_SUGERIDA: Regra = Object.freeze({
   criancaGratisMeses: 71, limiteTipo: 'TERCO_CONTRATADOS', limiteFixo: null, aniversariantePaga: false, familiaPaga: false, babaPaga: true,
 });
 
+/**
+ * Só quantidades são gravadas, então ninguém consegue separar de novo as crianças que já entraram: com alguma criança marcada, a idade de
+ * corte da festa não muda. Chegada desfeita não conta; pais e irmãos não são separados por idade.
+ */
+export const idadeTravada = (validas: readonly { tipo: TipoChegada; criancas: number }[]) => validas.some(m => m.tipo !== 'CASA' && m.criancas > 0);
+
 export type TipoChegada = 'FAMILIA' | 'LINK_GERAL' | 'SEM_CONVITE' | 'CASA';
 export type Quantidades = { adultos: number; criancas: number; criancasGratis: number; babas: number; aniversariantes: number };
 export type Marcacao = Quantidades & { tipo: TipoChegada };

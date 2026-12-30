@@ -3,8 +3,9 @@ import { z } from 'zod';
 const uuid = z.string().uuid().transform(v => v.toLowerCase());
 const n = (max: number) => z.number().int().min(0).max(max);
 
+const idadeGratis = z.number().int().min(1).max(215).nullable();
 const camposDaRegra = {
-  criancaGratisMeses: z.number().int().min(1).max(215).nullable(),
+  criancaGratisMeses: idadeGratis,
   limiteTipo: z.enum(['TERCO_CONTRATADOS', 'TERCO_PAGANTES', 'FIXO', 'SEM_LIMITE']),
   limiteFixo: n(500).nullable(),
   aniversariantePaga: z.boolean(), familiaPaga: z.boolean(), babaPaga: z.boolean(),
@@ -23,7 +24,8 @@ const envio = {
   haSegundos: z.number().int().min(0),
 };
 const quantidades = { adultos: n(50), criancas: n(50) };
-const convidados = { ...quantidades, criancasGratis: n(50), babas: n(50) };
+/** criancaGratisMeses: a idade de corte que o aparelho mostrava ao separar as crianças. O servidor recusa se a regra da festa já é outra. */
+const convidados = { ...quantidades, criancasGratis: n(50), babas: n(50), criancaGratisMeses: idadeGratis };
 const alguem = (c: { adultos: number; criancas: number; aniversariantes?: number }) => c.adultos + c.criancas + (c.aniversariantes ?? 0) > 0;
 const cabem = (c: { adultos: number; criancas: number; criancasGratis: number; babas: number }) => c.criancasGratis <= c.criancas && c.babas <= c.adultos;
 const NINGUEM = 'Marque pelo menos uma pessoa.', DEMAIS = 'Quem não paga não pode passar de quem chegou.';

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contar, contratadosDoSnapshot, janelaDaPorta, REGRA_SUGERIDA, repetidas, situacaoDaPorta, type Marcacao, type Regra } from './domain.ts';
+import { contar, contratadosDoSnapshot, idadeTravada, janelaDaPorta, REGRA_SUGERIDA, repetidas, situacaoDaPorta, type Marcacao, type Regra } from './domain.ts';
 import { comandoPortaSchema, salvarRegraSchema } from './schema.ts';
 
 const m = (adultos: number, criancas: number, criancasGratis = 0, babas = 0): Marcacao => ({ tipo: 'FAMILIA', adultos, criancas, criancasGratis, babas, aniversariantes: 0 });
@@ -63,11 +63,17 @@ test('repetida: só com dois aparelhos E acima do confirmado', () => {
   assert.deepEqual(repetidas(semResposta, [x('a', 1), x('a', 1)]), []);
 });
 
+test('idade travada: só com criança separada por idade em chegada válida', () => {
+  assert.equal(idadeTravada([]), false);
+  assert.equal(idadeTravada([m(2, 0), casa]), false);
+  assert.equal(idadeTravada([m(2, 1)]), true, 'criança que paga também foi separada');
+});
+
 test('entrada: recusa ninguém, isenção maior que a chegada, campo a mais e regra incoerente', () => {
-  const id = '6f1c1c0e-6c0a-4a55-9a53-0a6d0a0f0a01', base = { acao: 'marcar', tipo: 'FAMILIA', familiaId: id, id, aparelho: id, haSegundos: 0, adultos: 2, criancas: 1, criancasGratis: 1, babas: 0 };
+  const id = '6f1c1c0e-6c0a-4a55-9a53-0a6d0a0f0a01', base = { acao: 'marcar', tipo: 'FAMILIA', familiaId: id, id, aparelho: id, haSegundos: 0, adultos: 2, criancas: 1, criancasGratis: 1, babas: 0, criancaGratisMeses: 71 };
   const ok = (v: unknown) => comandoPortaSchema.safeParse(v).success;
-  assert.ok(ok(base));
-  for (const troca of [{ adultos: 0, criancas: 0, criancasGratis: 0 }, { criancasGratis: 2 }, { babas: 3 }, { adultos: 51 }, { adultos: 1.5 }, { haSegundos: 1.5 }, { haSegundos: -1 }, { nome: 'Ana' }, { marcadoEm: '2026-01-01' }, { tipo: 'DESFAZER' }])
+  assert.ok(ok(base)); assert.ok(ok({ ...base, criancaGratisMeses: null }));
+  for (const troca of [{ adultos: 0, criancas: 0, criancasGratis: 0 }, { criancasGratis: 2 }, { babas: 3 }, { criancaGratisMeses: undefined }, { criancaGratisMeses: 0 }, { adultos: 51 }, { adultos: 1.5 }, { haSegundos: 1.5 }, { haSegundos: -1 }, { nome: 'Ana' }, { marcadoEm: '2026-01-01' }, { tipo: 'DESFAZER' }])
     assert.ok(!ok({ ...base, ...troca }), JSON.stringify(troca));
   const r = { ...REGRA_SUGERIDA, revisao: 0 };
   assert.ok(salvarRegraSchema.safeParse(r).success);
