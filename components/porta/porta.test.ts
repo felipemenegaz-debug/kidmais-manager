@@ -24,7 +24,7 @@ function dadosDe(parte: Partial<DadosDaPorta> = {}, regra: Partial<Regra> = {}):
       { chave: `f:${id(11)}`, nome: 'Família Farias', situacao: 'SEM_RESPOSTA', adultos: 1, criancas: 1 }, { chave: `f:${id(12)}`, nome: 'Família Lopes', situacao: 'NAO_VAI', adultos: 0, criancas: 0 }],
     chegadas: [], repetidas: [], ...parte };
 }
-const estadoDe = (parte: Partial<Estado> = {}): Estado => ({ dados: null, erro: null, rede: 'ok', lidoEm: AGORA, desvio: 0, fila: [], espera: null, semGuarda: false, deOutraPessoa: 0, ...parte });
+const estadoDe = (parte: Partial<Estado> = {}): Estado => ({ dados: null, erro: null, rede: 'ok', lidoEm: AGORA, desvio: 0, fila: [], espera: null, semGuarda: false, deOutraPessoa: 0, soNaMemoria: new Map(), ...parte });
 const visaoDe = (dados: DadosDaPorta, estado = estadoDe({ dados })) => motorReal.montarVisao(estado, dados, id(99), AGORA);
 const chegada = (parte: Partial<DadosDaPorta['chegadas'][number]>): DadosDaPorta['chegadas'][number] => ({ id: id(50), tipo: 'FAMILIA', chave: `f:${id(10)}`, nome: null, adultos: 1, criancas: 2, criancasGratis: 1, babas: 0, aniversariantes: 0, aparelho: id(99), marcadoEm: new Date(AGORA - 60_000).toISOString(), desfeita: null, ...parte });
 
@@ -105,7 +105,7 @@ function tela(parte: Partial<Estado> = {}, dados = dadosDe()) {
   const motor = { aparelho: id(99), estado: () => estado, assinar: () => () => undefined, atualizar: anota('atualizar'), marcar: anota('marcar'), corrigir: anota('corrigir'), desfazer: anota('desfazer'), descartar: anota('descartar'), precisaDeMotivo: () => false, confirmarRegra: async () => ({ ok: true, erro: '' }) };
   const Link = function Link() { return null; }, painelMod = painelReal().modulo, Formulario = function Formulario() { return null; };
   const c = carregarComponente('components/porta/PortaFesta.tsx', { ...css, 'next/link': { default: Link }, '@/components/admin/tela-inteira': { useTelaInteira() {} }, '@/lib/convites/lista-porta': listaPorta, '@/lib/http/retorno-login': { loginDestaPagina: () => '/admin/login?voltar=x' },
-    './pedidos': {}, '@/lib/porta/motor': motorReal, './FormularioRegra': { default: Formulario, regraCompleta: () => true }, './PainelChegada': painelMod });
+    '@/components/JanelaConfirmacao': { dialogo: { confirmar: async (...a: unknown[]) => { chamadas.push(['confirmar', ...a]); return false; } } }, './pedidos': {}, '@/lib/porta/motor': motorReal, './FormularioRegra': { default: Formulario, regraCompleta: () => true }, './PainelChegada': painelMod });
   const m = c.modulo as unknown as typeof import('./PortaFesta.tsx');
   const g = globalThis as unknown as Record<string, unknown>; g.document ??= { activeElement: null, getElementById: () => null, addEventListener() {}, removeEventListener() {} };
   g.window ??= { setTimeout: () => 0, setInterval: () => 0, addEventListener() {}, removeEventListener() {} };
@@ -138,7 +138,7 @@ test('sem internet: diz de quando é o total dos outros e quantas faltam enviar;
   assert.match(t.tudo(), /Pode continuar marcando\. O total dos outros aparelhos é o das 15:12\. Não feche esta página/);
   const s = tela({ rede: 'sessao', fila, dados: null, erro: { codigo: null, texto: 'Sua entrada venceu.' } }); assert.equal(achar(s.ver(), 'a', 'Entrar de novo').props.href, '/admin/login?voltar=x');
   assert.match(texto(s.ver()), /1 marcação ainda não foi enviada e continua guardada neste aparelho/);
-  assert.match(texto(tela({ dados: null, fila, semGuarda: true, rede: 'sessao', erro: { codigo: null, texto: 'x' } }).ver()), /1 marcação ainda não foi enviada e este navegador não guarda\. Anote/);
+  assert.match(texto(tela({ dados: null, fila, semGuarda: true, soNaMemoria: new Map([[id(60), null]]), rede: 'sessao', erro: { codigo: null, texto: 'x' } }).ver()), /1 marcação ainda não foi concluída e este navegador não guardou\. Anote/);
   const d = tela({ dados: null, fila, erro: { codigo: 'PORTA_DESLIGADA', texto: 'Desligada.' } }).ver();
   assert.equal(achar(d, 'a', 'Abrir a lista da porta').props.href, `/admin/festas/${id(1)}/porta`); assert.equal(talvez(d, 'input', ''), undefined);
   assert.match(tela({ deOutraPessoa: 2, semGuarda: true }).tudo(), /não guarda as marcações.*2 marcações feitas neste aparelho com outro login/);
@@ -223,4 +223,21 @@ test('chave desligada: a lista de hoje, o atalho antigo, sem cartão e sem pági
   assert.match(readFileSync('components/festas/FestaConsole.tsx', 'utf8'), /\(convitesEnabled\|\|portaEnabled\)&&!leitura&&<Link .*\{portaEnabled\?'Porta da festa':'Lista da porta'\}/);
   assert.match(readFileSync('app/admin/configuracoes/page.tsx', 'utf8'), /<HubConfiguracoes porta=\{portaLigada\(\)\} \/>/);
   assert.match(readFileSync('app/admin/configuracoes/porta/page.tsx', 'utf8'), /if \(!portaLigada\(\)\) notFound\(\);/);
+});
+
+test('sair da porta: com marcação que o navegador não guardou, avisa que ela se perde, com ou sem internet', async () => {
+  const comando: Chegada = { acao: 'marcar', tipo: 'CASA', adultos: 1, criancas: 0, aniversariantes: 1 };
+  const item = (n: number, situacao: 'ESPERA' | 'IDADE' | 'RECUSADA') => ({ id: id(n), aparelho: id(99), em: AGORA, comando, situacao, tentada: false, erro: null });
+  const sair = (parte: Partial<Estado>) => {
+    const t = tela(parte), link = elementos(t.ver()).find(e => e.type === t.Link && /Sair da porta/.test(texto(e)))!; let segurou = false;
+    (link.props.onClick as unknown as (e: object) => void)({ preventDefault() { segurou = true; }, currentTarget: { href: 'x' } });
+    return [segurou, String(t.chamadas.find(c => c[0] === 'confirmar')?.[2] ?? '')] as const;
+  };
+  assert.deepEqual(sair({}), [false, '']);
+  assert.deepEqual(sair({ semGuarda: true, fila: [item(60, 'ESPERA')] }), [false, ''], 'a falha foi em outra marcação, já enviada');
+  for (const rede of ['ok', 'sem-internet'] as const) {
+    const [segurou, aviso] = sair({ rede, semGuarda: true, fila: [item(60, 'ESPERA'), item(61, 'IDADE'), item(62, 'RECUSADA')], soNaMemoria: new Map([[id(60), null], [id(61), null], [id(62), null]]) });
+    assert.equal(segurou, true); assert.match(aviso, /^2 marcações ainda não foram concluídas e este navegador não guardou\. Se você sair agora, elas se perdem/); assert.doesNotMatch(aviso, /continua guardado/);
+  }
+  assert.match(sair({ rede: 'sem-internet', fila: [item(60, 'ESPERA')] })[1], /continua guardado neste aparelho/);
 });

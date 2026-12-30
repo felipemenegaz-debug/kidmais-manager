@@ -1,5 +1,5 @@
 import { contar, DESFAZER_SEM_MOTIVO_S, idadeTravada, situacaoDaPorta, type Contagem, type Marcacao, type Regra, type SituacaoPortaria, type TipoChegada } from './domain.ts';
-import { canceladas, chaveDaCancelada, chaveDaFila, gravarItem, idDoAparelho, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
+import { canceladas, chaveDaCancelada, chaveDaFila, desfazerGuardado, gravarItem, idDoAparelho, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
 import type { ItemPorta } from '../convites/lista-porta.ts';
 
 /**
@@ -43,9 +43,11 @@ export type Estado = {
   /** O servidor não aceita agora, mas pode aceitar depois; a marcação continua na fila. */
   espera: string | null;
   semGuarda: boolean; deOutraPessoa: number;
+  /** Marcações que o navegador não guardou, com o que havia no lugar delas: se a página fechar, só estas se perdem. */
+  soNaMemoria: ReadonlyMap<string, string | null>;
 };
 
-const INICIAL: Estado = { dados: null, erro: null, rede: 'ok', lidoEm: null, desvio: 0, fila: [], espera: null, semGuarda: false, deOutraPessoa: 0 };
+const INICIAL: Estado = { dados: null, erro: null, rede: 'ok', lidoEm: null, desvio: 0, fila: [], espera: null, semGuarda: false, deOutraPessoa: 0, soNaMemoria: new Map() };
 const SEM_LEITURA: Record<Falha, string> = {
   'sem-internet': 'Sem internet. Confira a conexão e tente de novo.', fora: 'O sistema não respondeu. Tente de novo.', sessao: 'Sua entrada venceu. Entre de novo para continuar.',
 };
@@ -65,6 +67,8 @@ const comNome = (novo: ComandoDaFila, daqui: ComandoDaFila): ComandoDaFila => 'n
 
 export function criarMotor(d: Dependencias) {
   let estado = INICIAL, usuario: string | null = null, rodando = false, deNovo = false, tentouLerEm = 0;
+  /** Sobe quando a tela fecha: leitura pedida antes disso não traz os nomes de volta. */
+  let fechamentos = 0;
   // O servidor aceita o endereço com maiúsculas; a fila é uma só.
   const festaId = d.festaId.toLowerCase();
   const ouvintes = new Set<() => void>();
@@ -72,9 +76,16 @@ export function criarMotor(d: Dependencias) {
   const mudar = (parte: Partial<Estado>) => { estado = { ...estado, ...parte }; for (const o of [...ouvintes]) o(); };
 
   function guardar(i: ItemDaFila) {
-    if (usuario && !gravarItem(d.guarda, festaId, usuario, i) && !estado.semGuarda) mudar({ semGuarda: true });
+    if (!usuario) return;
+    if (gravarItem(d.guarda, festaId, usuario, i)) naMemoria(i.id, false); else naMemoria(i.id, true);
   }
-  const esquecer = (id: string) => { if (usuario) d.guarda.apagar(chaveDaFila(festaId, usuario, id)); };
+  function naMemoria(id: string, so: boolean) {
+    if (!usuario || so === estado.soNaMemoria.has(id)) return;
+    const mapa = new Map(estado.soNaMemoria);
+    if (so) mapa.set(id, d.guarda.ler(chaveDaFila(festaId, usuario, id))); else mapa.delete(id);
+    mudar({ soNaMemoria: mapa, semGuarda: estado.semGuarda || so });
+  }
+  const esquecer = (id: string) => { if (usuario) d.guarda.apagar(chaveDaFila(festaId, usuario, id)); naMemoria(id, false); };
   const foiCancelada = (id: string) => usuario !== null && d.guarda.ler(chaveDaCancelada(festaId, usuario, id)) !== null;
   const incluir = (i: ItemDaFila) => { guardar(i); mudar({ fila: [...estado.fila, i] }); };
   function trocar(id: string, parte: Partial<ItemDaFila>) {
@@ -92,6 +103,7 @@ export function criarMotor(d: Dependencias) {
 
   /** Entrada vencida fecha a tela; sem rede ou com o sistema fora, a última leitura continua valendo. */
   function falhou(rede: Falha): Falha {
+    if (rede === 'sessao') fechamentos++;
     mudar({ rede, ...(rede === 'sessao' ? { dados: null } : {}), ...(rede !== 'sessao' && (estado.dados || estado.erro?.codigo) ? {} : { erro: { codigo: null, texto: SEM_LEITURA[rede] } }) });
     return rede;
   }
@@ -101,12 +113,17 @@ export function criarMotor(d: Dependencias) {
   function cancelarDeLa(id: string) {
     const i = daFila(id), lida = estado.dados?.chegadas.find(c => c.id === id);
     if (i && i.situacao !== 'ENVIADA' && (!i.tentada || i.situacao !== 'ESPERA')) tirar(id);
-    else if ((i || (lida && !lida.desfeita)) && !desfazerNaFila(id)) incluir(novoItem({ acao: 'desfazer', chegadaId: id, motivo: null }));
+    else if ((i || (lida && !lida.desfeita)) && !desfazerNaFila(id)) {
+      // Duas abas podem achar a mesma marca: a segunda usa o pedido que a primeira guardou.
+      const la = usuario && desfazerGuardado(d.guarda, festaId, usuario, id);
+      if (la) mudar({ fila: [...estado.fila, la] }); else incluir(novoItem({ acao: 'desfazer', chegadaId: id, motivo: null }));
+    }
   }
 
   /** Recusa que vale para a tela toda: os nomes saem já, sem depender da leitura seguinte. */
   function fechou(r: Resposta<unknown>) {
     if (r.tipo !== 'recusa' || !r.codigo || !FECHAM.has(r.codigo)) return false;
+    fechamentos++;
     mudar({ rede: 'ok', dados: null, erro: { codigo: r.codigo, texto: r.erro } });
     return true;
   }
@@ -140,6 +157,8 @@ export function criarMotor(d: Dependencias) {
     for (;;) {
       const i = estado.fila.find(f => f.situacao === 'ESPERA' && !pulados.has(f.id));
       if (!i) return null;
+      // A tela fechou durante o envio anterior (entrada recusada ao salvar a regra, por exemplo).
+      if (!estado.dados) return 'fechada';
       if (d.agora() - tentouLerEm >= RELER_MS) {
         await reler();
         if (!estado.dados) return 'fechada';
@@ -177,7 +196,8 @@ export function criarMotor(d: Dependencias) {
   async function reler(falha: Falha | null = null) {
     tentouLerEm = d.agora();
     const enviadas = new Set(estado.fila.filter(i => i.situacao === 'ENVIADA').map(i => i.id));
-    const r = await d.pedidos.ler();
+    const antes = fechamentos, r = await d.pedidos.ler();
+    if (antes !== fechamentos) return;
     if (r.tipo === 'ok') {
       const agora = d.agora();
       mudar({ dados: r.data, erro: null, rede: falha ?? 'ok', lidoEm: agora, desvio: Date.parse(r.data.agora) - agora, fila: estado.fila.filter(i => !enviadas.has(i.id)) });
@@ -210,8 +230,12 @@ export function criarMotor(d: Dependencias) {
   /** Lê do aparelho o que outra aba já fez com a marcação, sem esperar o aviso do navegador. */
   function conferirGuardada(id: string) {
     const i = daFila(id);
-    if (!usuario || !i || i.situacao === 'ENVIADA' || estado.semGuarda) return;
-    const la = interpretarItem(d.guarda.ler(chaveDaFila(festaId, usuario, id)));
+    if (!usuario || !i || i.situacao === 'ENVIADA') return;
+    const texto = d.guarda.ler(chaveDaFila(festaId, usuario, id));
+    // O navegador não guardou a versão daqui, e ninguém mexeu na antiga: vale a daqui.
+    if (estado.soNaMemoria.has(id) && estado.soNaMemoria.get(id) === texto) return;
+    const la = interpretarItem(texto);
+    naMemoria(id, false);
     // Pendência que sumiu do aparelho foi resolvida na outra aba; marcação que sumiu foi enviada por ela.
     if (!la && i.situacao !== 'ESPERA') tirar(id);
     else if (!la ? !i.tentada : la.tentada !== i.tentada || la.situacao !== i.situacao) mudar({ fila: estado.fila.map(f => f.id === id ? { ...f, ...(la ? { situacao: la.situacao, comando: comNome(la.comando, f.comando) } : {}), tentada: i.tentada || !la || la.tentada } : f) });
@@ -266,8 +290,10 @@ export function criarMotor(d: Dependencias) {
       conferirGuardada(id);
       const i = daFila(id);
       if (!i || !['IDADE', 'MOTIVO', 'RECUSADA'].includes(i.situacao)) return;
-      if (usuario && i.comando.acao === 'desfazer') d.guarda.apagar(chaveDaCancelada(festaId, usuario, i.comando.chegadaId));
-      tirar(id);
+      const { comando } = i;
+      if (comando.acao !== 'desfazer') { tirar(id); return; }
+      if (usuario) d.guarda.apagar(chaveDaCancelada(festaId, usuario, comando.chegadaId));
+      for (const f of estado.fila) if (f.comando.acao === 'desfazer' && f.comando.chegadaId === comando.chegadaId && f.situacao !== 'ENVIADA') tirar(f.id);
     },
     /** Só com internet e só da Gestão: não passa pela fila. */
     async confirmarRegra(regra: Regra, revisao: number): Promise<{ ok: boolean; erro: string }> {
@@ -285,6 +311,7 @@ export function criarMotor(d: Dependencias) {
       if (chave.startsWith(cancelada) && valor !== null) { cancelarDeLa(chave.slice(cancelada.length)); void atualizar(); return; }
       if (!chave.startsWith(item)) return;
       const id = chave.slice(item.length), aqui = daFila(id), novo = valor === null ? null : interpretarItem(valor);
+      naMemoria(id, false);
       if (!novo) { if (aqui && aqui.situacao !== 'ENVIADA') { mudar({ fila: estado.fila.filter(i => i.id !== id) }); void atualizar(); } return; }
       if (!aqui) mudar({ fila: [...estado.fila, novo] });
       else if (aqui.situacao !== 'ENVIADA') mudar({ fila: estado.fila.map(i => i.id === id ? { ...novo, comando: comNome(novo.comando, i.comando), tentada: i.tentada || novo.tentada } : i) });
@@ -311,6 +338,8 @@ export type Visao = {
 export const chaveDaChegada = (c: Chegada) => c.tipo === 'FAMILIA' ? `f:${c.familiaId}` : c.tipo === 'LINK_GERAL' ? `g:${c.codigo}` : null;
 const quantidades = (c: Chegada): Marcacao => c.tipo === 'CASA' ? { tipo: c.tipo, adultos: c.adultos, criancas: c.criancas, criancasGratis: 0, babas: 0, aniversariantes: c.aniversariantes }
   : { tipo: c.tipo, adultos: c.adultos, criancas: c.criancas, criancasGratis: c.criancasGratis, babas: c.babas, aniversariantes: 0 };
+/** O que se perde se a página fechar agora: o navegador não guardou e ainda falta enviar ou resolver. */
+export const perdeAoSair = (e: Estado) => e.fila.filter(i => e.soNaMemoria.has(i.id) && ['ESPERA', 'IDADE', 'MOTIVO'].includes(i.situacao)).length;
 const vale = (i: ItemDaFila) => i.situacao === 'ESPERA' || i.situacao === 'ENVIADA';
 
 /** A mesma conta do servidor (`contar`), com o que já foi lido mais o que este aparelho ainda não enviou. */

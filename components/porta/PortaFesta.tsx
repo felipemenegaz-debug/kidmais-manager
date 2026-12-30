@@ -7,7 +7,7 @@ import { normalizarBusca } from '@/lib/convites/lista-porta';
 import { loginDestaPagina } from '@/lib/http/retorno-login';
 import type { Regra } from '@/lib/porta/domain';
 import type { Chegada, ItemDaFila, Motivo } from '@/lib/porta/fila';
-import { chaveDaChegada, criarMotor, montarVisao, type DadosDaPorta, type Estado, type Marca, type Motor, type Visao } from '@/lib/porta/motor';
+import { chaveDaChegada, criarMotor, montarVisao, perdeAoSair, type DadosDaPorta, type Estado, type Marca, type Motor, type Visao } from '@/lib/porta/motor';
 import { contado, contaDaCasa, diaDe, gente, horaDe, quandoEOnde } from '@/lib/porta/textos';
 import FormularioRegra, { regraCompleta } from './FormularioRegra';
 import { guardaDoNavegador, pedidosDaPorta } from './pedidos';
@@ -122,7 +122,7 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
   useEffect(() => { const t = window.setInterval(() => setAgora(Date.now()), CICLO_MS); return () => clearInterval(t); }, []);
   useEffect(() => { if (!torrada) return; const t = window.setTimeout(() => setTorrada(null), TORRADA_MS); return () => clearTimeout(t); }, [torrada]);
   const semRede = estado.rede === 'sem-internet' || estado.rede === 'fora';
-  const perde = semRede || (estado.semGuarda && estado.fila.some(i => i.situacao === 'ESPERA'));
+  const soAqui = perdeAoSair(estado), perde = semRede || soAqui > 0;
   useEffect(() => {
     // Sem internet a página não abre de novo: o navegador pergunta antes de fechar.
     if (!perde) return;
@@ -144,15 +144,17 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
   const desfazerMarca = useCallback((m: Marca, motivo: Motivo | null) => { desfazer(m.id, motivo); tituloRef.current?.focus({ preventScroll: true }); }, [desfazer]);
 
   async function sair(e: React.MouseEvent<HTMLAnchorElement>) {
-    if (!semRede) return;
+    if (!perde) return;
     e.preventDefault();
     const destino = e.currentTarget;
-    if (await dialogo.confirmar('Sair da porta', 'Sem internet, a porta não abre de novo até a conexão voltar. O que você marcou continua guardado neste aparelho.', undefined, destino)) { saindo.current = true; window.location.assign(destino.href); }
+    const aviso = soAqui > 0 ? `${contado(soAqui, 'marcação ainda não foi concluída', 'marcações ainda não foram concluídas')} e este navegador não guardou. Se você sair agora, ${soAqui === 1 ? 'ela se perde' : 'elas se perdem'}. Anote antes de sair.`
+      : 'Sem internet, a porta não abre de novo até a conexão voltar. O que você marcou continua guardado neste aparelho.';
+    if (await dialogo.confirmar('Sair da porta', aviso, undefined, destino)) { saindo.current = true; window.location.assign(destino.href); }
   }
   const topo = <header className={ui.topo}><Link href={`/admin/festas/${festaId}`} onClick={e => void sair(e)}>← Sair da porta</Link>{dados && visao && <Rede estado={estado} aEnviar={visao.aEnviar} />}
     <h1>{dados?.festa.nome || 'Porta da festa'}</h1>{dados && <p className={ui.ajuda}>{quandoEOnde(dados.festa)}</p>}</header>;
   const guardadas = dados ? 0 : estado.fila.filter(i => i.situacao === 'ESPERA').length;
-  const falha = estado.erro && <div role="alert" className={ui.aviso}><p>{estado.erro.texto}{guardadas > 0 && (estado.semGuarda ? ` ${contado(guardadas, 'marcação ainda não foi enviada', 'marcações ainda não foram enviadas')} e este navegador não guarda. Anote antes de sair desta página.` : ` ${contado(guardadas, 'marcação ainda não foi enviada e continua guardada', 'marcações ainda não foram enviadas e continuam guardadas')} neste aparelho.`)}</p><button type="button" className={ui.mini} onClick={() => void motor.atualizar()}>Tentar de novo</button>
+  const falha = estado.erro && <div role="alert" className={ui.aviso}><p>{estado.erro.texto}{soAqui > 0 ? ` ${contado(soAqui, 'marcação ainda não foi concluída', 'marcações ainda não foram concluídas')} e este navegador não guardou. Anote antes de sair desta página.` : guardadas > 0 && (` ${contado(guardadas, 'marcação ainda não foi enviada e continua guardada', 'marcações ainda não foram enviadas e continuam guardadas')} neste aparelho.`)}</p><button type="button" className={ui.mini} onClick={() => void motor.atualizar()}>Tentar de novo</button>
     {estado.rede === 'sessao' && <a className={ui.mini} href={loginDestaPagina()}>Entrar de novo</a>}
     {estado.erro.codigo === 'PORTA_DESLIGADA' && <a className={ui.mini} href={`/admin/festas/${festaId}/porta`}>Abrir a lista da porta</a>}</div>;
   if (!dados || !visao) return <main className={`${ui.base} ${ui.porta}`}>{topo}{falha || <p role="status">Abrindo a porta…</p>}</main>;

@@ -49,6 +49,12 @@ export function canceladas(guarda: Guarda, festaId: string, usuarioId: string) {
   return guarda.chaves().filter(c => c.startsWith(prefixo)).map(c => c.slice(prefixo.length));
 }
 
+/** Desfazer da mesma chegada já guardado, por esta aba ou por outra. */
+export function desfazerGuardado(guarda: Guarda, festaId: string, usuarioId: string, chegadaId: string) {
+  const prefixo = chaveDaFila(festaId, usuarioId, '');
+  return guarda.chaves().filter(c => c.startsWith(prefixo)).map(c => interpretarItem(guarda.ler(c))).find(i => i?.comando.acao === 'desfazer' && i.comando.chegadaId === chegadaId) ?? null;
+}
+
 export function gravarItem(guarda: Guarda, festaId: string, usuarioId: string, i: ItemDaFila) {
   const comando = 'nome' in i.comando ? { ...i.comando, nome: null } : i.comando;
   return guarda.gravar(chaveDaFila(festaId, usuarioId, i.id), JSON.stringify({ ...i, comando }));
