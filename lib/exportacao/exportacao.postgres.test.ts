@@ -9,7 +9,7 @@ import { provarTenantParaExportacao, empresasSuspensasExportaveis } from "./guar
 import { ENTIDADES, FORA_DO_ESCOPO, SEGREDO } from "./entidades.ts";
 import { lerZip } from "./zip.ts";
 import type { Client } from "pg";
-import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, RETRATO_157, RETRATO_162, RETRATO_164, RETRATO_167, RETRATO_168, RETRATO_169, RETRATO_172, RETRATO_176, RETRATO_177, RETRATO_180, RETRATO_175, RETRATO_186, RETRATO_187, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
+import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, RETRATO_157, RETRATO_162, RETRATO_164, RETRATO_167, RETRATO_168, RETRATO_169, RETRATO_172, RETRATO_176, RETRATO_177, RETRATO_180, RETRATO_175, RETRATO_186, RETRATO_187, RETRATO_189, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
 
 /** Identidade sintética da suíte (senha em formato válido que não autentica). */
 const criarIdentidade: CriarIdentidade = (db, email, nome) =>
@@ -168,14 +168,18 @@ test("exportação: completude do inventário e retrato das colunas no schema 09
     const tem175 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.festa_vaga_ofertas') AND attname = 'chamada_id' AND NOT attisdropped")).rowCount === 1;
     const retrato = tabelas.includes("festa_chegadas") ? RETRATO_187 : tem175 ? RETRATO_175 : tabelas.includes("equipe_escala_fatos") ? RETRATO_180 : tabelas.includes("empresa_pix_prazo_quitacao") ? RETRATO_176 : tem177 ? RETRATO_177 : tabelas.includes("fornecedores") ? RETRATO_172 : tabelas.includes("equipe_regras") ? RETRATO_169 : tabelas.includes("festa_vaga_ofertas") ? RETRATO_168 : tabelas.includes("prestadores") ? RETRATO_167 : tem164 ? RETRATO_164 : tabelas.includes("whatsapp_atendimento_origens") ? RETRATO_162 : tabelas.includes("ia_eliminacoes") ? RETRATO_157 : tabelas.includes("pagina_embutida_origens") ? (tabelas.includes("propostas_fechamento") ? RETRATO_155 : RETRATO_155_RECORTE) : tem154 ? RETRATO_154 : tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("empresa_promocoes_pagamento") ? RETRATO_153 : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
     // A 186 exige só a 151 e acrescenta uma tabela: o retrato dela tem só essa tabela e soma ao das outras migrations presentes.
-    const { proposta_fechamento_opcoes: opcoes186, ...base } = colunas;
+    const { proposta_fechamento_opcoes: opcoes186, ...sem186 } = colunas;
+    // A 189 (visitas) também só acrescenta tabelas: retrato próprio, somado do mesmo jeito.
+    const doRetrato189 = (tabela: string) => /^visitas$|^visita_/.test(tabela), tem189 = tabelas.includes("visitas");
+    const base = Object.fromEntries(Object.entries(sem186).filter(([k]) => !doRetrato189(k))), da189 = Object.fromEntries(Object.entries(sem186).filter(([k]) => doRetrato189(k)));
     const da186 = opcoes186 ? { proposta_fechamento_opcoes: opcoes186 } : {};
     if (process.env.KIDMAIS_EXPORTACAO_ATUALIZAR_RETRATO === "1") {
       writeFileSync(retrato, `${JSON.stringify(base, null, 2)}\n`);
+      if (tem189) writeFileSync(RETRATO_189, `${JSON.stringify(da189, null, 2)}\n`);
       if (opcoes186) writeFileSync(RETRATO_186, `${JSON.stringify(da186, null, 2)}\n`);
     }
     assert.equal(Boolean(opcoes186), tabelas.includes("proposta_fechamento_opcoes"), "a tabela da 186 sai na exportação quando existe");
-    assert.deepEqual(colunas, { ...JSON.parse(readFileSync(retrato, "utf8")), ...(opcoes186 ? JSON.parse(readFileSync(RETRATO_186, "utf8")) : {}) }, "colunas exportadas mudaram: revise segredos e atualize o retrato");
+    assert.deepEqual(colunas, { ...JSON.parse(readFileSync(retrato, "utf8")), ...(opcoes186 ? JSON.parse(readFileSync(RETRATO_186, "utf8")) : {}), ...(tem189 ? JSON.parse(readFileSync(RETRATO_189, "utf8")) : {}) }, "colunas exportadas mudaram: revise segredos e atualize o retrato");
     // Só as entidades de migrations posteriores à 089 ficam ausentes, com o motivo no manifesto.
     assert.deepEqual(p.manifesto.entidadesAusentes.map((a) => a.tabela), posteriores.map((e) => e.tabela));
     assert.ok(p.manifesto.entidadesAusentes.every((a) => /migration não aplicada/.test(a.motivo)));

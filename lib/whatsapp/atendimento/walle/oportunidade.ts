@@ -436,6 +436,7 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   // O rascunho do follow-up (texto livre da equipe, até 1000 caracteres) chega com a 148; adiar copia o rascunho para a ação
   // nova e a substituída guarda o seu. Sem a coluna, só a observação.
   const comRascunho = comAcoes && (await tx.query<{ ok: boolean }>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.oportunidades_acoes') AND attname='rascunho_followup' AND NOT attisdropped) AS ok")).rows[0]?.ok;
+  const comVisitas = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.visitas') IS NOT NULL AS ok")).rows[0]?.ok;
   let anonimizados = 0;
   const revisarIds: string[] = [];
   for (const v of vinculos) {
@@ -451,6 +452,9 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
       if (acoes.length) await tx.query(`UPDATE oportunidades_resumos SET mensagem=jsonb_set(jsonb_set(mensagem,'{mensagem,texto}',to_jsonb($3::text)),'{mensagem,html}',to_jsonb($3::text)),
           estado=CASE WHEN estado='PENDENTE' THEN 'OBSOLETO' ELSE estado END WHERE empresa_id=$1 AND mensagem->'acoes' ?| $2::text[]`, [empresa, acoes, RESUMO_ANONIMIZADO]);
     }
+    // 189: a visita não guarda nome nem telefone; saem o recado e os dados da festa. O link enviado à família deixa de abrir
+    // pela marca de anonimizado (lib/visitas).
+    if (comVisitas) await tx.query('UPDATE visitas SET recado=NULL,festa_data=NULL,festa_convidados=NULL,revisao=revisao+1,atualizada_em=clock_timestamp() WHERE empresa_id=$1 AND contato_id=$2', [empresa, v.contato_id]);
     await tx.query('UPDATE whatsapp_atendimento_oportunidades SET anonimizado_em=clock_timestamp(),conversa_id=NULL WHERE contato_id=$1', [v.contato_id]);
     if (v.residuo) revisarIds.push(v.contato_id); else anonimizados++;
   }

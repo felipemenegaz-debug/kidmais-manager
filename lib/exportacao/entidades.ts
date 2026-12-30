@@ -78,6 +78,8 @@ const EXCLUSOES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     marketing_dominios: { token_verificacao: TECNICO },
     marketing_automacao_execucoes: { posse_token: 'trava interna do processamento' },
     convite_respostas: { chave: 'identificador do convidado no link público (permite alterar a resposta)' },
+    visita_configuracoes: { codigo_convite: 'código do link da degustação' },
+    visitas: { chave_hash: TECNICO, pedido_hash: 'identificador técnico de repetição do envio' },
     festa_chegadas: { pedido_hash: 'identificador técnico de repetição do envio' },
     // Dados de segurança da sessão de quem operou (não são prova do contrato; a prova do aceite do cliente fica em
     // contrato_assinaturas, com IP e navegador, por ser a evidência do contrato da própria empresa).
@@ -348,6 +350,11 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'marketing/automacao_eventos', tabela: 'marketing_automacao_eventos', grupo: 'Marketing', descricao: 'Eventos das execuções.', onde: EMP },
     { arquivo: 'marketing/tarefas', tabela: 'marketing_tarefas', grupo: 'Marketing', descricao: 'Tarefas de Marketing.', onde: EMP },
     { arquivo: 'oportunidades/acoes', tabela: 'oportunidades_acoes', grupo: 'Oportunidades', descricao: 'Próximas ações e conclusões comerciais.', onde: EMP, migracao: '122' },
+    // Visitas (189): sem nome nem telefone; o contato ou a negociação sai nos próprios arquivos.
+    { arquivo: 'visitas/visitas', tabela: 'visitas', grupo: 'Oportunidades', descricao: 'Visitas e degustações: pedido, resposta e resultado.', onde: EMP, migracao: '189' },
+    { arquivo: 'visitas/horarios', tabela: 'visita_configuracoes', grupo: 'Oportunidades', descricao: 'Horários de visita e de degustação por unidade.', onde: EMP, migracao: '189' },
+    { arquivo: 'visitas/periodos', tabela: 'visita_periodos', grupo: 'Oportunidades', descricao: 'Períodos da semana em que o buffet recebe visitas.', onde: EMP, migracao: '189' },
+    { arquivo: 'visitas/dias_sem_visita', tabela: 'visita_dias_fechados', grupo: 'Oportunidades', descricao: 'Dias sem visita.', onde: EMP, migracao: '189' },
     { arquivo: 'oportunidades/marcos', tabela: 'oportunidades_marcos', grupo: 'Oportunidades', descricao: 'Etapas observadas das negociações.', onde: EMP, migracao: '122' },
 
     // Pesquisa de satisfação (110, PS-1). O hash do link (token_hash) e a posse do envio (posse_token) caem no SEGREDO.
@@ -413,6 +420,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     // 160 (fidelidade 3b, 13/12/2026): prova da escolha da família (quem autorizou, qual criança, versão do Aviso, encerramento).
     aniversario_lembrete_autorizacoes: 'Área da família: autorização do lembrete de aniversário e o registro dela (prova da escolha, segue a guarda do cliente); atendida por pedido específico.',
     // 161 (link do cliente, 14/12/2026): mesmo critério de festa_links_area e area_familia_eventos.
+    visita_links: 'Visitas: links enviados à família (só o hash do token); credencial, não dado da visita.',
     cliente_links_area: 'Área da família: link do cliente (hash do token, autor e revogação); credencial, não dado do cliente.',
     area_familia_link_eventos: 'Área da família: registro de segurança de quem gerou, viu ou revogou links; atendido por pedido específico.',
     area_familia_aviso_empresa: 'Área da família: aviso fixo da empresa mostrado às famílias; texto de comunicação, não dado da festa.',

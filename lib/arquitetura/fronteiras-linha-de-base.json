@@ -57,6 +57,7 @@
     "site",
     "suporte",
     "ui",
+    "visitas",
     "whatsapp"
   ],
   "pares": [
@@ -421,6 +422,15 @@
     "site -> db",
     "suporte -> conhecimento",
     "suporte -> site",
+    "visitas -> agenda",
+    "visitas -> assinatura",
+    "visitas -> clientes",
+    "visitas -> config",
+    "visitas -> db",
+    "visitas -> disponibilidade",
+    "visitas -> marketing",
+    "visitas -> oportunidades",
+    "visitas -> whatsapp",
     "whatsapp -> acessos",
     "whatsapp -> agenda",
     "whatsapp -> assinatura",

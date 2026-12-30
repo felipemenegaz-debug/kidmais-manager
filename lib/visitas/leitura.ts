@@ -1,0 +1,120 @@
+import type { DbExecutor } from '../db/contracts.ts';
+import { escoposDaEmpresa } from '../agenda/configuracao-unidade.ts';
+import { capacidadeAgendaInstalada, fonteOcupacoesDoRecurso, listarBloqueiosAtivosPorPeriodo, ocupacoesPorEmpresaInstaladas } from '../disponibilidade/repositories/disponibilidade.repository.ts';
+import { MarketingError } from '../marketing/erros.ts';
+import { ambienteDoDeploy } from '../oportunidades/ambiente.ts';
+import { STATUS_REMOVIDOS, variantesTelefone } from '../marketing/contatos.ts';
+import { FECHAMENTO_ABERTO } from '../whatsapp/atendimento/walle/oportunidade.ts';
+import type { Alvo } from '../oportunidades/modelo.ts';
+import { minutos, situacaoReal, type Agora, type Configuracao, type Intervalo, type Ocupacao, type SituacaoGravada, type TipoVisita } from './regras.ts';
+
+/** Leituras da visita (189). Todas recebem a transação de quem chama, com a empresa já comprovada. */
+export class VisitaError extends MarketingError {}
+export const recusar = (codigo: string, mensagem: string, status = 409): never => { throw new VisitaError(codigo, mensagem, status); };
+
+export async function exigirInstalada(tx: DbExecutor) {
+  if (!(await tx.query<{ ok: boolean }>("SELECT to_regclass('public.visitas') IS NOT NULL AS ok")).rows[0]?.ok)
+    recusar('VISITAS_INDISPONIVEIS', 'As visitas ainda não estão disponíveis neste ambiente.', 503);
+}
+
+/** Hora do banco em Brasília. */
+export async function lerAgora(tx: DbExecutor): Promise<Agora> {
+  const r = (await tx.query<{ data: string; hora: string; epoch: string }>(`SELECT to_char(t AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS data,
+    to_char(t AT TIME ZONE 'America/Sao_Paulo','HH24:MI') AS hora, floor(extract(epoch FROM date_trunc('minute',t))*1000)::text AS epoch FROM (SELECT clock_timestamp() AS t) x`)).rows[0];
+  return { data: r.data, minutos: minutos(r.hora), epoch: Number(r.epoch) };
+}
+
+/** Unidades como a Agenda as mostra; a nula é a empresa inteira ou a principal. */
+export async function unidades(tx: DbExecutor, empresaId: string) {
+  const lista = (await escoposDaEmpresa(tx, empresaId)).map(e => ({ id: e.estabelecimentoId, nome: e.nome }));
+  return lista.length ? lista : [{ id: null, nome: '' }];
+}
+
+export type ConfiguracaoLida = Configuracao & { id: string; unidadeId: string | null; tipo: TipoVisita; ativa: boolean; codigoConvite: string; revisao: number };
+type LinhaConfig = { id: string; estabelecimento_id: string | null; tipo: TipoVisita; ativa: boolean; duracao_min: number; folga_min: number; vagas: number; antecedencia_dias: number; janela_dias: number;
+  festa_impede: boolean; margem_festa_min: number; codigo_convite: string; revisao: number; periodos: Configuracao['periodos']; dias: string[] };
+export async function lerConfiguracoes(tx: DbExecutor, empresaId: string): Promise<ConfiguracaoLida[]> {
+  return (await tx.query<LinhaConfig>(`SELECT c.*, c.id::text AS id, c.estabelecimento_id::text AS estabelecimento_id,
+      coalesce((SELECT jsonb_agg(jsonb_build_object('dia',p.dia_semana,'inicio',to_char(p.inicio,'HH24:MI'),'fim',to_char(p.fim,'HH24:MI')) ORDER BY p.dia_semana,p.inicio) FROM visita_periodos p WHERE p.configuracao_id=c.id),'[]'::jsonb) AS periodos,
+      coalesce((SELECT jsonb_agg(d.data::text ORDER BY d.data) FROM visita_dias_fechados d WHERE d.configuracao_id=c.id),'[]'::jsonb) AS dias
+    FROM visita_configuracoes c WHERE c.empresa_id=$1::uuid ORDER BY c.tipo DESC, c.id`, [empresaId])).rows.map(l => ({
+    id: l.id, unidadeId: l.estabelecimento_id, tipo: l.tipo, ativa: l.ativa, duracaoMin: l.duracao_min, folgaMin: l.folga_min, vagas: l.vagas, antecedenciaDias: l.antecedencia_dias,
+    janelaDias: l.janela_dias, festaImpede: l.festa_impede, margemFestaMin: l.margem_festa_min, codigoConvite: l.codigo_convite, revisao: l.revisao, periodos: l.periodos, diasFechados: l.dias }));
+}
+export const lerConfiguracao = async (tx: DbExecutor, empresaId: string, unidadeId: string | null, tipo: TipoVisita) =>
+  (await lerConfiguracoes(tx, empresaId)).find(c => c.unidadeId === unidadeId && c.tipo === tipo) ?? null;
+
+/** Regra 7: as mesmas ocupações da Agenda (festa, pré-reserva, reserva do contrato e remarcação), em qualquer salão da unidade. */
+export async function lerFestas(tx: DbExecutor, empresaId: string, unidadeId: string | null, de: string, ate: string): Promise<Intervalo[]> {
+  if (!(await capacidadeAgendaInstalada(tx))) recusar('VISITAS_INDISPONIVEIS', 'As visitas ainda não estão disponíveis neste ambiente.', 503);
+  return (await tx.query<{ data: string; inicio: string; fim: string }>(`SELECT o.data::text AS data, o.horario_inicio::text AS inicio, o.horario_fim::text AS fim
+      FROM ${fonteOcupacoesDoRecurso(await ocupacoesPorEmpresaInstaladas(tx))}
+     WHERE kidmais062_mesmo_recurso($3::uuid,$4::uuid,o.empresa_id,o.estabelecimento_id)`, [de, ate, empresaId, unidadeId])).rows
+    .map(o => ({ data: o.data, inicio: minutos(o.inicio), fim: minutos(o.fim) }));
+}
+
+/** O cartão ainda aceita visita: contato fora do funil (spam, arquivado, duplicado, perdido) ou negociação cancelada não. */
+const CARTAO = `(CASE WHEN v.fechamento_id IS NOT NULL THEN vf.status <> 'CANCELADO'
+  ELSE k.status <> ALL(ARRAY['DESCARTADO',${STATUS_REMOVIDOS.map(s => `'${s}'`).join(',')}]) AND coalesce(kf.status,'') <> 'CANCELADO' END)`;
+const JUNCOES = `LEFT JOIN marketing_contatos k ON k.empresa_id=v.empresa_id AND k.id=v.contato_id LEFT JOIN fechamentos kf ON kf.empresa_id=v.empresa_id AND kf.id=k.fechamento_id
+  LEFT JOIN fechamentos vf ON vf.empresa_id=v.empresa_id AND vf.id=v.fechamento_id`;
+const SEGURA_ATUAL = `v.segura_vaga AND ${CARTAO} AND (v.situacao='CONFIRMADA' OR (v.situacao='PEDIDA' AND v.nova_por IS NULL AND v.vence_em > clock_timestamp()))`;
+const SEGURA_NOVA = `v.segura_vaga AND ${CARTAO} AND v.nova_vence_em > clock_timestamp()`;
+
+export async function lerOcupacao(tx: DbExecutor, empresaId: string, c: Configuracao & { unidadeId: string | null; tipo: TipoVisita }, de: string, ate: string, semVisita: string | null = null): Promise<Ocupacao> {
+  const bloqueios = (await listarBloqueiosAtivosPorPeriodo(de, ate, tx, { empresaId, estabelecimentoId: c.unidadeId }))
+    .map(b => b.diaInteiro || !b.horarioInicio || !b.horarioFim ? { data: b.data, inicio: 0, fim: 1440 } : { data: b.data, inicio: minutos(b.horarioInicio), fim: minutos(b.horarioFim) });
+  const escopo = 'v.empresa_id=$1::uuid AND v.estabelecimento_id IS NOT DISTINCT FROM $2::uuid AND v.tipo=$3 AND ($6::uuid IS NULL OR v.id<>$6::uuid)';
+  const visitas = (await tx.query<{ data: string; inicio: string; fim: string }>(
+    `SELECT v.data::text AS data, v.inicio::text AS inicio, v.fim::text AS fim FROM visitas v ${JUNCOES} WHERE ${escopo} AND v.data BETWEEN $4::date AND $5::date AND ${SEGURA_ATUAL}
+     UNION ALL SELECT v.nova_data::text, v.nova_inicio::text, v.nova_fim::text FROM visitas v ${JUNCOES} WHERE ${escopo} AND v.nova_data BETWEEN $4::date AND $5::date AND ${SEGURA_NOVA}`,
+    [empresaId, c.unidadeId, c.tipo, de, ate, semVisita])).rows.map(v => ({ data: v.data, inicio: minutos(v.inicio), fim: minutos(v.fim) }));
+  return { bloqueios, visitas, festas: c.festaImpede ? await lerFestas(tx, empresaId, c.unidadeId, de, ate) : [] };
+}
+
+/** Regra 12: este telefone já segura uma vaga que ainda não passou. Chamar com a trava do telefone. */
+export async function telefoneSeguraVaga(tx: DbExecutor, empresaId: string, telefone: string) {
+  return (await tx.query(`SELECT 1 FROM visitas v ${JUNCOES} LEFT JOIN clientes cl ON cl.empresa_id=v.empresa_id AND cl.id=vf.cliente_id
+     WHERE v.empresa_id=$1::uuid AND (k.telefone=ANY($2::text[]) OR cl.telefone=ANY($2::text[]) OR cl.whatsapp=ANY($2::text[]))
+       AND ((${SEGURA_ATUAL} AND (v.data+v.fim) AT TIME ZONE 'America/Sao_Paulo' > clock_timestamp()) OR (${SEGURA_NOVA})) LIMIT 1`,
+    [empresaId, variantesTelefone(telefone)])).rows.length > 0;
+}
+
+export type VisitaLida = {
+  id: string; empresaId: string; unidadeId: string | null; tipo: TipoVisita; origem: string; situacao: SituacaoGravada; data: string; inicio: string; fim: string; pessoas: number;
+  festaData: string | null; festaConvidados: number | null; seguraVaga: boolean; venceEm: Date | null; novaData: string | null; novaInicio: string | null; novaFim: string | null;
+  novaPor: 'BUFFET' | 'FAMILIA' | null; novaVenceEm: Date | null; recebidaPor: string | null; acaoId: string | null; recado: string | null; encerradaPor: string | null; resultado: string | null;
+  avisoPendente: boolean; revisao: number; criadaEm: Date; atualizadaPor: string | null; alvo: Alvo; cartaoAberto: boolean; cartaoStatus: string; nome: string | null; telefone: string | null;
+};
+type LinhaVisita = Omit<VisitaLida, 'alvo'> & { contatoId: string | null; fechamentoId: string | null };
+/** O alvo é o cartão de hoje: contato que virou negociação leva a visita junto. */
+export async function lerVisitas(tx: DbExecutor, empresaId: string, corte: string, valores: unknown[] = [], travar = false): Promise<VisitaLida[]> {
+  return (await tx.query<LinhaVisita>(`SELECT v.id::text AS id, v.empresa_id::text AS "empresaId", v.estabelecimento_id::text AS "unidadeId", v.tipo, v.origem, v.situacao, v.data::text AS data,
+      to_char(v.inicio,'HH24:MI') AS inicio, to_char(v.fim,'HH24:MI') AS fim, v.pessoas, v.festa_data::text AS "festaData", v.festa_convidados AS "festaConvidados", v.segura_vaga AS "seguraVaga",
+      v.vence_em AS "venceEm", v.nova_data::text AS "novaData", to_char(v.nova_inicio,'HH24:MI') AS "novaInicio", to_char(v.nova_fim,'HH24:MI') AS "novaFim", v.nova_por AS "novaPor", v.nova_vence_em AS "novaVenceEm",
+      v.recebida_por::text AS "recebidaPor", v.acao_id::text AS "acaoId", v.recado, v.encerrada_por AS "encerradaPor", v.resultado, v.aviso_pendente AS "avisoPendente", v.revisao, v.criada_em AS "criadaEm",
+      v.atualizada_por::text AS "atualizadaPor", k.id::text AS "contatoId", coalesce(v.fechamento_id,k.fechamento_id)::text AS "fechamentoId", ${CARTAO} AS "cartaoAberto",
+      coalesce(vf.status,kf.status,k.status) AS "cartaoStatus", coalesce(k.nome,cl.nome_completo) AS nome, coalesce(k.telefone,cl.whatsapp,cl.telefone) AS telefone
+    FROM visitas v ${JUNCOES} LEFT JOIN clientes cl ON cl.empresa_id=v.empresa_id AND cl.id=vf.cliente_id
+    WHERE v.empresa_id=$1::uuid AND ${corte}${travar ? ' FOR UPDATE OF v' : ''}`, [empresaId, ...valores])).rows
+    .map(({ contatoId, fechamentoId, ...v }) => ({ ...v, alvo: fechamentoId ? { tipo: 'FECHAMENTO' as const, id: fechamentoId } : { tipo: 'CONTATO' as const, id: contatoId! } }));
+}
+export const real = (v: VisitaLida, agora: Agora) => situacaoReal(v, agora);
+
+/**
+ * Regra 14: o cartão aberto deste telefone, com o mesmo corte da captura do Wall-e (outro ambiente e anonimizado não contam). Primeiro o contato
+ * (que pode já ter negociação), depois a negociação de cliente com este telefone. Chamar com a trava do telefone.
+ */
+export async function cartaoDoTelefone(tx: DbExecutor, empresaId: string, telefone: string): Promise<{ contatoId: string } | { fechamentoId: string } | null> {
+  const com132 = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') IS NOT NULL AS ok")).rows[0]?.ok;
+  const v = variantesTelefone(telefone);
+  const contato = (await tx.query<{ id: string }>(`SELECT k.id::text AS id FROM marketing_contatos k LEFT JOIN fechamentos f ON f.empresa_id=k.empresa_id AND f.id=k.fechamento_id
+     WHERE k.empresa_id=$1::uuid AND k.telefone=ANY($2::text[]) AND ((k.fechamento_id IS NULL AND k.status IN ('NOVO','EM_ATENDIMENTO')) OR f.status=ANY($3::text[]))
+       ${com132 ? 'AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades w WHERE w.contato_id=k.id AND (w.ambiente IS DISTINCT FROM $4::text OR w.anonimizado_em IS NOT NULL))' : ''}
+     ORDER BY k.recebido_em DESC, k.id LIMIT 1 FOR UPDATE OF k`, [empresaId, v, [...FECHAMENTO_ABERTO], ...(com132 ? [ambienteDoDeploy()] : [])])).rows[0];
+  if (contato) return { contatoId: contato.id };
+  const negociacao = (await tx.query<{ id: string }>(`SELECT f.id::text AS id FROM fechamentos f JOIN clientes cl ON cl.empresa_id=f.empresa_id AND cl.id=f.cliente_id
+     WHERE f.empresa_id=$1::uuid AND f.status=ANY($3::text[]) AND cl.status<>'MESCLADO' AND (cl.telefone=ANY($2::text[]) OR cl.whatsapp=ANY($2::text[])) ORDER BY f.criado_em DESC, f.id LIMIT 1`,
+    [empresaId, v, [...FECHAMENTO_ABERTO]])).rows[0];
+  return negociacao ? { fechamentoId: negociacao.id } : null;
+}
