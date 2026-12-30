@@ -16,6 +16,7 @@ import { CHAVE_RODIZIO, eTransitorio, ehPilotoDe, empresaOperaAtendimento, empre
 import { avisarPassagensPendentes, contextoNaFila, marcaNaFila } from './aviso-equipe.ts';
 import { avisarLimitesPendentes, marcarAvisoLimite } from './aviso-limite.ts';
 import type { CausaSilencio } from './silencio.ts';
+import { automaticaCalada } from './silencio-celular.ts';
 import type { EnviarEmail } from '../../acessos/email.ts';
 import { AudioIndisponivel, baixarAudioDaEmpresa, type AudioBaixado } from './midia-meta.ts';
 
@@ -388,7 +389,8 @@ async function limparAudiosSemDireito(empresa: string, ambiente: string) {
   }
 }
 async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Conversa, config: ConfiguracaoAtendimento) {
-    const valido = mensagemAindaValida(mensagem,conversa);
+    const calada = await automaticaCalada(tx, mensagem, conversa.id, config, await tem082(tx));
+    const valido = !calada && mensagemAindaValida(mensagem,conversa);
     if (mensagem.entrada_midia_tipo === 'AUDIO' && mensagem.texto === null && (!valido || entradaVencida(mensagem))) {
       const obsoleta = await existeEntradaPosteriorTratada(tx, mensagem);
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
@@ -398,8 +400,8 @@ async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Co
     }
     // Revisão final (M4): entrada válida, mas parada na fila além do prazo: equipe, sem resposta automática.
     if (valido && entradaVencida(mensagem)) { await encaminharSemResposta(tx, conversa, mensagem, 'ENTRADA_VENCIDA'); return 'VENCIDA' as const; }
-    await tx.query('UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1', [mensagem.id, valido ? 'PROCESSANDO' : 'CANCELADA']);
-    if (!valido) await marcarRespostaVencida(tx, mensagem, conversa);
+    await tx.query('UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1', [mensagem.id, valido ? 'PROCESSANDO' : calada && mensagem.direcao === 'ENTRADA' ? 'PROCESSADA' : 'CANCELADA']);
+    if (!valido && !calada) await marcarRespostaVencida(tx, mensagem, conversa);
     return valido ? { mensagem, conversa, config } : 'CANCELADA' as const;
 }
 async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, config }: { mensagem: Mensagem; conversa: Conversa; config: ConfiguracaoAtendimento }) {
@@ -571,7 +573,8 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       const vigente = await configuracaoPortao(tx, empresa, true);
       const revogada = !mensagem.autor_usuario_id && !ehEncaminhamentoFixo(mensagem) && ((await tx.query("SELECT 1 FROM whatsapp_atendimento_config c JOIN whatsapp_atendimento_mensagens m ON m.empresa_id=c.empresa_id AND m.ambiente=c.ambiente WHERE m.id=$1 AND c.empresa_id=$2 AND c.ambiente=$3 AND c.atualizada_em > m.criada_em", [mensagem.id, empresa, ambiente])).rows.length > 0
         || !(await materialAindaAutorizado(tx, mensagem, empresa, ambiente)));
-      const valida = mensagemAindaValida(mensagem,atual);
+      const calada = await automaticaCalada(tx, mensagem, atual.id, vigente, await tem082(tx));
+      const valida = !calada && mensagemAindaValida(mensagem,atual);
       const ok = empresaAtiva && autorAtivo && !revogada && contatoPermitido(atual.contato) && valida && atendimentoAtivo() && vigente?.ativo && await opera(tx);
       // Fatia 9 (Astra r4 da fatia 8, P-F8-3): a contingência fica isenta da revogação, mas o texto é RECOMPOSTO aqui com a
       // configuração vigente e o relógio do despacho (horário corrigido depois do enfileiramento vale; aberta agora, sai o
@@ -590,7 +593,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // Revogada quando ainda seria enviada, com a IA conduzindo: o cliente ficaria sem resposta, então a conversa vai
       // para a equipe. Estado humano (AGUARDANDO_HUMANO, HUMANO, ENCERRADA) e responsável não mudam.
       if (revogada && valida && atual.estado === 'IA') await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx), "'AGUARDANDO_HUMANO'", null, "'RESPOSTA_REVOGADA'")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, [atual.id]);
-      if (!valida) await marcarRespostaVencida(tx, mensagem, atual);
+      if (!valida && !calada) await marcarRespostaVencida(tx, mensagem, atual);
       if (!ok) return null;
       // Arquivo próprio (082): URL pública com o token do arquivo, na origem https configurada; sem ela, nada sai (FALHOU).
       const arquivo = mensagem.midia_arquivo_id ? (await tx.query<{ token: string; nome: string }>('SELECT token,nome FROM whatsapp_atendimento_arquivos WHERE id=$1 AND empresa_id=$2 AND ambiente=$3', [mensagem.midia_arquivo_id, empresa, ambiente])).rows[0] : null;

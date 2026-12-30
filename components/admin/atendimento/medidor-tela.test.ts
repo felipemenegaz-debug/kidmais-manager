@@ -83,6 +83,7 @@ test('Atendimento: motivo no cartão, no filtro e na conversa; devolver travado 
   (parada.botao(/0303/)!.props.onClick as () => void)(); await parada.ciclo();
   assert.match(texto(parada.arvore()), /Por que o Wall-e está quieto: ?Limite de 1\.000/);
   assert.doesNotMatch(texto(parada.arvore()), /Devolver ao Wall-e indisponível/, 'o motivo já diz: não repete');
+  const anterior = new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 7), limiteAntigo = { motivos: ['LIMITE_MENSAL'], origem: null, limite: { causa: 'MES_ATINGIDO', total: 1000, mes: anterior }, causa: null, pausaPedida: false, respostaVencida: false };
   const celular = { em: new Date(Date.now() - 86_400_000).toISOString(), ate: new Date(Date.now() + 6 * 86_400_000).toISOString() };
   const noCelular = await montar({ conversas: [conversa('c4', '0404', 'IA', { silencio: { motivos: [], origem: null, limite: null, causa: null, pausaPedida: false, respostaVencida: false, celular } }), conversa('c5', '0505', 'IA')] });
   assert.match(texto(noCelular.botao(/0404/)), /Equipe no celular.*A equipe respondeu pelo celular em \d\d\/\d\d/);
@@ -90,6 +91,8 @@ test('Atendimento: motivo no cartão, no filtro e na conversa; devolver travado 
   assert.equal(noCelular.botao(/Devolver ao Wall-e/)!.props.disabled, false, 'pode devolver antes do prazo');
   (noCelular.botao(/0505/)!.props.onClick as () => void)(); await noCelular.ciclo();
   assert.equal(noCelular.botao(/Devolver ao Wall-e/)!.props.disabled, true, 'com o Wall-e atendendo não há o que devolver');
+  const virada = await montar({ uso: { ...uso(4, null), mes }, conversas: [conversa('c6', '0606', 'AGUARDANDO_HUMANO', { silencio: limiteAntigo }), conversa('c7', '0707', 'AGUARDANDO_HUMANO', { silencio: { ...limiteAntigo, celular } })] });
+  assert.equal(elementos(virada.arvore()).find(e => 'voltam' in e.props)!.props.voltam, 1, 'a que a equipe respondeu pelo celular ainda não volta: fora da faixa');
   const desligado = (podeConfigurar: boolean) => montar({ podeConfigurar, configuracao: { ativo: false, nome: 'B', perguntas: [], limites: { respostasPor24h: 20 }, wallE: { ativo: true } } });
   for (const [pode, esperado] of [[true, /Ligar o Wall-e/], [false, /Peça à Gestão para ligar/]] as const) {
     const t = await desligado(pode); (t.botao(/0101/)!.props.onClick as () => void)(); await t.ciclo();

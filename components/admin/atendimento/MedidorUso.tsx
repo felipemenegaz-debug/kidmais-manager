@@ -30,6 +30,9 @@ function Barra({ uso }: { uso: UsoDoMes }) {
 /** Primeiros 7 dias do mês (São Paulo): depois disso a volta já não é novidade. */
 const comecoDoMes = (agora: Date) => mesDoInstante(new Date(agora.getTime() - 7 * 86_400_000)) !== mesDoInstante(agora);
 
+/** A faixa "Mês novo" está na tela? O Atendimento desconta a altura dela. */
+export const mostraVolta = (uso: UsoDoMes, voltam: number, agora: Date) => uso.estado === 'NORMAL' && voltam > 0 && comecoDoMes(agora);
+
 /** Atendimento: faixa de aviso (80% e 100%), a volta na virada e a linha do medidor. O número é o mesmo da tela Resultado.
  *  `voltam`: conversas que pararam só pelo limite de um mês anterior e ainda esperam. */
 export function MedidorUso({ uso, agora, esperando, voltam = 0, verFila }: { uso: UsoDoMes; agora: Date; esperando: number; voltam?: number; verFila: () => void }) {
@@ -42,7 +45,7 @@ export function MedidorUso({ uso, agora, esperando, voltam = 0, verFila }: { uso
         : `Ao chegar a ${n(uso.limite)}, o Wall-e para e a equipe responde pelo celular. Ele volta em ${volta}.`}</p>
       <div className={styles.acoes}>{atingido && esperando > 0 && <button type="button" className={styles.primario} onClick={verFila}>Ver quem está esperando</button>}<Link href={DESTINO}>Ver uso do mês</Link></div>
     </section>}
-    {uso.estado === 'NORMAL' && voltam > 0 && comecoDoMes(agora) && <section className={styles.faixaUso} data-estado="VOLTOU" role="status">
+    {mostraVolta(uso, voltam, agora) && <section className={styles.faixaUso} data-estado="VOLTOU" role="status">
       <strong>Mês novo: o Wall-e voltou.</strong>
       <p>{voltam === 1 ? '1 conversa parou pelo limite. O Wall-e volta a ela quando a família escrever de novo.' : `${n(voltam)} conversas pararam pelo limite. O Wall-e volta a cada uma quando a família escrever de novo.`}</p>
     </section>}

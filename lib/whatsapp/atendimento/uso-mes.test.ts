@@ -126,6 +126,19 @@ test('silêncio: a equipe respondeu pelo celular (F3)', () => {
   assert.match(frase(silencioDoWallE(c('HUMANO', sinal({ celular })), ctx({ agora: em('2027-03-12') })))!, /A equipe assumiu/);
 });
 
+test('limite do mês com resposta pelo celular ou outro motivo: a tela não promete a volta errada (r1)', () => {
+  const l = { causa: 'MES_ATINGIDO' as const, total: 1000, mes: '2027-03' }, celular = periodoDeSilencio('2027-03-30T18:30:00-03:00', 7, em('2027-04-02'))!;
+  const ver = (extra: Partial<SinalSilencio>, x: Partial<ContextoSilencio>) => frase(silencioDoWallE(c('AGUARDANDO_HUMANO', sinal({ motivos: ['LIMITE_MENSAL'], limite: l, ...extra })), ctx(x)))!;
+  const abril = { agora: em('2027-04-02'), uso: { mes: '2027-04', limite: 1000, estado: 'NORMAL' as const } };
+  assert.match(ver({ celular }, abril), /de março\. A equipe também respondeu pelo celular em 30\/03\. O Wall-e volta em 06\/04, às 18:30, quando a família escrever de novo\. Para voltar antes/);
+  assert.doesNotMatch(ver({ celular }, abril), /já voltou/);
+  assert.match(ver({ celular }, { agora: em('2027-04-07'), uso: abril.uso }), /já voltou/, 'silêncio acabou');
+  const marco = { agora: em('2027-03-31'), uso: { mes: '2027-03', limite: 1000, estado: 'ATINGIDO' as const } };
+  assert.match(ver({ celular }, marco), /volta em 06\/04/, 'o silêncio acaba depois da virada');
+  assert.match(ver({ celular: periodoDeSilencio('2027-03-10T10:00:00-03:00', 1, em('2027-03-10'))! }, { ...marco, agora: em('2027-03-10', '11:00') }), /volta em 1º de abril/, 'a virada é depois do silêncio');
+  for (const x of [abril, marco]) assert.match(ver({ motivos: ['LIMITE_MENSAL', 'NEGOCIACAO'] }, x), /só volta a esta conversa se você devolver/);
+});
+
 test('virada: só volta quem parou apenas pelo limite de um mês anterior (F3)', () => {
   const l = { causa: 'MES_ATINGIDO', total: 1000, mes: '2027-03' };
   assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], l, '2027-04'), true);
