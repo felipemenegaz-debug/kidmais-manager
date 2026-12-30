@@ -180,10 +180,10 @@ test('sessão inválida no servidor: CSRF existente e bem formado é reaproveita
 
 test('AdminShell: leituras do shell que saíram antes ou durante a troca ignoram a resposta (sem login)', () => {
     const shell = readFileSync('components/admin/AdminShell.tsx', 'utf8');
-    assert.match(shell, /const carregar = \(\) => \{ const marca = marcaDaSessao\(\); return fetch\('\/api\/admin\/autenticacao'[\s\S]*?if \(sessaoObsoletaDesde\(marca\)\)\s*return;\s*if \(!b\.ok \|\| !b\.data\.usuarioId\) \{/);
+    assert.match(shell, /const carregar = \(\) => \{ const marca = marcaDaSessao\(\); let recusada = false; return fetch\('\/api\/admin\/autenticacao'[\s\S]*?if \(sessaoObsoletaDesde\(marca\)\)\s*return;\s*if \(!b\.ok \|\| !b\.data\.usuarioId\) \{/);
     // Revisão do Astra (28/10/2026, P2-2): o login guarda o retorno ao consentimento MCP (loginDestaPagina); a guarda continua.
     // A busca guardada na aba sai junto com a ida ao login (rodada 10 de "Guardar na aba"); resposta obsoleta não faz nenhum dos dois.
-    assert.match(shell, /\.catch\(\(\) => \{ if \(!sessaoObsoletaDesde\(marca\)\) \{ encerrarBuscasDaAba\(\); router\.replace\(loginDestaPagina\(\)\); \} \}\);/);
+    assert.match(shell, /\.catch\(\(\) => \{ if \(!sessaoObsoletaDesde\(marca\) && !telaInteiraAgora\.current\) \{ encerrarBuscasDaAba\(\); router\.replace\(loginDestaPagina\(\)\); \} \}\);/);
 });
 
 // ---------------------------------------------------------------- B1, B2 e aviso perdido (parecer de 11/10/2026)

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { adminFetch, trocarEmpresaAtiva } from '@/lib/http/admin-fetch';
 import { encerrarBuscasDaAba, marcaDaSessao, registrarContextoEmpresa, reiniciarContextoEmpresa, saidaDaSessaoEmAndamento, sessaoObsoletaDesde } from '@/lib/http/contexto-empresa-cliente';
@@ -12,6 +12,7 @@ import { AdminIcon, type AdminIconName } from './AdminIcon';
 import { itemAtivo, itensNavegacao, VISITAS_MARKETING, type MenuSatisfacaoNavegacao, type PermissoesNavegacao } from '@/lib/admin/navegacao';
 import { lembrarCsrf, sairDaSessao } from './sair';
 import { PermissoesAdminContext } from './PermissoesAdmin';
+import { TelaInteiraContext } from './tela-inteira';
 
 type LeituraSessaoShell = { ok?: boolean; data: { usuarioId?: string | null; csrf: string; sessaoId: string; nome: string | null; contexto?: unknown; comercial?: unknown; cadastroAberto?: boolean; recursos?: { financeiroCompleto?: boolean; marketing?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: unknown; fechamentoNegociado?: boolean; equipe?: boolean; lembretes?: boolean } } };
 type ContextoSessaoCliente = { empresas: { id: string; nome: string; papel: string }[]; empresaAtual: { id: string; nome: string } | null; gestaoNaEmpresa: boolean; plataforma: boolean; desenvolvedor: boolean; selecaoNecessaria: boolean };
@@ -55,14 +56,18 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
     const [empresa, setEmpresa] = useState<{ nome: string; selecaoNecessaria: boolean; desenvolvedor: boolean } | null>(null);
     const [contexto, setContexto] = useState<ContextoSessaoCliente | null>(null);
     const [empresaComVisitas, setEmpresaComVisitas] = useState<string | null>(null);
+    // Porta da festa: a própria tela pede. O ref vale para a leitura da sessão que já estava em andamento.
+    const [telaInteira, setTelaInteira] = useState(false);
+    const telaInteiraAgora = useRef(false);
+    const acionarTelaInteira = useCallback((ativa: boolean) => { telaInteiraAgora.current = ativa; setTelaInteira(ativa); }, []);
     const empresaMarketing = permissoesSessao.marketing && contexto?.empresaAtual?.id;
     useEffect(() => {
-        if (!empresaMarketing) return;
+        if (!empresaMarketing || telaInteira) return;
         return iniciarSondagemVisitas(
             (signal) => adminFetch('/api/admin/marketing/visitas', { method: 'HEAD', signal }),
             (disponivel) => setEmpresaComVisitas(disponivel ? empresaMarketing : null),
         );
-    }, [empresaMarketing]);
+    }, [empresaMarketing, telaInteira]);
     const [comercial, setComercial] = useState<ComercialCliente | null>(null);
     const [cadastroAberto, setCadastroAberto] = useState(false);
     const [trocando, setTrocando] = useState(false);
@@ -90,13 +95,15 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
         const ctxDe = (marca: ReturnType<typeof marcaDaSessao>) => ({ telaCarregada: () => telaCarregada.current, vivo: () => alive, aindaValida: () => !sessaoObsoletaDesde(marca) && !saidaDaSessaoEmAndamento() });
         // Vale só para a leitura pedida pelo botão: `carregar` monta o pedido antes de qualquer espera.
         let semMarcaAgora = false;
-        const carregar = () => { const marca = marcaDaSessao(); return fetch('/api/admin/autenticacao', { cache: 'no-store', headers: semMarcaAgora ? {} : cabecalhoDaLeitura() }).then(r => conferirLeituraDaSessao<LeituraSessaoShell>({ resposta: r }, ctxDe(marca)), erro => conferirLeituraDaSessao<LeituraSessaoShell>({ erro }, ctxDe(marca))).then(b => {
+        const carregar = () => { const marca = marcaDaSessao(); let recusada = false; return fetch('/api/admin/autenticacao', { cache: 'no-store', headers: semMarcaAgora ? {} : cabecalhoDaLeitura() }).then(r => { recusada = r.status === 401; return conferirLeituraDaSessao<LeituraSessaoShell>({ resposta: r }, ctxDe(marca)); }, erro => conferirLeituraDaSessao<LeituraSessaoShell>({ erro }, ctxDe(marca))).then(b => {
             // Null: endereço mudou ou em verificação; a tela fica como está, sem login nem descarte.
             if (b === null)
                 return;
             if (sessaoObsoletaDesde(marca))
                 return;
             if (!b.ok || !b.data.usuarioId) {
+                // Tela inteira: falha do sistema não é fim de sessão; a próxima leitura decide.
+                if (telaInteiraAgora.current && !b.ok && !recusada) return;
                 // Fim da sessão confirmado (expirada, revogada ou recusada): a busca guardada na aba sai antes da navegação.
                 encerrarBuscasDaAba();
                 setName(null);
@@ -116,7 +123,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
                 return true;
             }
-        }).catch(() => { if (!sessaoObsoletaDesde(marca)) { encerrarBuscasDaAba(); router.replace(loginDestaPagina()); } }); };
+        }).catch(() => { if (!sessaoObsoletaDesde(marca) && !telaInteiraAgora.current) { encerrarBuscasDaAba(); router.replace(loginDestaPagina()); } }); };
         lerSessao.current = (semMarca) => {
             semMarcaAgora = semMarca;
             try { return carregar(); }
@@ -237,9 +244,9 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
             <li><button type="button" disabled={saindo} onClick={sair}>{saindo ? 'Saindo…' : 'Sair'}</button></li>
         </ul></section><ExportacaoEmpresasSuspensas /></main>;
     return <div className={`${tokens.tema} ${styles.shell}`}><PerguntarKidmaisProvider>
-        <button ref={menuRef} className={styles.menu} type="button" aria-expanded={aberto} aria-controls="menu-admin" onClick={() => setAberto((valor) => !valor)}><span>{aberto ? 'Fechar menu' : 'Abrir menu'}</span><b aria-hidden="true">{aberto ? '×' : '☰'}</b></button>
-        {aberto && <button className={styles.cortina} type="button" aria-label="Fechar menu" onClick={fechar} />}
-        <aside id="menu-admin" ref={painelRef} className={styles.sidebar} data-aberto={aberto}>
+        {!telaInteira && <button ref={menuRef} className={styles.menu} type="button" aria-expanded={aberto} aria-controls="menu-admin" onClick={() => setAberto((valor) => !valor)}><span>{aberto ? 'Fechar menu' : 'Abrir menu'}</span><b aria-hidden="true">{aberto ? '×' : '☰'}</b></button>}
+        {aberto && !telaInteira && <button className={styles.cortina} type="button" aria-label="Fechar menu" onClick={fechar} />}
+        <aside id="menu-admin" ref={painelRef} className={styles.sidebar} data-aberto={aberto} hidden={telaInteira}>
             <Link className={styles.brand} href="/admin/dashboard" aria-label="Dashboard" onClick={() => setAberto(false)}><LogoEmpresa /></Link>
             <nav aria-label="Menu administrativo">
                 {grupos.map((grupo) => {
@@ -286,7 +293,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 </button>
             </footer>
         </aside>
-        <div className={styles.conteudo}><AvisoContexto />{/* 093: assistente da agenda na primeira entrada de cada unidade (qualquer usuário); nunca por cima da ajuda, que é onde a pessoa vai entender a agenda. */}{!vitrine && contexto?.empresaAtual && comercial?.nivel !== 'BLOQUEADO' && path !== CONSENTIMENTO_MCP && !rotaDaAjuda(path) && <AssistenteAgendaPendente key={contexto.empresaAtual.id} />}{!vitrine && <AvisoComercial comercial={comercial} />}{erroEmpresa && <p role="alert">{erroEmpresa}</p>}{trocando ? <p role="status">Trocando de empresa…</p> : !vitrine && !contexto?.empresaAtual && !ROTAS_ABERTAS_SEM_EMPRESA.includes(path) && !rotaDaAjuda(path)
+        <div className={styles.conteudo} data-tela-inteira={telaInteira || undefined}><AvisoContexto />{/* 093: assistente da agenda na primeira entrada de cada unidade (qualquer usuário); nunca por cima da ajuda, que é onde a pessoa vai entender a agenda. */}{!vitrine && !telaInteira && contexto?.empresaAtual && comercial?.nivel !== 'BLOQUEADO' && path !== CONSENTIMENTO_MCP && !rotaDaAjuda(path) && <AssistenteAgendaPendente key={contexto.empresaAtual.id} />}{!vitrine && !telaInteira && <AvisoComercial comercial={comercial} />}{erroEmpresa && <p role="alert">{erroEmpresa}</p>}{trocando ? <p role="status">Trocando de empresa…</p> : !vitrine && !contexto?.empresaAtual && !ROTAS_ABERTAS_SEM_EMPRESA.includes(path) && !rotaDaAjuda(path)
             ? (semEmpresa ? semEmpresaConteudo : <main className={admin.page}><section><h1>Empresa ativa</h1><p>Escolha a empresa que deseja acessar.</p>{seletor}</section><ExportacaoEmpresasSuspensas /></main>)
             : !vitrine && comercial?.nivel === 'BLOQUEADO' && !ROTAS_ABERTAS_BLOQUEADO.includes(path) && !rotaDaAjuda(path)
                 ? <main className={admin.page}><section aria-labelledby="t-bloqueado"><h1 id="t-bloqueado">Acesso suspenso até a assinatura</h1>
@@ -294,7 +301,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                     <ul><li><Link href="/admin/assinatura">Ver assinatura e regularizar</Link></li><li><Link href={ROTA_AJUDA}>Falar com o suporte</Link></li><li><Link href="/admin/perfil">Meu perfil e senha</Link></li>
                         {empresa?.desenvolvedor && <li><Link href="/desenvolvedor">Painel do desenvolvedor</Link></li>}
                         <li><button type="button" disabled={saindo} onClick={sair}>{saindo ? 'Saindo…' : 'Sair'}</button></li></ul></section></main>
-                : <EmpresaSuporteContext.Provider value={vitrine ? null : contexto?.empresaAtual?.id ?? null}><LogoEmpresaContext.Provider value={logo}>{ajudaDaTela && <Link className={styles.ajudaDaTela} href={`${ROTA_AJUDA}/${ajudaDaTela}`} data-ajuda-da-tela={ajudaDaTela}><span aria-hidden="true">?</span> Ajuda desta tela</Link>}<PermissoesAdminContext.Provider value={permissoes}>{children}</PermissoesAdminContext.Provider></LogoEmpresaContext.Provider></EmpresaSuporteContext.Provider>}</div>
+                : <EmpresaSuporteContext.Provider value={vitrine ? null : contexto?.empresaAtual?.id ?? null}><LogoEmpresaContext.Provider value={logo}>{ajudaDaTela && !telaInteira && <Link className={styles.ajudaDaTela} href={`${ROTA_AJUDA}/${ajudaDaTela}`} data-ajuda-da-tela={ajudaDaTela}><span aria-hidden="true">?</span> Ajuda desta tela</Link>}<TelaInteiraContext.Provider value={acionarTelaInteira}><PermissoesAdminContext.Provider value={permissoes}>{children}</PermissoesAdminContext.Provider></TelaInteiraContext.Provider></LogoEmpresaContext.Provider></EmpresaSuporteContext.Provider>}</div>
         {!vitrine && <AvisoSemUso lerSessao={async (semMarca) => await lerSessao.current?.(semMarca) === true} />}
     </PerguntarKidmaisProvider></div>;
 }
