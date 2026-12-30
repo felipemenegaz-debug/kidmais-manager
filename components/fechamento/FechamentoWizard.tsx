@@ -557,8 +557,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
               : item.codigo === codigoPeriodoParam,
           );
           const encontrado = candidatoDaEntrada(periodo, { ajuste: Number(ajustePreselecionado), inicio: inicioParam, fim: fimParam });
-          // D-AG-2: endereço antigo com início a mais de 30 minutos do horário configurado volta para a agenda.
-          const candidato = periodo && encontrado && (interna || inicioPublico(periodo.codigo, encontrado.ajusteMinutos)) ? encontrado : null;
+          // D-AG-2: endereço antigo com início que pertence a outro horário configurado volta para a agenda.
+          const candidato = periodo && encontrado && (interna || inicioPublico(periodos, periodo, encontrado)) ? encontrado : null;
 
           if (cancelado) return;
 

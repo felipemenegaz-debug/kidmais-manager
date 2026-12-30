@@ -8,7 +8,7 @@ import type { DisponibilidadeDataPublica, PeriodoDisponibilidadePublica } from "
 import { PACOTES_FECHAMENTO_V1 } from "../fechamento/data.ts";
 import { idDaTelaDoCodigo, pacotesExibidos, type FatosPacote } from "../fechamento/pacotes-tela.ts";
 import {
-  ajustesDoInicio, buscaDaAgenda, diaComInicioPublico, escolhaDaUrl, horariosComPreco, inicioEscolhido, inicioPublico, iniciosDoPacote, juntarFatos, lotesDeHorarios,
+  ajustesDoInicio, botaoDoInicio, buscaDaAgenda, diaComInicioPublico, escolhaDaUrl, horariosComPreco, inicioEscolhido, inicioPublico, iniciosDoPacote, juntarFatos, lotesDeHorarios,
   pacotesDaData, pacotesVisiveis, proximaDataDoPacote,
 } from "./pacotes-da-data.ts";
 
@@ -113,10 +113,48 @@ test("ordem: na Kidmais, a mais escolhida, as demais pelo preço e os extras no 
   assert.equal([...tudo.atendem, ...tudo.naoAtendem].some((p) => p.codigo === "POCKET"), false);
 });
 
-test("D-AG-2: até 30 minutos; período que só tem início mais longe deixa de contar; horário livre não tem limite", () => {
-  assert.deepEqual([-90, -31, -30, 0, 30, 31].map((a) => inicioPublico("HORARIO_3", a)), [false, false, true, true, true, false]);
-  assert.equal(inicioPublico("HORARIO_LIVRE", 900), true);
-  const so90: DisponibilidadeDataPublica = { data: "2027-01-21", periodos: [periodo("HORARIO_3", "Noite 2", "18:00", [-90, -30, 0, 30], ["COMPLETA"], [-30, 0, 30])] };
+/** Production em 30/12/2026: só dois horários; a Noite começa às 17:00 e aceita início de 16:30 a 19:00. */
+const doisHorarios = (vendaveis: string[] | null = ["COMPLETA", "ESSENCIAL"], ocupados: number[] = []): DisponibilidadeDataPublica => ({ data: "2027-01-28", periodos: [
+  periodo("TURNO_1", "Primeiro horário", "11:00", [-30, 0, 30], ["COMPLETA", "ESSENCIAL"]),
+  periodo("TURNO_2", "Noite", "17:00", [-30, 0, 30, 60, 90, 120], vendaveis, ocupados),
+] });
+
+test("margem do cadastro: a Noite até as 19:00 oferece 17:00, 18:00 e 19:00, e cada início tem um botão só", () => {
+  const d = diaComInicioPublico(doisHorarios());
+  assert.deepEqual(d, doisHorarios(), "sem sobreposição, nada é cortado");
+  const pacote = montar(d, fatos()).atendem.find((p) => p.codigo === "ESSENCIAL")!;
+  assert.deepEqual(pacote.inicios.map((i) => i.inicio), ["11:00", "17:00", "18:00", "19:00"]);
+  const ajustes = pacote.inicios.map((i) => ajustesDoInicio(d, "ESSENCIAL", i, pacote.inicios).map((x) => x.inicio));
+  assert.deepEqual(ajustes, [["10:30", "11:00", "11:30"], ["16:30", "17:00", "17:30"], ["18:00", "18:30"], []]);
+  for (const inicio of ["10:30", "11:00", "11:30", "16:30", "17:00", "17:30", "18:00", "18:30", "19:00"]) assert.equal(inicioEscolhido(d, pacote, { inicio })?.inicio, inicio);
+  assert.equal(botaoDoInicio(pacote.inicios, inicioEscolhido(d, pacote, { inicio: "18:30" })!)?.inicio, "18:00");
+  assert.equal(inicioEscolhido(d, pacote, { inicio: "19:30" }), null);
+});
+
+test("margem do cadastro com inícios ocupados: todo início à venda segue alcançável", () => {
+  for (const [ocupados, botoes] of [[[60], ["17:00", "18:30"]], [[0], ["16:30", "17:30", "18:30"]], [[-30, 0, 30], ["18:00", "19:00"]], [[60, 90, 120], ["17:00"]]] as [number[], string[]][]) {
+    const d = diaComInicioPublico(doisHorarios(["COMPLETA"], ocupados));
+    const pacote = montar(d, fatos()).atendem.find((p) => p.codigo === "COMPLETA")!;
+    assert.deepEqual(pacote.inicios.filter((i) => i.codigoPeriodo === "TURNO_2").map((i) => i.inicio), botoes, String(ocupados));
+    for (const h of d.periodos[1]!.horarios) assert.equal(inicioEscolhido(d, pacote, { inicio: h.inicio })?.inicio ?? null, h.status === "DISPONIVEL" ? h.inicio : null, h.inicio);
+  }
+});
+
+test("D-AG-2: início longe do padrão pertence ao horário mais perto, mesmo ocupado ou sem vender o pacote; horário livre não tem limite", () => {
+  const { periodos } = quinta();
+  const publicos = (n: number, lista = periodos) => lista[n]!.horarios.filter((h) => inicioPublico(lista, lista[n]!, h)).map((h) => h.inicio);
+  assert.deepEqual(periodos.map((_, n) => publicos(n)), [["10:30", "11:00", "11:30"], ["16:30", "17:00", "17:30"], ["17:30", "18:00", "18:30"], ["18:30", "19:00", "19:30"]]);
+  const noite = (ajustes: number[], ocupados: number[] = []) => [periodo("TURNO_2", "Noite", "17:00", ajustes, ["COMPLETA"], ocupados), periodos[2]!];
+  assert.equal(publicos(1, noite([0], [0])).includes("17:00"), false, "Noite ocupada continua dona das 17:00");
+  assert.equal(publicos(1, noite([])).includes("17:00"), false, "o padrão vale mesmo fora da lista");
+  assert.deepEqual(publicos(1, noite([0])), ["16:30", "17:30", "18:00", "18:30", "19:00", "19:30"], "o que a Noite não alcança fica com a Noite 2");
+  // Mesma distância: nenhum é mais perto, e os dois oferecem.
+  const empate = [periodo("TURNO_2", "Noite", "17:00", [0, 60], ["COMPLETA"]), periodo("HORARIO_4", "Noite 3", "19:00", [-60, 0], ["COMPLETA"])];
+  assert.deepEqual([publicos(0, empate), publicos(1, empate)], [["17:00", "18:00"], ["18:00", "19:00"]]);
+  const livre = periodo("HORARIO_LIVRE", "Horário livre", "10:00", [300], ["COMPLETA"]);
+  assert.equal(inicioPublico([livre, periodos[0]!], livre, livre.horarios[0]!), true);
+  // A Noite (17:00) é dona das 16:30: a Noite 2 só com esse início livre deixa de contar.
+  const so90: DisponibilidadeDataPublica = { data: "2027-01-21", periodos: [periodo("HORARIO_3", "Noite 2", "18:00", [-90, -30, 0, 30], ["COMPLETA"], [-30, 0, 30]), periodo("TURNO_2", "Noite", "17:00", [-30, 0], [], [-30, 0])] };
   const limitado = diaComInicioPublico(so90);
   assert.equal(limitado.periodos[0]!.status, "INDISPONIVEL");
   assert.deepEqual(horariosComPreco(limitado), []);
@@ -205,5 +243,5 @@ test("o pacote atravessa os salões e o orçamento abre nos extras pelas mesmas 
   assert.match(readFileSync("components/saloes/ConhecaSaloes.tsx", "utf8"), /"convidados", "pacote"\] as const/);
   const orcamento = readFileSync("components/fechamento/FechamentoWizard.tsx", "utf8");
   assert.match(orcamento, /else if \(!falhaPacotes\) await continuar\(\);\s*setAbrindoNosExtras\(false\);/);
-  assert.match(orcamento, /interna \|\| inicioPublico\(periodo\.codigo, encontrado\.ajusteMinutos\)/);
+  assert.match(orcamento, /interna \|\| inicioPublico\(periodos, periodo, encontrado\)/);
 });
