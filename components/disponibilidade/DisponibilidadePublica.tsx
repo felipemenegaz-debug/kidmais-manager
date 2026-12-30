@@ -82,7 +82,7 @@ async function buscarDisponibilidadeMes(ano: number, mes: number, empresa: strin
   if (!resposta.ok) throw new AgendaPublicaIndisponivel(mensagemDoServidor(json?.codigo, json?.erro));
   const descontos = json?.comercial?.descontosEmpresa;
   return {
-    // D-AG-2: só os inícios a até 30 minutos do horário configurado; o calendário e os pacotes usam a mesma lista.
+    // D-AG-2: só os inícios que pertencem a cada horário configurado; o calendário e os pacotes usam a mesma lista.
     dias: ((Array.isArray(json.data) ? json.data : []) as DisponibilidadeDataPublica[]).map(diaComInicioPublico),
     // Desconto por dia da semana (23/11): as mesmas regras que a cotação cobra; sem o campo, nenhum selo.
     descontos: descontos && typeof descontos === "object" && !Array.isArray(descontos) ? (descontos as DescontosEmpresaPublicos) : null,

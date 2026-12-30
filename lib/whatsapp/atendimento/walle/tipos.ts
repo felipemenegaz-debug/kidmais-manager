@@ -231,9 +231,15 @@ export type Passagem = {
   enviados: { titulo: string; finalidade: string }[];
   pendentes: string[];
   ultimaMensagem: string;
-  /** Wall-e A1: passagem por nota de voz não transcrita (encaminharAudioNaoTranscrito). Ausente nas demais. */
-  origem?: 'AUDIO_NAO_TRANSCRITO';
+  /** De onde veio a passagem SEM_RESPOSTA_AUTOMATICA: nota de voz não transcrita (Wall-e A1), entrada vencida na fila ou
+   *  automação desligada (F2 do Essencial, para dizer o motivo na lista). Ausente nas demais. */
+  origem?: 'AUDIO_NAO_TRANSCRITO' | 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA';
+  /** F2 do Essencial: qual limite parou a conversa, com o número e o mês DAQUELE momento. Só em LIMITE_DIARIO e
+   *  LIMITE_MENSAL; ausente nas passagens anteriores à F2. */
+  limite?: LimitePassagem;
 };
+/** SEM_VAGA: a resposta (texto + PDF) precisava de mais mensagens do que restavam; o mês ainda não acabou. */
+export type LimitePassagem = { causa: 'DIARIO' | 'MES_ATINGIDO' | 'SEM_VAGA' | 'SEM_CONTAGEM'; total: number | null; mes: string | null };
 
 /**
  * `parar`: pedido inequívoco de parar — o worker bloqueia a conversa (definitivo), cancela as saídas na fila e não envia

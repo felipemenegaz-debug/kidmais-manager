@@ -5,15 +5,17 @@ import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminh
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { motivoSeguro } from './motivo-falha.ts';
 import { registrar } from '../../log/registro.ts';
-import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './teto-mensal.ts';
+import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal, type ConsumoSomado, type SituacaoTeto } from './teto-mensal.ts';
 import { ARQUIVO_DISPONIVEL_SQL, urlPublicaArquivo } from './arquivos.ts';
-import type { Passagem, ResultadoWallE } from './walle/tipos.ts';
+import type { LimitePassagem, Passagem, ResultadoWallE } from './walle/tipos.ts';
 import { campanhaDaMensagemSite, capturarOportunidadesPendentes, qualificaPedidoFesta, SQL_MARCA_PENDENTE, temMarcaPendente } from './walle/oportunidade.ts';
 import { gravarRespostaDeOrigem, perguntaDeOrigem, respostaDeOrigem } from './walle/pergunta-origem.ts';
 import { comFraseDaCampanha, contextoDaCampanha, MARCA_CAMPANHA } from './walle/campanha.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { CHAVE_RODIZIO, eTransitorio, ehPilotoDe, empresaOperaAtendimento, empresasNaOrdemDoRodizio, lerPortao, modoEfetivo, pilotoOpcional, registrarVezDoRodizio, tentarAudioDaEmpresaCompartilhada, tentarLimpezaDeAudio, travarAudioDaEmpresa, travarProvedor } from './multiempresa.ts';
 import { avisarPassagensPendentes, contextoNaFila, marcaNaFila } from './aviso-equipe.ts';
+import { avisarLimitesPendentes, marcarAvisoLimite } from './aviso-limite.ts';
+import type { CausaSilencio } from './silencio.ts';
 import type { EnviarEmail } from '../../acessos/email.ts';
 import { AudioIndisponivel, baixarAudioDaEmpresa, type AudioBaixado } from './midia-meta.ts';
 
@@ -64,6 +66,15 @@ export function mensagemAindaValida(mensagem: Mensagem, conversa: Conversa, agor
   return Number(mensagem.versao_conversa) === Number(conversa.versao) && (mensagem.direcao === 'ENTRADA' ? conversa.estado === 'IA' : ['IA','AGUARDANDO_HUMANO'].includes(conversa.estado));
 }
 /**
+ * F2 do Essencial: a resposta automática da versão atual passou do prazo na fila e não sai; a conversa segue com o Wall-e,
+ * mas a família ficou sem resposta. O sinal guarda a versão: uma entrada nova muda a versão e ele deixa de valer sozinho.
+ */
+async function marcarRespostaVencida(tx: DbExecutor, mensagem: Mensagem, conversa: Conversa) {
+  if (mensagem.direcao !== 'SAIDA' || mensagem.autor_usuario_id || Date.now() - new Date(mensagem.criada_em).getTime() <= PRAZO_SAIDA_MS) return;
+  if (mensagem.empresa_id !== conversa.empresa_id || mensagem.ambiente !== conversa.ambiente || conversa.estado !== 'IA' || Number(mensagem.versao_conversa) !== Number(conversa.versao)) return;
+  if (await tem082(tx)) await tx.query("UPDATE whatsapp_atendimento_conversas SET contexto=COALESCE(contexto,'{}'::jsonb)||jsonb_build_object('respostaVencida',versao) WHERE id=$1", [conversa.id]);
+}
+/**
  * Revisão final (M4): entrada parada na fila além deste prazo (worker parado, automação religada depois, entrega
  * atrasada do provedor) não recebe resposta automática: responder agora trataria uma mensagem antiga como atual. Ela
  * vai para a equipe sem nada ser enviado ao cliente (encaminharSemResposta). PARAR inequívoco já foi aplicado na
@@ -86,7 +97,7 @@ export type OrigemSemResposta = 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA' | 'LIM
  * regras grava a marca persistente. Limite diário: nenhum pedido é classificado — o silêncio é só o limite, nunca uma
  * pausa reconhecida. Roda dentro da transação que já trava a mensagem e a conversa.
  */
-async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada: Pick<Mensagem, 'id' | 'texto'> | null, origem: OrigemSemResposta) {
+async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada: Pick<Mensagem, 'id' | 'texto'> | null, origem: OrigemSemResposta, limiteAplicado: LimitePassagem | null = null) {
   const empresa = conversa.empresa_id, ambiente = conversa.ambiente;
   if (entrada) await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado IN ('PENDENTE','PROCESSANDO')", [entrada.id]);
   if (await tem082(tx)) {
@@ -94,7 +105,7 @@ async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada
     // Limites (diário por conversa ou teto mensal da Meta, 3b): nada é classificado, o silêncio é só o limite.
     const limite = origem === 'LIMITE_DIARIO' || origem === 'LIMITE_MENSAL';
     const pausa = !limite && !!entrada && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
-    const passagem = passagemSemRespostaAutomatica(conversa.contexto, em, pausa, limite ? origem : 'SEM_RESPOSTA_AUTOMATICA');
+    const passagem = { ...passagemSemRespostaAutomatica(conversa.contexto, em, pausa, limite ? origem : 'SEM_RESPOSTA_AUTOMATICA'), ...(limite ? limiteAplicado ? { limite: limiteAplicado } : {} : { origem }) };
     const marca = pausa && !limite ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em, origem: origem as OrigemMarcaPausa } } : {};
     await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,contexto=${contextoNaFila("COALESCE(contexto,'{}'::jsonb)||$3::jsonb", "'AGUARDANDO_HUMANO'", '$2::jsonb')},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`,
       [conversa.id, JSON.stringify(passagem), JSON.stringify(marca)]);
@@ -140,6 +151,7 @@ export async function encaminharFilaSemAutomacao(opcoes: { maxTarefas?: number; 
         if (!atrasada) await encaminharAudioNaoTranscrito(tx, conversa);
       } else if (mensagem.direcao === 'ENTRADA' && valida) await encaminharSemResposta(tx, conversa, mensagem, 'AUTOMACAO_DESLIGADA');
       else if (mensagem.direcao === 'SAIDA' && valida && conversa.estado === 'IA') await encaminharSemResposta(tx, conversa, null, 'AUTOMACAO_DESLIGADA');
+      else if (conversa) await marcarRespostaVencida(tx, mensagem, conversa);
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PENDENTE'", [mensagem.id]);
       return true;
     });
@@ -194,12 +206,16 @@ export async function avisarEquipeDoLote(porta: PortaAvisoEquipe | undefined, li
   if (!porta) return;
   try {
     if (!(await tem082(db()))) return;
+    // Astra r3 (P2): o mesmo modo efetivo da fila (PILOTO depois do rollback: só a piloto).
+    const escopo = async (tx: DbExecutor) => ({ multi: (await modoEfetivo(tx)) === 'MULTI', piloto: pilotoOpcional(empresaPiloto) });
     const r = await avisarPassagensPendentes(withTransaction, ambienteAtendimento(), porta.enviar, porta.origem(), {
-      prazo: limite.prazo, relogio: limite.relogio,
-      // Astra r3 (P2): o mesmo modo efetivo da fila (PILOTO depois do rollback: só a piloto).
-      escopo: async (tx) => ({ multi: (await modoEfetivo(tx)) === 'MULTI', piloto: pilotoOpcional(empresaPiloto) }),
+      prazo: limite.prazo, relogio: limite.relogio, escopo,
     });
     for (const codigo of r.falhas) registrar('[Atendimento WhatsApp]', 'aviso à equipe não enviado', { falha: codigo });
+    // F2 do Essencial: e-mails de 80% e 100% do limite do mês, no tempo que sobrar do mesmo prazo.
+    if (!(await tem135(db()))) return;
+    const l = await avisarLimitesPendentes(withTransaction, ambienteAtendimento(), porta.enviar, porta.origem(), { prazo: limite.prazo, relogio: limite.relogio, escopo });
+    for (const codigo of l.falhas) registrar('[Atendimento WhatsApp]', 'aviso do limite do mês não enviado', { falha: codigo });
   } catch (erro) {
     registrar('[Atendimento WhatsApp]', 'aviso à equipe não enviado', { falha: motivoSeguro(erro) });
   }
@@ -383,6 +399,7 @@ async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Co
     // Revisão final (M4): entrada válida, mas parada na fila além do prazo: equipe, sem resposta automática.
     if (valido && entradaVencida(mensagem)) { await encaminharSemResposta(tx, conversa, mensagem, 'ENTRADA_VENCIDA'); return 'VENCIDA' as const; }
     await tx.query('UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1', [mensagem.id, valido ? 'PROCESSANDO' : 'CANCELADA']);
+    if (!valido) await marcarRespostaVencida(tx, mensagem, conversa);
     return valido ? { mensagem, conversa, config } : 'CANCELADA' as const;
 }
 async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, config }: { mensagem: Mensagem; conversa: Conversa; config: ConfiguracaoAtendimento }) {
@@ -436,7 +453,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // M1: limite diário esgotado ⇒ equipe em SILÊNCIO (sem modelo, sem Wall-e e sem o texto fixo de encaminhamento), para
       // qualquer mensagem — inclusive uma paráfrase de pausa que só o modelo reconheceria: nada é classificado aqui, então o
       // resumo diz LIMITE_DIARIO (nunca uma pausa) e as marcas já gravadas na conversa ficam como estão.
-      if (respondidas >= config.limites.respostasPor24h) return await encaminharPorLimite(mensagem);
+      if (respondidas >= config.limites.respostasPor24h) return await encaminharPorLimite(mensagem, 'LIMITE_DIARIO', { causa: 'DIARIO', total: config.limites.respostasPor24h, mes: null });
       // 3b (D-LAN-3): teto mensal de mensagens do número pela Cloud API (equipe + Wall-e) já atingido ⇒ o Wall-e nem é
       // chamado e a conversa vai para a equipe em SILÊNCIO, como no limite diário. Este é só o atalho antes do modelo; a
       // garantia é a reserva atômica na gravação (gravarNoTeto). Leitura pelo portão (Astra r1, P2): falha transitória
@@ -444,7 +461,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // chamado (Termos 2026-11-25, Astra r1 P1).
       if (pelaMeta) {
         const situacaoTeto = await lerPortao('LEITURA_TETO_MENSAL', () => tetoDoMes(db(), empresa, ambiente));
-        if (!situacaoTeto || situacaoTeto.estado === 'ATINGIDO') return await encaminharPorLimite(mensagem, 'LIMITE_MENSAL', opera);
+        if (!situacaoTeto || situacaoTeto.estado === 'ATINGIDO') return await encaminharPorLimite(mensagem, 'LIMITE_MENSAL', limiteDoMes(situacaoTeto), opera);
       }
       // E-ME1 + F5 (revisão): antes de qualquer fonte ou modelo, o portão COMPLETO de novo — C1 (empresa ATIVA), K-PROC,
       // C3 (configuração vigente ligada) e C2 + C4. Revogada no intervalo desde a reserva: a entrada é cancelada, nada é
@@ -456,11 +473,11 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // Proteção final: em modo regras (ou sem porta de modelo) a fase B NUNCA chama o modelo, qualquer que seja o orçamento.
       // Sem comando direto, a conversa vai para a equipe com o texto fixo de encaminhamento (como na falha do modelo).
       const comando = comandoDireto(atual);
-      if (!comando && (entendimentoSoRegras() || !deps.interpretar)) return await encaminharSemModelo(mensagem, 'PROCESSADA', opera, agoraFrase);
+      if (!comando && (entendimentoSoRegras() || !deps.interpretar)) return await encaminharSemModelo(mensagem, 'PROCESSADA', opera, agoraFrase, 'SEM_INTERPRETACAO');
       // D1: dado de saúde na mensagem atual nunca vai ao modelo; a equipe recebe com o texto fixo de encaminhamento.
-      if (!comando && dadoSensivel(atual)) return await encaminharSemModelo(mensagem, 'PROCESSADA', opera, agoraFrase);
+      if (!comando && dadoSensivel(atual)) return await encaminharSemModelo(mensagem, 'PROCESSADA', opera, agoraFrase, 'DADO_SENSIVEL');
       // Astra r3 (R-5, P2-2): sem direito comercial ao atendimento (a piloto também), a fase B não chama o modelo.
-      if (!comando && deps.direitoModelo && !(await deps.direitoModelo(empresa))) return await encaminharSemModelo(mensagem, 'PROCESSADA', opera, agoraFrase);
+      if (!comando && deps.direitoModelo && !(await deps.direitoModelo(empresa))) return await encaminharSemModelo(mensagem, 'PROCESSADA', opera, agoraFrase, 'SEM_INTERPRETACAO');
       let plano: Interpretacao;
       try { plano = comando ?? await deps.interpretar!(empresa, entradaFaseB(historico.map(m => m.texto), atual, conversa.interesse), vigente); }
       catch (erro) { registrar('[Atendimento WhatsApp]', 'interpretação falhou', { falha: motivoSeguro(erro) }); return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase); }
@@ -487,7 +504,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
         const motivoFaseB = !resposta.humano ? null : plano.intencao === 'HUMANO' ? 'PEDIDO_CLIENTE' : plano.intencao === 'INTERESSE' ? 'CONTRATACAO' : null;
         const motivoDaPassagem = motivoFaseB ? JSON.stringify({ motivos: [motivoFaseB] }) : null;
         const argsConversa = [conversa.id, JSON.stringify(interesse), resposta.encerrada ? 'ENCERRADA' : resposta.humano ? 'AGUARDANDO_HUMANO' : 'IA', resposta.encerrada];
-        await tx.query(`UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,estado=$3${marcaNaFila(com082, '$3::text', '$5::jsonb')},nao_contatar=nao_contatar OR $4,atualizada_em=clock_timestamp() WHERE id=$1`, com082 ? [...argsConversa, motivoDaPassagem] : argsConversa);
+        await tx.query(`UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,estado=$3${marcaNaFila(com082, '$3::text', '$5::jsonb', "'SEM_RESPOSTA_CADASTRADA'")},nao_contatar=nao_contatar OR $4,atualizada_em=clock_timestamp() WHERE id=$1`, com082 ? [...argsConversa, motivoDaPassagem] : argsConversa);
         // PARAR entendido pelo modelo: mesmo alcance da recepção nas pesquisas (só o WhatsApp), na mesma transação.
         if (resposta.encerrada) await suprimirPesquisasDoContato(tx, empresa, atual.contato);
         await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
@@ -498,7 +515,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
         if (comAviso !== null) return (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,direcao,texto,estado,versao_conversa,fonte) VALUES($1,$2,$3,$4,'SAIDA',$5,'PENDENTE',$6,$7::jsonb) ON CONFLICT(origem_id) DO NOTHING RETURNING id`, [conversa.id, empresa, ambiente, mensagem.id, comAviso, atual.versao, JSON.stringify({ [MARCA_AVISO_TRANSCRICAO]: true })])).rows.length;
         return (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,direcao,texto,estado,versao_conversa) VALUES($1,$2,$3,$4,'SAIDA',$5,'PENDENTE',$6) ON CONFLICT(origem_id) DO NOTHING RETURNING id`, [conversa.id, empresa, ambiente, mensagem.id, resposta.texto, atual.versao])).rows.length;
         });
-        if (!coube) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL');
+        if (coube !== true) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL', coube);
       });
       return 'PROCESSADA';
     }
@@ -537,8 +554,9 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
         // incrementada, para não invalidar a entrada nova, que segue o próprio caminho (sem a 135, vai à equipe).
         const aindaValida = mensagemAindaValida(mensagem, atual);
         await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
-        if (await temControlesPrivacidade(tx)) await tratarSaidaQueFalhou(tx, saidaDe(doGrupo), { certamenteNaoSaiu: true, encaminhar: aindaValida, versaoEsperada: atual.versao });
-        if (aindaValida) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx))},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA' AND versao=$2`, [atual.id, atual.versao]);
+        if (await temControlesPrivacidade(tx)) await tratarSaidaQueFalhou(tx, saidaDe(doGrupo), { certamenteNaoSaiu: true, encaminhar: aindaValida, versaoEsperada: atual.versao, causa: 'SEM_CONTAGEM' });
+        if (aindaValida) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx), "'AGUARDANDO_HUMANO'", null, "'SEM_CONTAGEM'")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA' AND versao=$2`, [atual.id, atual.versao]);
+        else await marcarRespostaVencida(tx, mensagem, atual);
         registrar('[Atendimento WhatsApp]', 'saída cancelada - contagem mensal indisponível');
         return null;
       }
@@ -571,7 +589,8 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id, ok ? 'ENVIANDO' : 'CANCELADA']);
       // Revogada quando ainda seria enviada, com a IA conduzindo: o cliente ficaria sem resposta, então a conversa vai
       // para a equipe. Estado humano (AGUARDANDO_HUMANO, HUMANO, ENCERRADA) e responsável não mudam.
-      if (revogada && valida && atual.estado === 'IA') await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx))},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, [atual.id]);
+      if (revogada && valida && atual.estado === 'IA') await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx), "'AGUARDANDO_HUMANO'", null, "'RESPOSTA_REVOGADA'")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, [atual.id]);
+      if (!valida) await marcarRespostaVencida(tx, mensagem, atual);
       if (!ok) return null;
       // Arquivo próprio (082): URL pública com o token do arquivo, na origem https configurada; sem ela, nada sai (FALHOU).
       const arquivo = mensagem.midia_arquivo_id ? (await tx.query<{ token: string; nome: string }>('SELECT token,nome FROM whatsapp_atendimento_arquivos WHERE id=$1 AND empresa_id=$2 AND ambiente=$3', [mensagem.midia_arquivo_id, empresa, ambiente])).rows[0] : null;
@@ -604,8 +623,11 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // M3 (revisão de 69dc301) e M2 (revisão de 5699dfc): mesmo tratamento da falha informada depois pelo provedor
       // (correlacionarStatus) — irmãs na fila canceladas com GRUPO_INCOMPLETO, memória ajustada, equipe chamada. O que já saiu
       // continua com o cliente; INCERTO nunca é reenviado.
-      if (final && await temControlesPrivacidade(tx)) await tratarSaidaQueFalhou(tx, saidaDe(mensagem as MensagemDeGrupo), { certamenteNaoSaiu: final === 'FALHOU' });
-      await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx))},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, [conversa.id]);
+      // F2 do Essencial: a equipe lê se a resposta não saiu, se não há confirmação ou se o Wall-e parou antes de responder.
+      const causa: CausaSilencio = mensagem.direcao === 'ENTRADA' ? 'FALHA_AO_RESPONDER' : final === 'INCERTO' ? 'ENVIO_INCERTO' : 'ENVIO_FALHOU';
+      if (final && await temControlesPrivacidade(tx)) await tratarSaidaQueFalhou(tx, saidaDe(mensagem as MensagemDeGrupo), { certamenteNaoSaiu: final === 'FALHOU', causa });
+      const com082 = await tem082(tx);
+      await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, '$2::text')},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, com082 ? [conversa.id, causa] : [conversa.id]);
     });
     return 'ENCAMINHADA';
   }
@@ -686,7 +708,7 @@ async function pausarSemMarca(mensagem: Mensagem) {
  * encaminha em silêncio (encaminharSemResposta, LIMITE_DIARIO). Obsoleta: CANCELADA, como nos demais caminhos.
  * Com `opera` (atalho do teto mensal, Astra r3 P2): revalida também a habilitação (C2 + C4) sob a trava; revogada ⇒ CANCELADA.
  */
-async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSemResposta, 'LIMITE_DIARIO' | 'LIMITE_MENSAL'> = 'LIMITE_DIARIO', opera?: (tx: DbExecutor) => Promise<boolean>) {
+async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSemResposta, 'LIMITE_DIARIO' | 'LIMITE_MENSAL'>, limite: LimitePassagem, opera?: (tx: DbExecutor) => Promise<boolean>) {
   const empresa = mensagem.empresa_id;
   await withTransaction(async tx => {
     const empresaAtiva = await empresaAtivaPortao(tx, empresa);
@@ -694,10 +716,13 @@ async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSem
     if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !(await configuracaoPortao(tx, empresa))?.ativo || (opera && !(await opera(tx)))) {
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return;
     }
-    await encaminharSemResposta(tx, atual, mensagem, origem);
+    await encaminharSemResposta(tx, atual, mensagem, origem, limite);
   });
   return 'ENCAMINHADA' as const;
 }
+/** F2 do Essencial: o que a equipe lê quando o limite do mês parou a conversa. Sem contagem ⇒ não apurável; com saldo ⇒ a
+ *  resposta é que não cabia (texto + PDF), e o Wall-e segue nas outras conversas. */
+const limiteDoMes = (s: Pick<SituacaoTeto, 'mes' | 'limite' | 'estado'> | null): LimitePassagem => !s ? { causa: 'SEM_CONTAGEM', total: null, mes: null } : { causa: s.estado === 'ATINGIDO' ? 'MES_ATINGIDO' : 'SEM_VAGA', total: s.limite, mes: s.mes };
 /**
  * Wall-e A1: transcreve o áudio de uma entrada PROCESSANDO. O id da mídia veio da linha lida na reserva (o gatilho da 144
  * o apagou no mesmo UPDATE): um retry, uma recuperação ou uma reentrega nunca transcrevem de novo. Download e modelo fora
@@ -777,20 +802,27 @@ async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Men
 /**
  * 3b: grava as saídas (`gravar`, que devolve quantas o INSERT gravou: RETURNING) e reserva EXATAMENTE essas no teto
  * mensal do Wall-e (135), na mesma transação. Retry em que a saída já existe (ON CONFLICT DO NOTHING, por qualquer chave)
- * grava 0 e reserva 0 (Astra r3, P2). Não coube: ROLLBACK TO SAVEPOINT desfaz o que `gravar` fez; devolve false.
+ * grava 0 e reserva 0 (Astra r3, P2). Não coube: ROLLBACK TO SAVEPOINT desfaz o que `gravar` fez; devolve o
+ * limite da própria recusa (mês, total e causa lidos sob a trava da reserva), para a passagem não registrar outro momento.
  * Empresas fora do teto (a piloto) gravam sem reserva. Falha da reserva é transitória (lerPortao): a transação inteira
  * volta e a entrada, à fila.
  */
-async function gravarNoTeto(tx: DbExecutor, mensagem: Mensagem, gravar: () => Promise<number>) {
+async function gravarNoTeto(tx: DbExecutor, mensagem: Mensagem, gravar: () => Promise<number>): Promise<true | LimitePassagem> {
   if (!contaNoTeto(mensagem.empresa_id, pilotoOpcional(empresaPiloto))) { await gravar(); return true; }
   await tx.query('SAVEPOINT teto_mensal');
   const gravadas = await gravar();
   // Nada gravado (sem texto ou retry): não reserva nem bloqueia, mesmo com o teto já baixado abaixo do usado.
   if (gravadas === 0) { await tx.query('RELEASE SAVEPOINT teto_mensal'); return true; }
-  if (await lerPortao('RESERVA_TETO_MENSAL', () => reservarConsumo(tx, mensagem.empresa_id, mensagem.ambiente, gravadas, tetoMensal()))) {
-    await tx.query('RELEASE SAVEPOINT teto_mensal'); return true;
+  let somado = null as ConsumoSomado | null, recusa = null as ConsumoSomado | null;
+  const limite = tetoMensal();
+  if (await lerPortao('RESERVA_TETO_MENSAL', () => reservarConsumo(tx, mensagem.empresa_id, mensagem.ambiente, gravadas, limite, (c) => { somado = c; }, (c) => { recusa = c; }))) {
+    await tx.query('RELEASE SAVEPOINT teto_mensal');
+    // F2 do Essencial: passou de 80% ou de 100% agora ⇒ marca do e-mail, na mesma transação; falha dela não desfaz a resposta.
+    await marcarAvisoLimite(tx, mensagem.conversa_id, somado, gravadas, () => tem082(tx));
+    return true;
   }
-  await tx.query('ROLLBACK TO SAVEPOINT teto_mensal'); return false;
+  await tx.query('ROLLBACK TO SAVEPOINT teto_mensal');
+  return limiteDoMes(recusa && { ...recusa, limite, estado: recusa.usadas >= limite ? 'ATINGIDO' : 'NORMAL' });
 }
 /**
  * Wall-e A1 (D-TA-2): a resposta automática leva o aviso de transcrição? Só quando a entrada RESPONDIDA (`origem`: a
@@ -828,7 +860,7 @@ async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem, origem: 
  * fallback (regras, falha do modelo, falha do Wall-e, resultado sem saídas): C1, K-PROC, C3 e C2 + C4 (modo, conexão e
  * direito). Revogada ou rollback depois da verificação anterior: a entrada é cancelada, nenhuma saída nasce.
  */
-async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' | 'PROCESSADA', opera: (tx: DbExecutor) => Promise<boolean>, agoraFrase: () => Date) {
+async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' | 'PROCESSADA', opera: (tx: DbExecutor) => Promise<boolean>, agoraFrase: () => Date, causa: CausaSilencio = 'FALHA_AO_RESPONDER') {
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
   await withTransaction(async tx => {
     const empresaAtiva = await empresaAtivaPortao(tx, empresa);
@@ -845,7 +877,7 @@ async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' |
     const coube = await gravarNoTeto(tx, mensagem, async () => {
     await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado=$2 WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id, estadoEntrada]);
     const versao = Number(atual.versao) + 1, com082 = await tem082(tx);
-    await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082)},versao=$2,atualizada_em=clock_timestamp() WHERE id=$1`, [atual.id, versao]);
+    await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, '$3::text')},versao=$2,atualizada_em=clock_timestamp() WHERE id=$1`, com082 ? [atual.id, versao, causa] : [atual.id, versao]);
     // Fatia 8 (Astra r2, P2): com a 082, a origem fica gravada na saída e é ela que isenta o envio da revogação.
     // Fatia 9 (Astra r4 da fatia 8, P-F8-2): com ou sem a 082, o texto usa o horário vigente. Sem a 082 não há origem
     // gravada: a saída não é isenta e passa pela revalidação da configuração no envio (como qualquer saída sem fonte).
@@ -855,7 +887,7 @@ async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' |
       : `INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,direcao,texto,estado,versao_conversa) VALUES($1,$2,$3,$4,'SAIDA',$5,'PENDENTE',$6) ON CONFLICT(origem_id) DO NOTHING RETURNING id`,
       com082 ? [atual.id, empresa, ambiente, mensagem.id, texto, versao, fonteEncaminhamento()] : [atual.id, empresa, ambiente, mensagem.id, texto, versao])).rows.length;
     });
-    if (!coube) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL');
+    if (coube !== true) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL', coube);
   });
   return 'ENCAMINHADA' as const;
 }
@@ -901,7 +933,7 @@ async function tratarConversaSemArquivo(tx: DbExecutor, mensagem: Mensagem, atua
     AND empresa_id=$3 AND ambiente=$4 AND conversa_id=$5 AND estado='CANCELADA' AND midia_pronta_id IS NOT NULL AND to_jsonb(whatsapp_atendimento_mensagens)->>'motivo_cancelamento' IN ('ARQUIVO_INDISPONIVEL','ARQUIVO_REVOGADO')`, [m.id, m.origem_grupo_id ?? null, m.empresa_id, m.ambiente, m.conversa_id])).rows.map((x) => x.midia_pronta_id);
   if (prontas.length) await tx.query(`UPDATE whatsapp_atendimento_conversas SET contexto=jsonb_set(contexto,'{enviados}',COALESCE((SELECT jsonb_agg(e) FROM jsonb_array_elements(contexto->'enviados') e
     WHERE NOT (e->>'prontaId' = ANY($2::text[]))),'[]'::jsonb)) WHERE id=$1 AND empresa_id=$3 AND ambiente=$4 AND jsonb_typeof(contexto->'enviados')='array'`, [atual.id, prontas, m.empresa_id, m.ambiente]);
-  if (!mensagem.autor_usuario_id) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(true)},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND estado='IA'`, [atual.id, m.empresa_id, m.ambiente]);
+  if (!mensagem.autor_usuario_id) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(true, "'AGUARDANDO_HUMANO'", null, "'ARQUIVO_INDISPONIVEL'")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND estado='IA'`, [atual.id, m.empresa_id, m.ambiente]);
 }
 async function materialAindaAutorizado(tx: DbExecutor, mensagem: Mensagem, empresa: string, ambiente: string) {
   const fonte = mensagem.fonte as { tipo?: string; fontes?: { tipo?: string; id?: string; versao?: number }[] } | null | undefined;
@@ -923,7 +955,7 @@ async function materialAindaAutorizado(tx: DbExecutor, mensagem: Mensagem, empre
  */
 /** Memória do Wall-e na conversa; `marca` = SQL_MARCA_PENDENTE (com a 132, 6º parâmetro) ou vazio. */
 function memoriaDaConversa(marca: string) {
-  const base = "$3::jsonb || (SELECT COALESCE(jsonb_object_agg(k,v),'{}'::jsonb) FROM jsonb_each(COALESCE(contexto,'{}'::jsonb)) t(k,v) WHERE k IN ('semAutomatico','avisoEquipe','origemDeclaradaEntradaId'))";
+  const base = "$3::jsonb || (SELECT COALESCE(jsonb_object_agg(k,v),'{}'::jsonb) FROM jsonb_each(COALESCE(contexto,'{}'::jsonb)) t(k,v) WHERE k IN ('semAutomatico','avisoEquipe','silencio','avisoLimite','origemDeclaradaEntradaId'))";
   return `UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,contexto=${contextoNaFila(base, '$5::text', '$4::jsonb')},passagem=COALESCE($4::jsonb,passagem),estado=$5,atualizada_em=clock_timestamp()${marca} WHERE id=$1`;
 }
 async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: Conversa, texto: string, historico: string[], opera: (tx: DbExecutor) => Promise<boolean>, config: ConfiguracaoAtendimento, agoraFrase: () => Date, origem: string | null | undefined, entradaId: string) {
@@ -1025,7 +1057,7 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     }
     return gravadas;
     });
-    if (!coube) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL');
+    if (coube !== true) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL', coube);
   });
   return 'PROCESSADA' as const;
 }
