@@ -191,7 +191,7 @@ test("revisão do pacote: conversão confirmada grava os pontos no pacote novo e
 test("confirmação do Pocket: 20 convidados de R$ 3.800 para R$ 4.000 mostra o aumento", async () => {
   const modeloPreco = await import("./modelo-preco.ts");
   const { achar, carregarComponente, cssFalso, texto } = await import("../../components/admin/teste-componente.ts");
-  const precos = carregarComponente("components/admin/PrecosPorQuantidade.tsx", {
+  const precos = carregarComponente("components/admin/PrecosPorQuantidade.tsx", { "./PreencherPrecos": { PreencherPrecos: () => null },
     "@/lib/comercial/modelo-preco": modeloPreco, "./precos-quantidade.module.css": cssFalso, "./workspace.module.css": cssFalso,
   }).modulo;
   const nova = () => carregarComponente("components/admin/ConfirmarPrecosPacote.tsx", {
