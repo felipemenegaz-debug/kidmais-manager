@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type KeyboardEvent } from 'react';
-import { centavosPorPontos, ModeloPrecoError, normalizarValorInformado, validarPontos, type PontoPreco } from '@/lib/comercial/modelo-preco';
+import { centavosPorPontos, MAXIMO_PONTOS, ModeloPrecoError, normalizarValorInformado, validarPontos, type PontoPreco } from '@/lib/comercial/modelo-preco';
 import { PreencherPrecos } from './PreencherPrecos';
 import styles from './precos-quantidade.module.css';
 import ws from './workspace.module.css';
@@ -87,6 +87,38 @@ export function recalcularPrecos(pontos: PontoForm[], acrescimo: number, interva
   return completarPrecos(pontos.map((p, i) => i === primeiro || !Number.isInteger(quantidades[i]) ? p : { ...p, valor: '' }), acrescimo, intervalo);
 }
 
+/** Do mínimo ao máximo, de `intervalo` em `intervalo`; o máximo sempre entra. Vazia quando passaria do limite de linhas. */
+function quantidadesDoPacote(minimo: number, maximo: number, intervalo: number): number[] {
+  if (Math.ceil((maximo - minimo) / intervalo) + 1 > MAXIMO_PONTOS) return [];
+  const lista: number[] = [];
+  for (let q = minimo; q < maximo; q += intervalo) lista.push(q);
+  return [...lista, maximo];
+}
+
+/**
+ * Junta à lista as quantidades que faltam entre o mínimo e o máximo, sem preço, na ordem (Felipe, 30/12/2026: o quadro
+ * cria o que falta conforme a configuração, não só preenche o que já existe). Linha existente nunca sai nem muda.
+ * null quando a lista passaria do limite de linhas do servidor.
+ */
+export function juntarFaltantes(pontos: PontoForm[], minimo: number, maximo: number, intervalo: number): PontoForm[] | null {
+  const existentes = new Set(pontos.filter((p) => p.convidados.trim()).map((p) => numero(p.convidados)));
+  const todas = quantidadesDoPacote(minimo, maximo, intervalo);
+  const novas = todas.filter((q) => !existentes.has(q));
+  if (todas.length === 0 || (novas.length > 0 && pontos.length + novas.length > MAXIMO_PONTOS)) return null;
+  if (novas.length === 0) return pontos;
+  const posicao = (p: PontoForm) => p.convidados.trim() && Number.isFinite(numero(p.convidados)) ? numero(p.convidados) : Number.MAX_SAFE_INTEGER;
+  return [...pontos, ...novas.map((q) => ({ convidados: String(q), valor: '' }))].sort((a, b) => posicao(a) - posicao(b));
+}
+
+/** Intervalo que o pacote salvo já usa (a última diferença pode ser menor); sem um padrão claro, 10. */
+export function intervaloDaLista(pontos: PontoForm[]): number {
+  const quantidades = pontos.map((p) => numero(p.convidados)).sort((a, b) => a - b);
+  const diferencas = quantidades.slice(1).map((q, i) => q - quantidades[i]);
+  const [primeira] = diferencas;
+  const regular = diferencas.length >= 2 && primeira > 0 && diferencas.slice(0, -1).every((d) => d === primeira) && diferencas[diferencas.length - 1] <= primeira;
+  return regular ? primeira : 10;
+}
+
 export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
   pontos: PontoForm[];
   onChange: (pontos: PontoForm[]) => void;
@@ -96,7 +128,7 @@ export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
 }) {
   const minimo = numero(limites.minimo);
   const maximo = numero(limites.maximo);
-  const [passo, setPasso] = useState('10');
+  const [passo, setPasso] = useState(() => String(intervaloDaLista(pontos)));
   const [simular, setSimular] = useState('');
   /** null = o operador não mexeu: vale a sugestão pelo ritmo dos preços digitados. */
   const [acrescimo, setAcrescimo] = useState<string | null>(null);
@@ -106,11 +138,14 @@ export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
   const acrescimoTexto = acrescimo ?? (sugestao != null ? paraTexto(sugestao) : '');
   const acrescimoCentavos = centavos(acrescimoTexto);
   const vazios = pontos.filter((p) => p.convidados.trim() && !p.valor.trim()).length;
+  const comFaltantes = limitesOk ? juntarFaltantes(pontos, minimo, maximo, intervaloTela) : pontos;
+  const base = comFaltantes ?? pontos;
+  const faltam = base.length - pontos.length;
   const somarOk = acrescimoCentavos != null && acrescimoCentavos >= 0;
-  const completados = somarOk ? completarPrecos(pontos, acrescimoCentavos, intervaloTela) : pontos;
-  const recalculados = somarOk ? recalcularPrecos(pontos, acrescimoCentavos, intervaloTela) : pontos;
-  const aCompletar = completados.filter((p, i) => p.valor !== pontos[i].valor).length;
-  const aRecalcular = recalculados.filter((p, i) => centavos(p.valor) !== centavos(pontos[i].valor)).length;
+  const completados = somarOk ? completarPrecos(base, acrescimoCentavos, intervaloTela) : base;
+  const recalculados = somarOk ? recalcularPrecos(base, acrescimoCentavos, intervaloTela) : base;
+  const aCompletar = completados.filter((p, i) => p.valor !== base[i].valor).length;
+  const aRecalcular = recalculados.filter((p, i) => centavos(p.valor) !== centavos(base[i].valor)).length;
   /** Só enquanto a lista é a que o quadro preencheu: qualquer mudança depois disso tira o Desfazer. */
   const [preenchido, setPreenchido] = useState<{ antes: PontoForm[]; depois: PontoForm[] } | null>(null);
 
@@ -172,10 +207,12 @@ export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
             : 'Use números inteiros a partir de 1.'}</p>
     </div>
     {pontos.length > 0 && <PreencherPrecos somar={acrescimoTexto} onSomar={setAcrescimo} cada={<>a cada <b>{intervaloTela}</b> convidados</>}
-      vazios={aCompletar} aRecalcular={aRecalcular} recalcular="Recalcular todos"
-      dica={!somarOk ? 'Informe quanto somar.' : aCompletar + aRecalcular > 0 ? null
+      vazios={aCompletar} criar={somarOk ? faltam : 0} aRecalcular={aRecalcular} recalcular="Recalcular todos"
+      dica={!somarOk ? 'Informe quanto somar.' : !comFaltantes ? `São quantidades demais (o limite é ${MAXIMO_PONTOS}). Aumente o intervalo para criar as que faltam.`
+        : faltam > 0 ? `${faltam === 1 ? 'Falta 1 quantidade' : `Faltam ${faltam} quantidades`} entre ${minimo} e ${maximo}. Elas entram na lista ao preencher.` : aCompletar + aRecalcular > 0 ? null
         : centavos(ordem[0].ponto.valor) ? 'Os preços já seguem esta conta.' : `Digite o preço de ${ordem[0].ponto.convidados || minimo} convidados na lista para começar.`}
       onPreencher={() => preencher(completados)} onRecalcular={() => preencher(recalculados)}
+      pendente={vazios > 0 ? `Digite o preço de ${ordem[0].ponto.convidados || minimo} convidados na lista e preencha de novo.` : null}
       onDesfazer={preenchido?.depois === pontos ? () => onChange(preenchido.antes) : null} />}
     {pontos.length > 0 && <div className={styles.lista} role="table" aria-label="Preço por quantidade de convidados">
       <div className={`${styles.linha} ${styles.cabecalho}`} role="row"><span role="columnheader">Convidados</span><span role="columnheader">Preço</span><span role="columnheader">Cada convidado a mais até a próxima</span><span /></div>
