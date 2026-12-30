@@ -366,7 +366,7 @@ test("Astra r1 (P3): a 135 que falha dentro do BEGIN dela mostra o erro original
 test("lista de testes acima do limite do Windows vai em lotes: mesma ordem, nenhum perdido ou repetido (24/12/2026)", () => {
   const runner = require("./regressao-v1-estatica.cjs");
   const testes = Array.from({ length: 9 }, (_, i) => `lib/t${i}.test.ts`); // 13 caracteres cada, 14 com o espaço
-  const etapas = runner.etapasDoCheck(testes, 60).filter((etapa) => etapa.nome.startsWith("Testes unitários V1"));
+  const etapas = runner.etapasDoCheck(testes, 60, 16).filter((etapa) => etapa.nome.startsWith("Testes unitários V1"));
   assert.deepEqual(etapas.map((etapa) => etapa.nome), ["Testes unitários V1 (1 de 3)", "Testes unitários V1 (2 de 3)", "Testes unitários V1 (3 de 3)"]);
   assert.deepEqual(etapas.flatMap((etapa) => etapa.argumentos.slice(2)), testes);
   assert.ok(etapas.every((etapa) => etapa.opcoes.semIdentidadeDoDeploy && etapa.argumentos[1] === "--test" && etapa.argumentos.slice(2).join(" ").length <= 60));
