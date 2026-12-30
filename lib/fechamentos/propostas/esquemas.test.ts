@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { cancelarSchema, daDataSchema, entradaPropostaSchema, listarSchema, novoLinkSchema, publicarSchema, salvarRascunhoSchema } from "./esquemas.ts";
+import { cancelarSchema, daDataSchema, entradaConjuntoSchema, entradaPropostaSchema, listarSchema, novoLinkSchema, publicarConjuntoSchema, publicarSchema, salvarRascunhoSchema, temOpcoes } from "./esquemas.ts";
 
 const entrada = (extra: Record<string, unknown> = {}) => ({
   nomeReferencia: "  Festa da Lia  ",
@@ -125,4 +125,22 @@ test("esquemas: UUID em qualquer grafia sai canônico em minúsculas; PRINCIPAL 
   assert.equal(listarSchema.parse({ ...lista, unidadeId: u.toUpperCase() }).unidadeId, u);
   assert.equal(daDataSchema.parse({ data: "2027-03-10", unidadeId: u.toUpperCase() }).unidadeId, u);
   assert.equal(listarSchema.parse({ ...lista, unidadeId: "PRINCIPAL" }).unidadeId, "PRINCIPAL");
+});
+
+test("orçamento com opções (186): 2 ou 3, recomendada dentro da lista, nomes diferentes, sem campo de opção no comum nem o contrário", () => {
+  const comum = Object.fromEntries(Object.entries(entrada()).filter(([k]) => !["fim", "pacote", "cobranca", "adicionais"].includes(k)));
+  const opcao = (nome: string, extra: Record<string, unknown> = {}) => ({ nome, pacote: "completa", cobranca: { modo: "VALOR_FECHADO", valorCentavos: 350_000 }, adicionais: [], ...extra });
+  const conjunto = (extra: Record<string, unknown> = {}) => ({ ...comum, opcoes: [opcao(" Essencial "), opcao("Completa")], recomendada: 1, ...extra });
+  const r = entradaConjuntoSchema.parse(conjunto());
+  assert.deepEqual([r.opcoes.map((o) => o.nome), r.recomendada], [["Essencial", "Completa"], 1]);
+  assert.equal(entradaConjuntoSchema.safeParse(conjunto({ opcoes: ["A", "B", "C"].map((n) => opcao(n)), recomendada: 2 })).success, true);
+  for (const [rotulo, extra] of Object.entries({ "uma": { opcoes: [opcao("A")], recomendada: 0 }, "quatro": { opcoes: ["A", "B", "C", "D"].map((n) => opcao(n)) },
+    "recomendada fora": { recomendada: 2 }, "sem recomendada": { recomendada: undefined }, "nome repetido": { opcoes: [opcao("Festa"), opcao("FESTA ")] },
+    "nome vazio": { opcoes: [opcao("  "), opcao("B")] }, "nome longo": { opcoes: [opcao("x".repeat(41)), opcao("B")] }, "término no comum": { fim: "14:00" },
+    "pacote no comum": { pacote: "completa" }, "data na opção": { opcoes: [opcao("A", { data: "2027-03-10" }), opcao("B")] }, "preço por fora": { opcoes: [opcao("A", { valorTabela: 1 }), opcao("B")] } })) {
+    recusa(entradaConjuntoSchema, conjunto(extra), rotulo);
+  }
+  recusa(entradaPropostaSchema, { ...entrada(), opcoes: [] }, "um pacote com opções");
+  recusa(publicarConjuntoSchema, conjunto(), "publicar sem chave, estado e assinatura");
+  assert.deepEqual([temOpcoes(conjunto()), temOpcoes(entrada()), temOpcoes(null)], [true, false, false]);
 });

@@ -1,0 +1,13 @@
+{
+  "proposta_fechamento_opcoes": [
+    "id",
+    "empresa_id",
+    "proposta_id",
+    "conjunto_id",
+    "versao_id",
+    "ordem",
+    "nome",
+    "recomendada",
+    "publicada"
+  ]
+}
