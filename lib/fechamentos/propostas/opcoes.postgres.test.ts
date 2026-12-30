@@ -148,8 +148,9 @@ test("sem a 186: proposta de um pacote prepara, publica, revisa, abre e conclui 
     assert.equal((await detalhe(f, p.propostaId)).conjunto, null);
     const v = await abrir(f, p.token);
     assert.equal(v.versaoId, r.versaoId); assert.ok(!("opcoes" in v));
-    await concluir(f, conclusao(p.token, v));
+    const { protocolo } = await concluir(f, conclusao(p.token, v));
     await conferirAdiados();
+    assert.deepEqual(await publico().abrirProposta(executor(a), f.c.empresa, { token: p.token }), { situacao: "CONCLUIDA", protocolo });
     assert.deepEqual((await fechamentos(p.propostaId)).map((x) => x.versao), [r.versaoId]);
   });
 });
@@ -482,7 +483,7 @@ test("depois da escolha, a revisão vale só para a escolhida; o painel continua
     const v = await abrir(f, pub.token, x), escolhida = v.opcoes![0];
     // A transação da primeira revisão começa ANTES da conclusão: o horário dela é mais antigo que o da escolha.
     await y.query("BEGIN"); await y.query("SELECT now()");
-    await emCommit(x, () => concluir(f, conclusao(pub.token, escolhida), x));
+    const { protocolo } = await emCommit(x, () => concluir(f, conclusao(pub.token, escolhida), x));
     const corpo = umPacote(f, { pacote: f.segundo, adicionais: [], cobranca: { modo: "VALOR_FECHADO", valorCentavos: 210_000 } });
     const revisar = async (extra: Corpo, db: Client = x) => {
       const estadoEsperado = (await detalhe(f, pub.propostaId, x)).estado;
@@ -502,6 +503,9 @@ test("depois da escolha, a revisão vale só para a escolhida; o painel continua
     assert.equal(d.vigente!.id, r2.versaoId); assert.notEqual(r1.versaoId, r2.versaoId);
     assert.equal(d.conjunto!.escolhidaId, escolhida.versaoId); assert.deepEqual(d.conjunto!.opcoes.map((o) => o.nome), ["Essencial", "Completa"]);
     assert.equal(d.rascunho, null);
+    // O link da família continua dizendo o que ela escolheu ao enviar, não a versão revisada depois.
+    assert.deepEqual(await publico().abrirProposta(executor(x), f.c.empresa, { token: pub.token }),
+      { situacao: "CONCLUIDA", protocolo, opcao: { nome: "Essencial", valorContratoCentavos: 180_000 } });
     assert.deepEqual(await fechamentos(pub.propostaId, x), [{ versao: r2.versaoId, pacote: f.pacote2, valor: "2200.00" }]);
     assert.equal((await x.query(`SELECT 1 FROM proposta_fechamento_opcoes`)).rowCount, 2);
   });
