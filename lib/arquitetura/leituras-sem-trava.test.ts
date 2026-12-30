@@ -42,6 +42,7 @@ const ROTAS: Readonly<Record<string, { metodos: readonly string[]; usa: readonly
   "app/api/admin/marketing/resumo/route.ts": { metodos: ["GET"], usa: ["rotaMarketingLeitura"] },
   "app/api/admin/marketing/visitas/route.ts": { metodos: ["GET", "HEAD"], usa: ["rotaMarketingLeitura"] },
   "app/api/admin/pre-reserva/sinais-aguardando/route.ts": { metodos: ["GET"], usa: ["exigirGestaoNaLeitura", "withTenantLeitura"] },
+  "app/api/admin/propostas-fechamento/preco-tabela/route.ts": { metodos: ["GET"], usa: ["withTenantLeitura"] },
 };
 /**
  * Quem define ou monta a leitura. `declara`: funções da leitura exportadas pelo arquivo. `chama`: nome importado e a única função
