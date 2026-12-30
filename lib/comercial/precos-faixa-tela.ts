@@ -1,3 +1,4 @@
+import { LIMITE_CENTAVOS } from "./condicao-pagamento.ts";
 import { ModeloPrecoError, normalizarValorInformado, validarGrades, type CategoriaPreco, type FaixaFixa, type GradePreco } from "./modelo-preco.ts";
 
 /** Linha da tela: texto como digitado; o servidor valida de novo (validarGrades). */
@@ -10,9 +11,11 @@ const ORDEM: CategoriaPreco[] = ["NOBRE", "PADRAO", "GERAL"];
 
 export const textoPreco = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** null quando não dá para ler ou passa do maior preço que o servidor aceita. */
 export function centavosDigitados(texto: string) {
   const limpo = normalizarValorInformado(texto);
-  return /^\d+(\.\d{1,2})?$/.test(limpo) ? Math.round(Number(limpo) * 100) : null;
+  const centavos = /^\d+(\.\d{1,2})?$/.test(limpo) ? Math.round(Number(limpo) * 100) : null;
+  return centavos != null && centavos <= LIMITE_CENTAVOS ? centavos : null;
 }
 
 export function gradesParaTela(grades: ReadonlyArray<{ categoria: string; faixas: FaixaFixa[] }>): GradeForm[] {
@@ -90,8 +93,8 @@ function arredondar(centavos: number, modo: Arredondamento) {
 }
 
 /**
- * Reajuste por % ou por valor (negativo reduz). null, sem mudar nada, quando algum preço ficaria zerado ou não dá para
- * ler: pular uma célula faria as outras subirem duas vezes quando a pessoa a corrigisse e reaplicasse.
+ * Reajuste por % ou por valor (negativo reduz). null, sem mudar nada, quando algum preço ficaria zerado, passaria do limite
+ * ou não dá para ler: pular uma célula faria as outras subirem duas vezes quando a pessoa a corrigisse e reaplicasse.
  */
 export function reajustarGrades(
   grades: GradeForm[],
@@ -108,7 +111,7 @@ export function reajustarGrades(
         ? atual * (1_000_000 + Math.round(reajuste.valor * 10_000)) / 1_000_000
         : atual + Math.round(reajuste.valor * 100);
       const novo = bruto > 0 ? arredondar(bruto, reajuste.arredondamento) : 0;
-      if (novo <= 0) invalido = true;
+      if (novo <= 0 || novo > LIMITE_CENTAVOS) invalido = true;
       return { ...f, valor: textoPreco(novo) };
     }),
   });

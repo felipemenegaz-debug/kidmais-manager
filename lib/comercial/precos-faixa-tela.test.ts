@@ -62,6 +62,12 @@ test("reajuste por % ou R$, por horário, com arredondamento; nunca zera", () =>
   assert.equal(precoInvalido(meia, "PADRAO"), null);
   assert.ok(reajustarGrades(meia, { tipo: "%", valor: 10, horario: "PADRAO", arredondamento: "nenhum" }), "o outro horário segue livre");
   assert.equal(reajustarGrades(tela(), { tipo: "%", valor: -100, horario: "TODOS", arredondamento: "final90" }), null);
+  const alto = comPreco("10.000.000.000,00");
+  assert.match(precoInvalido(alto)!, /Horário nobre: confira o preço de 51 a 60/, "passa do que o servidor aceita");
+  assert.equal(reajustarGrades(alto, { tipo: "%", valor: 10, horario: "TODOS", arredondamento: "nenhum" }), null);
+  const noTeto = comPreco("9.999.999.999,99");
+  assert.equal(precoInvalido(noTeto), null, "o próprio limite vale");
+  assert.equal(reajustarGrades(noTeto, { tipo: "%", valor: 10, horario: "TODOS", arredondamento: "nenhum" }), null, "o resultado passaria do limite");
 });
 
 test("milhar pela metade é recusado, nunca vira outro preço", () => {

@@ -17,6 +17,7 @@ import { conectarDescartavel, encerrarDescartavel } from "./postgres-descartavel
  *  E3 usado em fechamento: recusa e nada muda;
  *  E4 sem preço publicado: a linha é apagada, mesmo com item específico;
  *  E5 revisão sem uso de um pacote usado: some, e a revisão da festa fica;
+ *  E7 aba antiga gravando ao mesmo tempo que a exclusão: em qualquer ordem, o rascunho termina sem o pacote;
  *  E6 só havia pacote excluído com preço: o adicional pede o preço de um pacote, e o pacote novo publica normalmente.
  * Dados sintéticos; nenhuma rede.
  */
@@ -130,6 +131,16 @@ prova("E1/E2: com preço publicado some das telas, guarda o preço e não volta 
 
   // E2: o limite do pacote excluído já não combina com o preço dele. Copiado, travaria a publicação da empresa inteira.
   await client.query(`UPDATE pacotes SET convidados_maximos = 50 WHERE id = $1::uuid`, [erro]);
+  const pendencias = await client.query<{ detalhe: string }>(`SELECT detalhe FROM kidmais_047_lacunas_escopo($1::uuid)`, [tabelaId]);
+  const codigo = (await client.query<{ codigo: string }>(`SELECT codigo FROM pacotes WHERE id = $1::uuid`, [erro])).rows[0].codigo;
+  assert.ok(pendencias.rows.length > 0 && pendencias.rows.every((l) => l.detalhe.startsWith(codigo)), "o banco ainda acusa o pacote excluído");
+  const depois = (await consultarQuadroTabelaAdmin(tx, d.empresa, tabelaId)).quadro!;
+  assert.deepEqual([depois.lacunas, depois.completo], [[], true]);
+  assert.ok(!JSON.stringify(depois).includes(codigo), "nem o código aparece");
+  await client.query(`UPDATE pacotes SET convidados_maximos = 50 WHERE id = $1::uuid`, [fica]);
+  const doVisivel = (await consultarQuadroTabelaAdmin(tx, d.empresa, tabelaId)).quadro!;
+  assert.ok(doVisivel.lacunas.length > 0 && !doVisivel.completo && !JSON.stringify(doVisivel).includes(codigo), "a pendência do pacote visível continua");
+  await client.query(`UPDATE pacotes SET convidados_maximos = 80 WHERE id = $1::uuid`, [fica]);
   await salvar(d, "Festa que fica", "4700.00", fica);
   const corrente = (await lerPrecosCorrentes(tx, d.empresa)).tabelaId;
   assert.equal(await n("precos_pacote WHERE tabela_preco_id = $1::uuid AND pacote_id = $2::uuid", [corrente, erro]), 0);
@@ -194,4 +205,51 @@ prova("E6: só havia pacote excluído com preço: adicional pede um pacote, e o 
   const novo = await salvar(d, "Outro", "2000.00");
   assert.deepEqual([...await comPreco(d)], [novo]);
   assert.deepEqual(await emTransacao(() => gravarPrecoAdicional(tx, d.empresa, adicional, "50.00", ctx(d))), { aplicado: true });
+});
+
+prova("E7: aba antiga gravando ao mesmo tempo que a exclusão não deixa o pacote no rascunho", async () => {
+  const outro = await conectarDescartavel({ travar: false });
+  const txOutro = { query: (text: string, v?: readonly unknown[]) => outro.query(text, v as unknown[]) } as unknown as DbExecutor;
+  const pid = async (c: Client) => (await c.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+  const [pidCliente, pidOutro] = [await pid(client), await pid(outro)];
+  /** Espera a conexão `presa` ficar bloqueada pela outra. */
+  const esperarTrava = async (livre: Client, presa: number) => {
+    for (let i = 0; i < 200; i += 1) {
+      if ((await livre.query<{ n: number }>("SELECT cardinality(pg_blocking_pids($1)) AS n", [presa])).rows[0].n > 0) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.fail("a segunda transação não esperou a primeira");
+  };
+  try {
+    for (const modo of ["preco", "escopo"] as const) for (const primeiro of ["gravacao", "exclusao"] as const) {
+      const d = await novoDono();
+      const p = await salvar(d, "Criado com erro", "1000.00");
+      await arquivar(d, p);
+      const rascunho = await id(`INSERT INTO tabelas_preco (empresa_id, codigo, nome, vigencia_inicio, ativa) VALUES ($1::uuid, $2, 'Rascunho', CURRENT_DATE + 30, false) RETURNING id::text AS id`, [d.empresa, cod("T").toUpperCase()]);
+      const gravar = () => modo === "preco"
+        ? incluirPrecoPacoteAdmin(txOutro, { empresaId: d.empresa, tabelaId: rascunho, pacoteId: p, convidadosMin: 30, convidadosMax: 80, tipoCalculo: "FIXO", valor: "1000.00", categoriaHorario: "GERAL" })
+        : substituirEscopoTabelaAdmin(txOutro, { empresaId: d.empresa, tabelaId: rascunho, combinacoes: [{ pacoteId: p, categoriaHorario: "GERAL", coberturaContinua: true, limiteConvidadosMin: 30, limiteConvidadosMax: 80, faixas: [{ convidadosMin: 30, convidadosMax: 80 }] }] });
+      await outro.query("BEGIN");
+      if (primeiro === "gravacao") {
+        await gravar();
+        const exclusao = excluir(d, p);
+        exclusao.catch(() => {});
+        await esperarTrava(outro, pidCliente);
+        await outro.query("COMMIT");
+        await exclusao;
+      } else {
+        await client.query("BEGIN");
+        await excluirPacoteArquivadoAdmin(tx, p, ctx(d));
+        const gravacao = Promise.resolve(gravar());
+        gravacao.catch(() => {});
+        await esperarTrava(client, pidOutro);
+        await client.query("COMMIT");
+        await recusa(() => gravacao, "NAO_ENCONTRADO");
+        await outro.query("ROLLBACK");
+      }
+      assert.equal(await n("precos_pacote WHERE tabela_preco_id = $1::uuid", [rascunho]), 0, `${modo}, ${primeiro} primeiro`);
+      assert.equal(await n("tabela_preco_escopos WHERE tabela_preco_id = $1::uuid", [rascunho]), 0, `${modo}, ${primeiro} primeiro`);
+      assert.deepEqual(await naTela(d), []);
+    }
+  } finally { await client.query("ROLLBACK"); await outro.query("ROLLBACK"); await encerrarDescartavel(outro as never, false); }
 });
