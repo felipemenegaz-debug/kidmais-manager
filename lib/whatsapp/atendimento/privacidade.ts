@@ -335,7 +335,7 @@ async function cancelarFilaDoArquivo(tx: DbExecutor, arquivoId: string, empresa:
     if (!(await tx.query('SELECT id FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE SKIP LOCKED', [conversaId])).rows.length) continue;
     if (c.prontas.length) await tx.query(`UPDATE whatsapp_atendimento_conversas SET contexto=jsonb_set(contexto,'{enviados}',COALESCE((SELECT jsonb_agg(e) FROM jsonb_array_elements(contexto->'enviados') e
       WHERE NOT (e->>'prontaId' = ANY($2::text[]))),'[]'::jsonb)) WHERE id=$1 AND jsonb_typeof(contexto->'enviados')='array'`, [conversaId, c.prontas]);
-    if (c.automatica) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(true)},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, [conversaId]);
+    if (c.automatica) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(true, "'AGUARDANDO_HUMANO'", null, "'ARQUIVO_INDISPONIVEL'")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, [conversaId]);
   }
   return linhas.length;
 }

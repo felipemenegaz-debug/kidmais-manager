@@ -11,6 +11,11 @@ import * as sondagemVisitas from './sondagem-visitas.ts';
 import * as rotaObservada from '../../lib/log/rota.ts';
 // Observabilidade 6b-2d: worker, Wall-e e modelo.ts do atendimento registram pelo logger; os testes carregam o módulo real.
 import * as registroDeLog from '../../lib/log/registro.ts';
+// F2 do Wall-e no Essencial: medidor, motivo do silêncio e e-mail do limite, sempre pelos módulos reais.
+import * as usoMes from '../../lib/whatsapp/atendimento/uso-mes.ts';
+import * as silencio from '../../lib/whatsapp/atendimento/silencio.ts';
+import * as avisoLimite from '../../lib/whatsapp/atendimento/aviso-limite.ts';
+import * as tiposWallE from '../../lib/whatsapp/atendimento/walle/tipos.ts';
 
 /**
  * Renderiza um componente TSX real com hooks isolados, sem DOM (mesma técnica de criacao-financeira.test.ts).
@@ -114,6 +119,11 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
   todos['@/lib/comercial/condicao-pagamento'] ??= condicaoPagamento;
   todos['@/lib/agenda/ajuste-inicio'] ??= ajusteInicio;
   todos['@/lib/log/rota'] ??= rotaObservada;
+  todos['@/lib/whatsapp/atendimento/uso-mes'] ??= usoMes; todos['./uso-mes.ts'] ??= usoMes;
+  todos['@/lib/whatsapp/atendimento/silencio'] ??= silencio; todos['./silencio.ts'] ??= silencio;
+  // Filhos não são expandidos: a tela mostra só o elemento com as props (o medidor tem teste próprio).
+  todos['./MedidorUso'] ??= { MedidorUso: function MedidorUso() { return null; }, UsoDoMesDetalhe: function UsoDoMesDetalhe() { return null; } };
+  todos['./aviso-limite.ts'] ??= avisoLimite; todos['./walle/tipos.ts'] ??= tiposWallE;
   for (const id of ['@/lib/log/registro', '../../log/registro.ts', '../../../log/registro.ts']) todos[id] ??= registroDeLog;
   new Function('require', 'exports', js)((id: string) => { assert(id in todos, `dependência não prevista: ${id}`); return todos[id]; }, modulo);
 
