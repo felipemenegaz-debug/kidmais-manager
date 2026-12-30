@@ -78,7 +78,10 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
     // Sem a 187 (porta da festa), as três tabelas com texto dela sobram.
     const com187 = (await c.query("SELECT to_regclass('public.festa_chegadas') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da187 = [...["motivo", "nome", "pedido_hash", "resposta_codigo", "tipo"].map((k) => `festa_chegadas.${k}`), "festa_porta_regras.limite_tipo", "festa_porta_regras.origem", "porta_regras_empresa.limite_tipo"];
-    const esperadas = [...(com187 ? [] : da187), ...(com186 ? [] : da186), ...(com180 ? [] : da180), ...(com178 ? [] : da178), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172), ...(com173 ? [] : da173)].sort();
+    // Sem a 188 (pausas dos lembretes), a tabela com texto dela sobra.
+    const com188 = (await c.query("SELECT to_regclass('public.lembrete_pausas') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da188 = ["lembrete_pausas.alcance", "lembrete_pausas.tipo"];
+    const esperadas = [...(com188 ? [] : da188), ...(com187 ? [] : da187), ...(com186 ? [] : da186), ...(com180 ? [] : da180), ...(com178 ? [] : da178), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172), ...(com173 ? [] : da173)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }

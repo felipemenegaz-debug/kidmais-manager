@@ -31,12 +31,12 @@ test('a ordem bate com approvedFiles do inventário: mesma ordem relativa a part
   // Fora da cadeia: só a 098 (excluída) e a 099/105 (já aplicadas), marcadas explicitamente e sem aplicador.
   const fora = o.ORDEM.filter(p => p.situacao !== 'APLICAR');
   assert.deepEqual(fora.map(p => [p.id, p.situacao, p.aplicador]), [['098', 'EXCLUIDA', null], ['099', 'JA_APLICADA', null], ['105', 'JA_APLICADA', null],
-    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'PELO_REGISTRO', null], ['149', 'PELO_REGISTRO', null], ['150', 'PELO_REGISTRO', null], ['148', 'PELO_REGISTRO', null], ['151', 'PELO_REGISTRO', null], ['152', 'PELO_REGISTRO', null], ['153', 'PELO_REGISTRO', null], ['146', 'PELO_REGISTRO', null], ['154', 'PELO_REGISTRO', null], ['155', 'PELO_REGISTRO', null], ['156', 'PELO_REGISTRO', null], ['157', 'PELO_REGISTRO', null], ['158', 'PELO_REGISTRO', null], ['159', 'PELO_REGISTRO', null], ['160', 'PELO_REGISTRO', null], ['161', 'PELO_REGISTRO', null], ['162', 'PELO_REGISTRO', null], ['163', 'PELO_REGISTRO', null], ['164', 'PELO_REGISTRO', null], ['165', 'PELO_REGISTRO', null], ['167', 'PELO_REGISTRO', null], ['168', 'PELO_REGISTRO', null], ['169', 'PELO_REGISTRO', null], ['166', 'PELO_REGISTRO', null], ['170', 'PELO_REGISTRO', null], ['172', 'PELO_REGISTRO', null], ['171', 'PELO_REGISTRO', null], ['173', 'PELO_REGISTRO', null], ['177', 'PELO_REGISTRO', null], ['176', 'PELO_REGISTRO', null], ['178', 'PELO_REGISTRO', null], ['180', 'PELO_REGISTRO', null], ['175', 'PELO_REGISTRO', null], ['181', 'PELO_REGISTRO', null], ['182', 'PELO_REGISTRO', null], ['183', 'PELO_REGISTRO', null], ['185', 'PELO_REGISTRO', null], ['186', 'PELO_REGISTRO', null], ['187', 'PELO_REGISTRO', null]]);
+    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'PELO_REGISTRO', null], ['149', 'PELO_REGISTRO', null], ['150', 'PELO_REGISTRO', null], ['148', 'PELO_REGISTRO', null], ['151', 'PELO_REGISTRO', null], ['152', 'PELO_REGISTRO', null], ['153', 'PELO_REGISTRO', null], ['146', 'PELO_REGISTRO', null], ['154', 'PELO_REGISTRO', null], ['155', 'PELO_REGISTRO', null], ['156', 'PELO_REGISTRO', null], ['157', 'PELO_REGISTRO', null], ['158', 'PELO_REGISTRO', null], ['159', 'PELO_REGISTRO', null], ['160', 'PELO_REGISTRO', null], ['161', 'PELO_REGISTRO', null], ['162', 'PELO_REGISTRO', null], ['163', 'PELO_REGISTRO', null], ['164', 'PELO_REGISTRO', null], ['165', 'PELO_REGISTRO', null], ['167', 'PELO_REGISTRO', null], ['168', 'PELO_REGISTRO', null], ['169', 'PELO_REGISTRO', null], ['166', 'PELO_REGISTRO', null], ['170', 'PELO_REGISTRO', null], ['172', 'PELO_REGISTRO', null], ['171', 'PELO_REGISTRO', null], ['173', 'PELO_REGISTRO', null], ['177', 'PELO_REGISTRO', null], ['176', 'PELO_REGISTRO', null], ['178', 'PELO_REGISTRO', null], ['180', 'PELO_REGISTRO', null], ['175', 'PELO_REGISTRO', null], ['181', 'PELO_REGISTRO', null], ['182', 'PELO_REGISTRO', null], ['183', 'PELO_REGISTRO', null], ['185', 'PELO_REGISTRO', null], ['186', 'PELO_REGISTRO', null], ['187', 'PELO_REGISTRO', null], ['188', 'PELO_REGISTRO', null]]);
   for (const p of fora.filter(x => x.situacao === 'PELO_REGISTRO')) { assert.equal(p.registro, o.REGISTRO); assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-' + (p.id === '129' ? '129-bootstrap' : p.id) + '-autorizado'), p.id); }
   assert.match(fora[0].escopo, /nunca entra/); assert.match(fora[0].escopo, /a 102 e a 108 recusam/);
   // Os passos que rodam, achatados, são o inventário sem 098, 099 e 105, NA MESMA ORDEM.
   const executadas = o.PASSOS.flatMap(p => p.migrations);
-  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187'].includes(id)));
+  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187', '188'].includes(id)));
   assert.ok(!executadas.includes('098') && !o.PASSOS.some(p => /098/.test(p.id) || /098/.test(arquivoDe(p))));
   // A cadeia pedida, passo a passo.
   assert.deepEqual(o.PASSOS.map(p => p.id), ['089', '090', '091', '092-093', '094', '095', '096', '097', '100', '102-103', '104-106', '107-108', '109',
@@ -170,7 +170,7 @@ test('147 vai pelo registro e mantém o escopo, a antecessora e a autorização 
   assert.match(p147.escopo, /exige, no registro, a 145/);
   assert.ok(p147.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-147-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
   assert.ok(!o.PASSOS.some(p => p.migrations.includes('147')));
-  assert.deepEqual(o.IDS_PELO_REGISTRO.slice(-36), [ '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187']);
+  assert.deepEqual(o.IDS_PELO_REGISTRO.slice(-36), [ '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187', '188']);
   assert.ok(o.roteiro().includes('| 147 | PELO_REGISTRO | Conversions API da Meta'));
 });
 
@@ -523,10 +523,19 @@ test('186 segue a 151 no registro, sem portão: só a tabela nova das opções d
 });
 
 test('187 segue a 185 no registro, sem portão: só as três tabelas novas da porta da festa, sem mudar linha', () => {
-  const p = o.ORDEM.at(-1);
+  const p = o.ORDEM.at(-2);
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['187', 'PELO_REGISTRO', null, o.REGISTRO, ['187']]);
   assert.match(p.escopo, /exige a 016, a 056, a 073 e a 074 e, no registro, a 185/); assert.match(p.escopo, /nenhuma tabela, coluna, função, gatilho ou linha existente muda/);
   assert.match(p.escopo, /PORTA_FESTA_ENABLED, desligada por padrão/); assert.match(p.escopo, /SHARE ROW EXCLUSIVE/); assert.doesNotMatch(p.escopo, /--portao/);
   assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-187-autorizado --backup "<registro-do-backup>" (o genérico recusa)'));
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('187')));
+});
+
+test('188 segue a 187 no registro, sem portão: só as duas tabelas novas dos lembretes, sem mudar linha', () => {
+  const p = o.ORDEM.at(-1);
+  assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['188', 'PELO_REGISTRO', null, o.REGISTRO, ['188']]);
+  assert.match(p.escopo, /exige a 016, as parcelas e a 166 e, no registro, a 187/); assert.match(p.escopo, /nenhuma tabela, coluna, função, gatilho ou linha existente muda/);
+  assert.match(p.escopo, /LEMBRETES_ENABLED, desligada por padrão/); assert.match(p.escopo, /nada é enviado/); assert.match(p.escopo, /SHARE ROW EXCLUSIVE/); assert.doesNotMatch(p.escopo, /--portao/);
+  assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-188-autorizado --backup "<registro-do-backup>" (o genérico recusa)'));
+  assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('188')));
 });

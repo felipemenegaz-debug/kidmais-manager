@@ -1,8 +1,11 @@
-import type { Lembrete, Motivo } from "./regras.ts";
+import type { PedidoLembrete } from "./pausas.ts";
+import { ehPausa, type Lembrete, type Motivo } from "./regras.ts";
+import type { LembreteDaTela, ListaLembretes } from "./servico.ts";
 
 /** Textos aprovados por Felipe em 29/12/2026 (D-LA-7: fixos na primeira versão). Usados na tela e no texto para copiar. */
 export const diaBr = (dia: string) => dia.split("-").reverse().join("/");
 export const reais = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+export const plural = (n: number, um: string, mais: string) => `${n} ${n === 1 ? um : mais}`;
 const primeiroNome = (nome: string) => nome.trim().split(/\s+/)[0] || nome;
 
 export function textoDaMensagem(l: Lembrete, buffet: string): string {
@@ -35,4 +38,54 @@ export const MOTIVOS: Record<Motivo, { titulo: string; acao: string; destino: "F
   SEM_TELEFONE: { titulo: "Sem WhatsApp no cadastro.", acao: "Complete o cadastro para a família entrar na lista.", destino: "CLIENTE" },
   FESTA_INCOMPLETA: { titulo: "Falta horário ou número de convidados na festa.", acao: "Complete no contrato.", destino: "CONTRATO" },
   LIMITE_DE_MENSAGENS: { titulo: "A família já tem mensagens demais nesses dias.", acao: "O limite é 1 por dia e 3 em 7 dias.", destino: null },
+  PAUSADO_FAMILIA: { titulo: "Pausado por você.", acao: "A família inteira está pausada.", destino: null },
+  PAUSADO_MENSAGEM: { titulo: "Pausado por você.", acao: "Só esta mensagem.", destino: null },
 };
+
+/** O que fazer com a impedida; quando a parcela pode ser liberada, o texto aponta o botão. */
+export function acaoDaLinha(l: LembreteDaTela, podePausar: boolean) {
+  if (!l.motivo) return "";
+  const { acao } = MOTIVOS[l.motivo], conferido = l.motivo === "PIX_CONFERIDO_SEM_BAIXA";
+  if (l.liberar) return conferido ? "Se o dinheiro entrou, registre o pagamento. Se não entrou, libere o lembrete." : `${acao} Se não foi, libere o lembrete.`;
+  // Conferido e sem o botão: há "Já paguei" ou outro Pix sem resposta na mesma parcela, e o dinheiro ainda pode ter entrado.
+  return conferido && podePausar ? "A família avisou que pagou ou há outro Pix sem resposta. Confira em Contas a receber antes de cobrar." : acao;
+}
+
+/**
+ * O aviso depois de decidir. Sai só da lista que o servidor devolveu, conferindo cada parcela do pedido: num pedido repetido, ou se
+ * outra pessoa decidiu antes, ele diz como a lista ficou, nunca o que foi pedido.
+ */
+export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, depois: ListaLembretes) {
+  const quem = l.familia;
+  if (pedido.acao === "liberar") {
+    const tem = (x: LembreteDaTela) => x.parcelas.some((p) => p.parcelaId === pedido.parcelaId);
+    if (depois.livres.some(tem)) return `Lembrete de ${quem} liberado. Ele está em Para lembrar.`;
+    return depois.impedidas.some(tem) ? `Liberado, mas ainda há outro motivo para não lembrar ${quem}. Veja em Não lembrar agora.` : `Esta parcela de ${quem} não aparece mais na lista.`;
+  }
+  const familia = pedido.acao === "pausar" ? pedido.alcance === "FAMILIA" : l.motivo === "PAUSADO_FAMILIA";
+  if (familia) {
+    const livre = depois.livres.some((x) => x.clienteId === l.clienteId), presas = depois.impedidas.filter((x) => x.clienteId === l.clienteId);
+    if (!livre && !presas.length) return `${quem} não tem mais mensagens na lista.`;
+    if (pedido.acao === "pausar") {
+      const n = presas.filter((x) => x.motivo === "PAUSADO_FAMILIA").length;
+      return n ? `${plural(n, "mensagem pausada", "mensagens pausadas")} para ${quem}.`
+        : livre ? `Nada foi pausado, porque alguém já desfez essa pausa. ${quem} continua em Para lembrar.` : `A lista mudou. Veja ${quem} em Não lembrar agora.`;
+    }
+    const pausada = presas.some((x) => ehPausa(x.motivo));
+    if (livre) return pausada ? `${quem} voltou para a lista, mas ainda há mensagem pausada. Veja em Não lembrar agora.` : `${quem} voltou para a lista.`;
+    return pausada ? `Ainda há uma pausa para ${quem}. Veja em Não lembrar agora.`
+      : `A pausa de ${quem} acabou, mas ainda há outro motivo para não lembrar.`;
+  }
+  // Uma mensagem: cada parcela (ou a festa) que ela juntava precisa estar na mesma situação; o grupo pode ter mudado.
+  const situacoes = new Set(l.chaves.map((k) => {
+    if (depois.livres.some((x) => x.chaves.includes(k))) return "LIVRE";
+    const presa = depois.impedidas.find((x) => x.chaves.includes(k));
+    return !presa ? "AUSENTE" : ehPausa(presa.motivo) ? "PAUSADA" : "OUTRO_MOTIVO";
+  }));
+  if (situacoes.size !== 1) return `A mensagem de ${quem} mudou. Confira as parcelas dela em Para lembrar e em Não lembrar agora.`;
+  const [situacao] = situacoes, pausar = pedido.acao === "pausar";
+  if (situacao === "AUSENTE") return `Esta mensagem de ${quem} não aparece mais na lista.`;
+  if (situacao === "PAUSADA") return pausar ? `1 mensagem pausada para ${quem}.` : `Ainda há uma pausa para ${quem}. Veja em Não lembrar agora.`;
+  if (situacao === "LIVRE") return pausar ? `Nada foi pausado, porque alguém já desfez essa pausa. ${quem} continua em Para lembrar.` : `A mensagem de ${quem} voltou para a lista.`;
+  return pausar ? `A lista mudou. Veja ${quem} em Não lembrar agora.` : `A pausa de ${quem} acabou, mas ainda há outro motivo para não lembrar.`;
+}

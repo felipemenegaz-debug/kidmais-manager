@@ -4,12 +4,14 @@ import { hojeBrasilia, somarDias } from "../financeiro/calculos.ts";
 import { listarRecebiveis, type Recebivel } from "../financeiro/servico.ts";
 import { normalizarEmail, saidasDosContatos } from "../guarda/saidas-contato.ts";
 import { automacoesInstaladas, bloqueiosWhatsappDosDestinos, destinosDoCadastro } from "../marketing/automacoes/preferencias.ts";
-import { contaPixConectada, pixAConfirmarPorParcela, pixSemDesfechoPorParcela, type PixSemDesfecho } from "../pagamentos/pix/parcela/bloqueio.ts";
+import { contaPixConectada, pixAConfirmarPorParcela, pixSemDesfechoPorParcela, type FatoPix, type PixSemDesfecho } from "../pagamentos/pix/parcela/bloqueio.ts";
 import { DIAS_FESTA, DIAS_PARCELA_ANTES, HORIZONTE_DIAS, montarLista, type Familia, type FestaProxima, type Lembrete, type Motivo, type ParcelaAberta } from "./regras.ts";
+import { lembretesComPausas, lerDecisoes } from "./decisoes.ts";
 import { textoDaMensagem } from "./textos.ts";
 
 /**
- * Lembretes, fatia 1a: a lista dos próximos 30 dias. SÓ LEITURA: não envia, não grava e não chama a Meta nem o Asaas.
+ * Lembretes: a lista dos próximos 30 dias. SÓ LEITURA: não envia, não grava e não chama a Meta nem o Asaas. O que a equipe
+ * decide (pausar, voltar, liberar) é gravado em pausas.ts; aqui só se lê.
  * O saldo vem de listarRecebiveis (a mesma conta de Contas a receber), nunca de pagamento_parcelas.status, que pode estar
  * velho depois de uma renegociação. O Pix vem do que a rotina do Asaas já colocou no sistema.
  */
@@ -96,12 +98,15 @@ async function lerFamilias(tx: DbExecutor, empresaId: string, ids: string[]): Pr
   });
 }
 
-export type LembreteDaTela = Lembrete & { texto: string | null };
+/** `liberar`: a parcela presa que uma pessoa pode liberar, com os fatos exatos que ela está vendo. Nulo nas outras. */
+export type LembreteDaTela = Lembrete & { texto: string | null; liberar: { parcelaId: string; fatos: FatoPix[] } | null };
 /** LIGADO: percebe os Pix novos. SO_ANTIGOS: conta conectada com a emissão desligada, só acompanha os já gerados. */
 export type AcompanhamentoPix = "LIGADO" | "SO_ANTIGOS" | "DESLIGADO";
 export type ListaLembretes = {
   hoje: string; inicio: string; fim: string; livres: LembreteDaTela[]; impedidas: LembreteDaTela[];
   vencidas: { quantidade: number; totalCentavos: number }; pix: AcompanhamentoPix;
+  /** A 188 está instalada: a tela mostra "Não enviar", "Voltar para a lista" e a liberação. */
+  podePausar: boolean;
 };
 
 export async function listarLembretes(tx: DbExecutor, empresaId: string, agora = new Date()): Promise<ListaLembretes> {
@@ -116,7 +121,9 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
     && (r.saldoCentavos > 0 || (r.status === "Cancelado" && r.recebidoCentavos < r.valorCentavos)));
   const detalhes = await lerParcelas(tx, empresaId, noPeriodo.map((r) => r.id));
   const aberto = await pixAConfirmarPorParcela(tx, empresaId);
-  const semDesfecho = await pixSemDesfechoPorParcela(tx, empresaId);
+  const podePausar = await lembretesComPausas(tx);
+  const decisoes = await lerDecisoes(tx, empresaId, podePausar);
+  const semDesfecho = await pixSemDesfechoPorParcela(tx, empresaId, decisoes.liberados);
   const parcelas: ParcelaAberta[] = [];
   for (const r of noPeriodo) {
     const d = detalhes.get(r.id);
@@ -126,18 +133,26 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
       saldoCentavos: r.saldoCentavos, vencimento: r.vencimento,
       // A data da versão vigente do contrato, como na confirmação: os dois textos nunca divergem depois de uma remarcação.
       dataFesta: dataValida(d.data_festa) ? d.data_festa : r.data.slice(0, 10),
-      bloqueio: bloqueioDaParcela(d, aberto.get(r.id), semDesfecho.get(r.id)) });
+      bloqueio: bloqueioDaParcela(d, aberto.get(r.id), semDesfecho.get(r.id)?.situacao) });
   }
   const festas = await lerFestas(tx, empresaId, somarDias(inicio, HORIZONTE_DIAS + DIAS_FESTA[0] + 2));
   const familias = await lerFamilias(tx, empresaId, [...new Set([...parcelas, ...festas].map((x) => x.clienteId))]);
   const buffet = (await tx.query<{ nome: string }>("SELECT nome FROM empresas WHERE id = $1::uuid", [empresaId])).rows[0]?.nome ?? "buffet";
-  const lista = montarLista({ inicio, familias, parcelas, festas });
+  const lista = montarLista({ inicio, familias, parcelas, festas, pausas: decisoes });
+  const liberar = (l: Lembrete) => {
+    const presa = l.motivo === "PIX_CONFERIDO_SEM_BAIXA" || l.motivo === "PIX_DESCONECTADO" ? l.parcelas[0] : null;
+    if (!podePausar || !presa) return null;
+    // "Já paguei" ou um Pix sem resposta ao mesmo tempo: o motivo mostrado é o outro, mas o dinheiro ainda pode ter entrado.
+    const pix = semDesfecho.get(presa.parcelaId);
+    return pix && !pix.semResposta && !detalhes.get(presa.parcelaId)?.avisou ? { parcelaId: presa.parcelaId, fatos: pix.fatos } : null;
+  };
   const vencidas = recebiveis.filter((r: Recebivel) => r.status === "Vencido" && r.saldoCentavos > 0);
   return {
     hoje, inicio: lista.inicio, fim: lista.fim,
-    livres: lista.livres.map((l) => ({ ...l, texto: textoDaMensagem(l, buffet) })),
+    livres: lista.livres.map((l) => ({ ...l, texto: textoDaMensagem(l, buffet), liberar: null })),
     // Impedida não leva texto pronto: ninguém copia por engano a cobrança de quem já pagou.
-    impedidas: lista.impedidas.map((l) => ({ ...l, texto: null })),
+    impedidas: lista.impedidas.map((l) => ({ ...l, texto: null, liberar: liberar(l) })),
+    podePausar,
     vencidas: { quantidade: vencidas.length, totalCentavos: vencidas.reduce((s, r) => s + r.saldoCentavos, 0) },
     pix: !await contaPixConectada(tx, empresaId) ? "DESLIGADO" : flagLigada("PIX_PARCELA_PROVEDOR_ENABLED") ? "LIGADO" : "SO_ANTIGOS",
   };
