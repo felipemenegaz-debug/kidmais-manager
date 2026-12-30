@@ -220,7 +220,7 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "site-do-buffet": { versao: 1, sha256: "1e83bbdf81673004530579dd307bc4ab4c4fc33b5f550f78a4d7032dc95e3f8b", em: "2026-12-27" },
   "conversoes-da-meta": { versao: 1, sha256: "703fb1f475356bfd04a2b2a9bfabb7bfb0dc1a72e2ebb1fdc12286382d74dc82", em: "2026-12-27" },
   // 26/12/2026 (Felipe: "Aprovo os 3"): lote 3, vendas e porta.
-  "fechamento-negociado": { versao: 1, sha256: "3a171497434f6d6e5c7abd04bb2efab68ccb8793aa745607433469aee8267365", em: "2026-12-26" },
+  "fechamento-negociado": { versao: 2, sha256: "0e5a0882cbeedd8999a108ddbaccb133061661a8f3caf729e3a1e58c21c38c4c", em: "2026-12-30" },
   "cancelar-fechamento": { versao: 1, sha256: "970b53c063b62e5a6c4f3d78df65526cbdc10d74aadee370c46db787a402bf07", em: "2026-12-26" },
   "lista-da-porta": { versao: 1, sha256: "d5adf97513eb3502718998848fdd690e147269413eb229c732404ca69e7d4028", em: "2026-12-26" },
   // 07/12/2026 (Felipe: "Aprovo as duas"): mesmo texto do plano automático na assinatura.

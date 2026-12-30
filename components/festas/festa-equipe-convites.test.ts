@@ -519,9 +519,12 @@ test('leitor de tela (30/12): a área do aviso existe vazia antes do comando, re
     assert.equal(anuncio(), 'Reserva removida.');
     const comTexto = elementos(a).filter(e => e.props.role === 'status' && texto(e) === 'Reserva removida.');
     assert.equal(comTexto.length, 1, 'o aviso verde não tem role: o texto é anunciado uma vez só');
-    // O mesmo aviso de novo: a área esvazia enquanto o comando vai, e o texto entra outra vez.
+    // O mesmo aviso de novo: durante o envio a área diz "Enviando…" (só ela tem role), e depois o texto entra outra vez.
     const b = botao(a, 'Remover Ana Souza'); assert.ok(b); (b.props.onClick as () => void)();
-    a = m.render(); assert.equal(anuncio(), '', 'vazia durante o envio');
+    a = m.render(); assert.equal(anuncio(), 'Enviando… aguarde a resposta.');
+    const enviando = elementos(a).filter(e => e.type === 'p' && texto(e) === 'Enviando… aguarde a resposta.');
+    assert.equal(enviando.length, 2, 'a área fixa e a mensagem à vista');
+    assert.equal(enviando.filter(e => e.props.role === 'status').length, 1, 'anunciado uma vez só');
     solta(); for (let i = 0; i < 8; i++) await tique();
     a = m.render(); assert.equal(anuncio(), 'Reserva removida.');
   });

@@ -84,6 +84,44 @@ export function valorDoReajuste(texto: string, tipo: "%" | "R$"): number | null 
   return centavos == null ? null : (negativo ? -centavos : centavos) / 100;
 }
 
+const emOrdem = (faixas: FaixaForm[]) => faixas.map((_, i) => i).sort((a, b) => (Number(faixas[a].min) || Infinity) - (Number(faixas[b].min) || Infinity) || a - b);
+
+/** Quanto somar por faixa, pelo ritmo dos dois últimos preços. Sem dois preços, ou com preço caindo, não há sugestão. */
+export function sugestaoPorFaixa(faixas: FaixaForm[]): number | null {
+  const comPreco = emOrdem(faixas).map((i, posicao) => ({ posicao, c: centavosDigitados(faixas[i].valor) })).filter((p): p is { posicao: number; c: number } => Boolean(p.c));
+  if (comPreco.length < 2) return null;
+  const [a, b] = comPreco.slice(-2);
+  return b.c < a.c ? null : Math.round((b.c - a.c) / (b.posicao - a.posicao));
+}
+
+/**
+ * "Preencher preços automaticamente" na tabela por horário: soma `somar` centavos a cada faixa. Sem `todos`, só os
+ * preços vazios, a partir do último digitado acima; texto que não dá para ler fica como está. Com `todos`, refaz a
+ * coluna a partir da primeira faixa. Coluna sem ponto de partida não muda. null quando algum preço passaria do limite.
+ */
+export function preencherFaixas(grades: GradeForm[], conta: { horario: CategoriaPreco; somar: number; todos: boolean }): GradeForm[] | null {
+  if (!(conta.somar >= 0)) return grades;
+  let alto = false;
+  const novas = grades.map((g) => {
+    if (g.categoria !== conta.horario) return g;
+    const faixas = [...g.faixas];
+    let ancora: { posicao: number; c: number } | null = null;
+    for (const [posicao, i] of emOrdem(faixas).entries()) {
+      const c = centavosDigitados(faixas[i].valor);
+      if (conta.todos ? posicao === 0 : faixas[i].valor.trim()) {
+        if (c) ancora = { posicao, c };
+        continue;
+      }
+      if (!ancora) continue;
+      const novo: number = ancora.c + (posicao - ancora.posicao) * conta.somar;
+      if (novo > LIMITE_CENTAVOS) alto = true;
+      faixas[i] = { ...faixas[i], valor: textoPreco(novo) };
+    }
+    return { ...g, faixas };
+  });
+  return alto ? null : novas;
+}
+
 export type Arredondamento = "nenhum" | "10" | "final90";
 
 function arredondar(centavos: number, modo: Arredondamento) {

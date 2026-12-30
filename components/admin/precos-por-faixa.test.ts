@@ -86,11 +86,40 @@ test('a tabela põe nobre e promocional lado a lado e muda só a célula editada
   const originais = precosFaixa.gradesParaTela(faixas.grades);
   let mudadas: Grade[] = [];
   const comp = carregarComponente('components/admin/PrecosPorFaixa.tsx', {
-    '@/lib/comercial/modelo-preco': modeloPreco, '@/lib/comercial/precos-faixa-tela': precosFaixa, './precos-faixa.module.css': cssFalso, './workspace.module.css': cssFalso,
+    './PreencherPrecos': { PreencherPrecos: Vazio }, '@/lib/comercial/modelo-preco': modeloPreco, '@/lib/comercial/precos-faixa-tela': precosFaixa, './precos-faixa.module.css': cssFalso, './workspace.module.css': cssFalso,
   });
   const arvore = comp.render('PrecosPorFaixa', { grades: originais, originais, maximo: 60, onChange: (g: Grade[]) => { mudadas = g; } });
   assert.equal(elementos(arvore).filter((e) => e.type === 'table').length, 1);
   const celula = elementos(arvore).find((e) => e.type === 'input' && e.props['aria-label'] === 'Horário promocional, 51 a 60 convidados')!;
   (celula.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '9.290,00' } });
   assert.deepEqual(mudadas.map((g) => g.faixas.map((f) => f.valor)), [['8.890,00', '9.590,00'], ['8.490,00', '9.290,00']]);
+});
+
+test('Felipe, 30/12: preencher automaticamente na tabela por horário muda só o horário escolhido e dá para desfazer', () => {
+  type Props = { somar: string; vazios: number; aRecalcular: number; recalcular: string; dica: string | null; escolha: unknown; onSomar(t: string): void; onPreencher(): void; onRecalcular(): void; onDesfazer: (() => void) | null };
+  const Quadro = () => null;
+  const originais = precosFaixa.gradesParaTela(faixas.grades);
+  let grades = originais.map((g) => ({ ...g, faixas: [...g.faixas, { min: '61', max: '70', valor: '' }] }));
+  const comp = carregarComponente('components/admin/PrecosPorFaixa.tsx', {
+    './PreencherPrecos': { PreencherPrecos: Quadro }, '@/lib/comercial/modelo-preco': modeloPreco, '@/lib/comercial/precos-faixa-tela': precosFaixa, './precos-faixa.module.css': cssFalso, './workspace.module.css': cssFalso,
+  });
+  const quadro = () => achar(comp.render('PrecosPorFaixa', { grades, originais, maximo: 70, onChange: (g: Grade[]) => { grades = g; } }), Quadro).props as unknown as Props;
+  const valores = () => grades.map((g) => g.faixas.map((f) => f.valor));
+  assert.deepEqual([quadro().somar, quadro().vazios, quadro().recalcular], ['700,00', 1, 'Recalcular este horário']);
+  quadro().onPreencher();
+  assert.deepEqual(valores(), [['8.890,00', '9.590,00', '10.290,00'], ['8.490,00', '9.190,00', '']]);
+  (achar(quadro().escolha, 'select').props.onChange as (e: unknown) => void)({ target: { value: 'PADRAO' } });
+  quadro().onSomar('500');
+  quadro().onRecalcular();
+  assert.deepEqual(valores(), [['8.890,00', '9.590,00', '10.290,00'], ['8.490,00', '8.990,00', '9.490,00']]);
+  quadro().onDesfazer!();
+  assert.deepEqual(valores()[1], ['8.490,00', '9.190,00', '']);
+  assert.equal(quadro().onDesfazer, null);
+  quadro().onSomar('9.999.999.999,00');
+  assert.match(quadro().dica!, /alto demais/);
+  assert.deepEqual([quadro().vazios, quadro().aRecalcular], [0, 0]);
+  // Só o Recalcular passaria do limite: o aviso não contradiz o Preencher, que continua ligado.
+  quadro().onSomar('5.000.000.000,00');
+  assert.match(quadro().dica!, /^Recalcular/);
+  assert.deepEqual([quadro().vazios, quadro().aRecalcular], [1, 0]);
 });

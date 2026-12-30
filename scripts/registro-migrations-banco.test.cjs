@@ -307,7 +307,7 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   // A 151 (fechamento negociado, dados) segue a 148 só por ordem da promoção (a 147 é conferida pelo precheck), sem portão, e vem
   // antes da 152, da 153, da 146, da 154, da 155 e da 156 na ORDEM; o aplicar dela é o mesmo das outras (--aplicar-151-autorizado com backup).
   assert.equal(r.ANTECESSORA['151'], '148'); assert.equal(r.PORTOES['151'], undefined); assert.equal(r.ORDEM.at(-35), '151');
-  assert.deepEqual(r.ORDEM.slice(-36), [ '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '187', '188']);
+  assert.deepEqual(r.ORDEM.slice(-36), [ '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187', '188']);
   assert.match(recusa(['--ambiente', 'production', '--aplicar-151', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-151-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '151', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-151']), {ambiente: 'staging', modo: 'conferir-id', id: '151'});
@@ -440,6 +440,10 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.equal(r.ANTECESSORA['185'], '170'); assert.equal(r.PORTOES['185'], undefined); assert.equal(r.ORDEM.at(-3), '185');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-185-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-185-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '185', backup: B[1]});
+  // A 186 (orçamento com opções) tem a 151 como antecessora, sem portão: uma tabela nova, sem depender da equipe nem do Pix.
+  assert.equal(r.ANTECESSORA['186'], '151'); assert.equal(r.PORTOES['186'], undefined); assert.equal(r.ORDEM.at(-2), '186');
+  assert.match(recusa(['--ambiente', 'staging', '--aplicar-186-autorizado']), /BACKUP_OBRIGATORIO/);
+  assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-186-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '186', backup: B[1]});
   // A 187 (porta da festa) segue a 185 por ordem de chegada, sem portão.
   assert.equal(r.ANTECESSORA['187'], '185'); assert.equal(r.PORTOES['187'], undefined); assert.equal(r.ORDEM.at(-2), '187');
   // A 188 (pausas dos lembretes) segue a 187 por ordem de chegada, sem portão.

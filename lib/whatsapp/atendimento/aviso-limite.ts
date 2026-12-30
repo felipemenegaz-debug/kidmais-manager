@@ -82,21 +82,29 @@ function lerMarca(v: unknown): MarcaLimite | null {
     ...(typeof m.nome === 'string' ? { nome: m.nome } : {}), ...(typeof m.link === 'string' ? { link: m.link } : {}) };
 }
 
+/** Trava dos avisos de uma empresa no ambiente, até o fim da transação (separada da linha da conversa, que segue livre). */
+const TRAVA = "hashtextextended('kidmais:aviso-limite:' || $1::text || ':' || $2::text, 0)";
 type Transacao = <T>(trabalho: (tx: DbExecutor) => Promise<T>) => Promise<T>;
-type Vez = { conversaId: string; empresaId: string; marca: MarcaLimite; para: string; antes: DestinoAviso | undefined; em: string };
+/** `atual`: o que esta volta gravou no destinatário (reserva e, depois, despacho); quem o encontra diferente perdeu a vez. */
+type Vez = { conversaId: string; empresaId: string; marca: MarcaLimite; para: string; antes: DestinoAviso | undefined; atual: DestinoAviso };
 const gravar = (tx: DbExecutor, id: string, marca: MarcaLimite) => tx.query("UPDATE whatsapp_atendimento_conversas SET contexto=jsonb_set(contexto,ARRAY['avisoLimite',$2::text],$3::jsonb) WHERE id=$1", [id, marca.nivel, JSON.stringify(marca)]);
-/** Prazo vencido entre o COMMIT da tentativa e o provedor: o destinatário volta ao que era e a marca volta a PENDENTE, porque
- *  outro worker pode tê-la encerrado contando com esta tentativa. Só se a tentativa ainda é esta. */
-const desfazer = (tx: DbExecutor, v: Vez) => tx.query(`UPDATE whatsapp_atendimento_conversas
-    SET contexto=jsonb_set(CASE WHEN $4::jsonb IS NULL THEN contexto #- ARRAY['avisoLimite',$2::text,'destinos',$3::text] ELSE jsonb_set(contexto,ARRAY['avisoLimite',$2::text,'destinos',$3::text],$4::jsonb) END,
-      ARRAY['avisoLimite',$2::text,'estado'],'"PENDENTE"'::jsonb)
-  WHERE id=$1 AND contexto->'avisoLimite'->$2::text->>'mes'=$5 AND contexto->'avisoLimite'->$2::text->'destinos'->$3::text->>'em'=$6`,
-  [v.conversaId, v.marca.nivel, resumoDe(v.para), v.antes ? JSON.stringify(v.antes) : null, v.marca.mes, v.em]);
+/** Troca o destinatário (`novo` null: tira), só se a marca segue PENDENTE e ele ainda é o que esta volta gravou. Marca já
+ *  encerrada por outro worker nunca reabre: o e-mail de 100% pode ter saído contando com isso. */
+const trocarDestino = async (tx: DbExecutor, v: Vez, novo: DestinoAviso | null) => (await tx.query(`UPDATE whatsapp_atendimento_conversas
+    SET contexto=CASE WHEN $4::jsonb IS NULL THEN contexto #- ARRAY['avisoLimite',$2::text,'destinos',$3::text] ELSE jsonb_set(contexto,ARRAY['avisoLimite',$2::text,'destinos',$3::text],$4::jsonb) END
+  WHERE id=$1 AND contexto->'avisoLimite'->$2::text->>'mes'=$5 AND contexto->'avisoLimite'->$2::text->>'estado'='PENDENTE'
+    AND contexto->'avisoLimite'->$2::text->'destinos'->$3::text=$6::jsonb RETURNING id`,
+  [v.conversaId, v.marca.nivel, resumoDe(v.para), novo ? JSON.stringify(novo) : null, v.marca.mes, JSON.stringify(v.atual)])).rows.length === 1;
 
 /**
- * Um destinatário por volta: a transação acha uma marca pendente, revalida escopo, empresa, mês, configuração e acesso, grava
- * a tentativa e termina; o prazo é lido de novo e só então o e-mail sai, e o aceite é gravado. Falha: até 3 tentativas por
- * pessoa, com 10 minutos entre elas (planoDoAviso). Mês virado: a marca é encerrada sem envio. Um aviso de 80% que ainda
+ * Um destinatário por volta, em dois passos antes do provedor:
+ *  1. RESERVA: a transação acha uma marca pendente, revalida escopo, empresa, mês, configuração e acesso e guarda a vez, sem
+ *     gastar tentativa. Parada aqui, a vez fica livre em 10 minutos e o aviso de 100% continua esperando.
+ *  2. DESPACHO e envio, sob a trava da empresa: só passa se a vez ainda é desta volta e a marca segue pendente; é aqui que a
+ *     tentativa conta. A trava fica até o provedor responder (10 s no máximo, em email.ts), sem travar a conversa, e quem
+ *     reserva precisa dela: ninguém encerra o de 80% nem libera o de 100% com um envio em curso, por mais que ele demore. Ninguém espera a trava:
+ *     ocupada, a vez é devolvida e o próximo lote continua.
+ * O prazo é lido de novo antes do provedor; vencido, a vez é devolvida. Falha: até 3 tentativas por pessoa, com 10 minutos entre elas (planoDoAviso). Mês virado: a marca é encerrada sem envio. Um aviso de 80% que ainda
  * não saiu sai mesmo depois dos 1.000: o texto diz que CHEGOU a 80%. O de 100% espera o de 80% da empresa terminar (aceito
  * ou esgotado, no máximo cerca de 30 minutos com o provedor falhando), em qualquer conversa e com mais de um worker.
  * O nome da empresa e o link ficam na marca desde a primeira tentativa: a repetição leva o MESMO conteúdo com a mesma chave.
@@ -128,42 +136,57 @@ export async function avisarLimitesPendentes(transacao: Transacao, ambiente: str
             ORDER BY c.empresa_id,n.ordem,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`,
           [ambiente, Math.ceil(tetoMensal() * FRACAO_AVISO), e.multi, e.multi ? null : e.piloto, vistas])).rows[0];
         if (!c) return null;
+        // Envio em curso nesta empresa: nada é encerrado nem reservado agora.
+        if (!(await tx.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(${TRAVA}) AS ok`, [c.empresa_id, ambiente])).rows[0]?.ok) { vistas.push(c.id + c.nivel); return 'OUTRA' as const; }
         const marca = lerMarca(c.marca);
         const vencida = !marca || marca.nivel !== c.nivel || marca.mes !== c.mes;
         const config = configuracaoSchema.safeParse(c.configuracao);
         const pessoas = !vencida && config.success ? await destinatariosAutorizados(tx, c.empresa_id, config.data.avisoEquipe?.emails ?? []) : [];
         const plano = marca && !vencida ? planoDoAviso(pessoas, marca.feitos, marca.destinos, agora()) : null;
-        if (!marca || !plano || !plano.prontos.length) {
+        const recente = (p: string) => { const d = marca?.destinos[resumoDe(p)]; return !!d && agora().getTime() - Date.parse(d.em) < REPETIR_APOS_MINUTOS * 60_000; };
+        // Reserva recente de outro worker também espera (a primeira ainda tem n=0, que o plano daria como pronta).
+        const para = plano?.prontos.find((p) => !recente(p));
+        if (!marca || !plano || !para) {
           vistas.push(c.id + c.nivel);
-          // Alguém ainda tem tentativa, ou a última acabou de ser reservada (outro worker pode estar enviando ou desfazê-la):
+          // Alguém ainda tem tentativa, ou a última acabou de ser despachada (outro worker pode estar enviando ou devolvê-la):
           // a marca continua pendente. Senão, acabou.
-          const emCurso = !!marca && !!plano?.pendentes.some((p) => { const d = marca.destinos[resumoDe(p)]; return !!d && agora().getTime() - Date.parse(d.em) < REPETIR_APOS_MINUTOS * 60_000; });
+          const emCurso = !!plano?.pendentes.some(recente);
           if (!marca || !plano || (plano.semEnvio !== 'FALHOU' && !emCurso)) await tx.query("UPDATE whatsapp_atendimento_conversas SET contexto=jsonb_set(contexto,ARRAY['avisoLimite',$2::text,'estado'],'\"FEITO\"'::jsonb) WHERE id=$1", [c.id, c.nivel]);
           return 'OUTRA' as const;
         }
-        const para = plano.prontos[0], antes = marca.destinos[resumoDe(para)], em = agora().toISOString();
-        marca.destinos[resumoDe(para)] = { n: (antes?.n ?? 0) + 1, em, primeira: antes?.n ? antes.primeira ?? antes.em : em };
+        const antes = marca.destinos[resumoDe(para)], em = agora().toISOString();
+        const atual: DestinoAviso = antes?.n ? { n: antes.n, em, primeira: antes.primeira ?? antes.em } : { n: 0, em };
+        marca.destinos[resumoDe(para)] = atual;
         marca.nome ??= c.nome; marca.link ??= `${origem}/admin/atendimento/resultado`;
         await gravar(tx, c.id, marca);
-        return { conversaId: c.id, empresaId: c.empresa_id, marca, para, antes, em };
+        return { conversaId: c.id, empresaId: c.empresa_id, marca, para, antes, atual };
       });
     } catch (erro) { saida.falhas.push(codigo(erro)); break; }
     if (vez === null) break;
     if (vez === 'OUTRA') continue;
     const feita = vez, { conversaId, empresaId, marca, para } = feita;
-    // Astra r1 da F2 (P2): a transação da tentativa também gasta o prazo do lote. Vencido, nada sai e a tentativa é desfeita.
-    if (relogio() >= prazo) {
-      try { await transacao((tx) => desfazer(tx, feita)); } catch (erro) { saida.falhas.push(codigo(erro)); }
-      break;
-    }
+    const devolver = () => transacao((tx) => trocarDestino(tx, feita, feita.antes ?? null));
+    // Astra r1 da F2 (P2): as transações também gastam o prazo do lote. Vencido, nada sai.
+    const vencido = async () => { if (relogio() < prazo) return false; await devolver(); return true; };
+    let fim: 'ENVIADO' | 'PERDEU_A_VEZ' | 'OCUPADA' | 'PRAZO';
     try {
-      await enviar(mensagemAvisoLimite({ para, empresaNome: marca.nome!, marca, link: marca.link!, idempotencia: chaveDoLimite(empresaId, ambiente, marca, para) }));
+      // A trava fica nesta transação; o que precisa sobreviver a uma queda (tentativa e aceite) é gravado em outra.
+      fim = await transacao(async (trava) => {
+        if (!(await trava.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(${TRAVA}) AS ok`, [empresaId, ambiente])).rows[0]?.ok) { await devolver(); return 'OCUPADA' as const; }
+        if (await vencido()) return 'PRAZO' as const;
+        const em = agora().toISOString(), despacho: DestinoAviso = { n: feita.atual.n + 1, em, primeira: feita.atual.primeira ?? em };
+        if (!(await transacao((tx) => trocarDestino(tx, feita, despacho)))) return 'PERDEU_A_VEZ' as const;
+        feita.atual = despacho;
+        if (await vencido()) return 'PRAZO' as const;
+        await enviar(mensagemAvisoLimite({ para, empresaNome: marca.nome!, marca, link: marca.link!, idempotencia: chaveDoLimite(empresaId, ambiente, marca, para) }));
+        saida.enviados++;
+        await transacao((tx) => tx.query(`UPDATE whatsapp_atendimento_conversas SET contexto=jsonb_set(contexto,ARRAY['avisoLimite',$3::text,'feitos'],COALESCE(contexto->'avisoLimite'->$3::text->'feitos','[]'::jsonb)||jsonb_build_array($4::text))
+          WHERE id=$1 AND contexto->'avisoLimite'->$3::text->>'mes'=$2`, [conversaId, marca.mes, marca.nivel, resumoDe(para)]));
+        return 'ENVIADO' as const;
+      });
     } catch (erro) { saida.falhas.push(codigo(erro)); continue; }
-    saida.enviados++;
-    try {
-      await transacao((tx) => tx.query(`UPDATE whatsapp_atendimento_conversas SET contexto=jsonb_set(contexto,ARRAY['avisoLimite',$3::text,'feitos'],COALESCE(contexto->'avisoLimite'->$3::text->'feitos','[]'::jsonb)||jsonb_build_array($4::text))
-        WHERE id=$1 AND contexto->'avisoLimite'->$3::text->>'mes'=$2`, [conversaId, marca.mes, marca.nivel, resumoDe(para)]));
-    } catch (erro) { saida.falhas.push(codigo(erro)); }
+    if (fim === 'PRAZO') break;
+    if (fim === 'OCUPADA') vistas.push(conversaId + marca.nivel);
   }
   return saida;
 }

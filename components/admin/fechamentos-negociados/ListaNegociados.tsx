@@ -22,6 +22,8 @@ type Item = {
   id: string; situacao: string; nomeReferencia: string; data: string | null; inicio: string | null; fim: string | null;
   unidade: { nome: string } | null; salao: { nome: string } | null; pacote: { nome: string } | null; convidados: number | null;
   valorContratoCentavos: number | null; validaAte: string | null;
+  /** 186: quantas opções o orçamento tem (0 = um pacote só); os campos do item são os da recomendada ou, na concluída, da escolhida. */
+  opcoes?: number;
   /** Etapa 5: situação do pedido (só nas concluídas). */
   pedido?: PedidoDaProposta | null;
 };
@@ -140,7 +142,7 @@ export default function ListaNegociados() {
         <h2>{p.nomeReferencia}</h2>
         <dl>
           <div><dt>Data e horário</dt><dd>{p.data ? `${dataCurta(p.data)}${p.inicio && p.fim ? ` · ${p.inicio}–${p.fim}` : ''}` : '-'}{p.unidade ? ` · ${p.unidade.nome}` : ''}</dd></div>
-          <div><dt>Pacote</dt><dd>{p.pacote?.nome ?? '-'}</dd></div>
+          <div><dt>Pacote</dt><dd>{p.pacote?.nome ?? '-'}{p.opcoes ? (p.situacao === 'CONCLUIDA' ? ` (escolhido entre ${p.opcoes} opções)` : ` (recomendado entre ${p.opcoes} opções)`) : ''}</dd></div>
           <div><dt>Convidados</dt><dd>{p.convidados ?? '-'}</dd></div>
           <div><dt>Valor do contrato</dt><dd>{p.valorContratoCentavos == null ? '-' : brl(p.valorContratoCentavos)}</dd></div>
           <div><dt>Situação</dt><dd>{ROTULO_SITUACAO[p.situacao] ?? p.situacao}</dd></div>

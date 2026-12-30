@@ -7,8 +7,8 @@ import { cnpjRaizPlaceholder, cnpjValido, normalizarCnpj } from "@/lib/cadastro/
 import { CABECALHO_CONTEXTO_PROPOSTA } from "@/lib/fechamentos/propostas/contexto-identificacao-nome";
 import { textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import {
-  acompanharAbertura, CADASTRO_VAZIO, cadastroAlterado, cadastroCompleto, cadastroDoContexto, corpoDaConclusao, esquecerAbertura, provaVencida,
-  rotuloForma, tokenDaAbertura, type Cadastro,
+  acompanharAbertura, CADASTRO_VAZIO, cadastroAlterado, cadastroCompleto, cadastroDoContexto, compararOpcoes, corpoDaConclusao, esquecerAbertura,
+  opcaoEmFoco, provaVencida, rotuloForma, tokenDaAbertura, type Cadastro,
 } from "./proposta-cliente-dados";
 import styles from "./PropostaCliente.module.css";
 
@@ -17,6 +17,8 @@ import styles from "./PropostaCliente.module.css";
  * confere a proposta → identifica (CPF ou CNPJ, nova ou existente, pelas rotas de identidade com `fluxo=proposta`)
  * → escolhas liberadas (aniversariante, tema, buffet agora ou depois) → confere e envia → protocolo.
  * Valores, pacote, data, horário e unidade são só exibidos: o navegador nunca os envia. Sem evento de Lead.
+ * Orçamento com 2 ou 3 opções (186): a primeira etapa vira a escolha (a recomendada já marcada) e o envio diz só QUAL opção,
+ * pela versão e pelo hash dela. Com um pacote só, a página é a de sempre.
  */
 
 type Opcao = { chave: string; nome: string };
@@ -32,10 +34,13 @@ type Vista = {
   pacoteComposicao: { inclusos: Array<{ nome: string }>; itensEspecificos: Array<{ nome: string }>; buffet: Categoria[] };
   pagamento: { forma: string; descontoPercentual: number; condicaoPix: { entradaCentavos: number | null; parcelaCentavos: number | null; quantidadeParcelas: number | null } | null };
 };
-type VistaAberta = Vista & { contextoIdentificacao?: string | null };
+type VistaOpcao = Vista & { nome: string; recomendada: boolean };
+type VistaAberta = Vista & { contextoIdentificacao?: string | null; opcoes?: VistaOpcao[] };
+/** Orçamento com opções: a que virou pedido, com o valor da hora do envio. */
+type OpcaoConcluida = { nome: string; valorContratoCentavos: number };
 type Estado =
   | { tipo: "CARREGANDO" } | { tipo: "INDISPONIVEL"; mensagem: string } | { tipo: "EXPIRADA" }
-  | { tipo: "CONCLUIDA"; protocolo: string | null } | { tipo: "ABERTA"; vista: Vista };
+  | { tipo: "CONCLUIDA"; protocolo: string | null; opcao: OpcaoConcluida | null } | { tipo: "ABERTA"; vista: VistaAberta };
 type Canal = { canal: "WHATSAPP" | "SMS" | "EMAIL"; destinoMascarado: string };
 type Aniversariante = { id: string; nome: string };
 type Etapa = "PROPOSTA" | "IDENTIFICACAO" | "ESCOLHAS" | "CONFERIR";
@@ -73,6 +78,8 @@ async function erroDa(resposta: Response, padrao: string) {
 
 export default function PropostaCliente({ empresa }: { empresa: string }) {
   const [estado, setEstado] = useState<Estado>({ tipo: "CARREGANDO" });
+  /** Orçamento com opções: a versão que a família marcou; null = a recomendada. */
+  const [marcada, setMarcada] = useState<string | null>(null);
   const [etapa, setEtapa] = useState<Etapa>("PROPOSTA");
   const [aviso, setAviso] = useState("");
   const [erro, setErro] = useState("");
@@ -90,6 +97,8 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   const [escolhas, setEscolhas] = useState<Record<string, string[]>>({});
   const [chaveIntencao, setChaveIntencao] = useState<string | null>(null);
   const [protocolo, setProtocolo] = useState<string | null>(null);
+  /** A opção enviada, guardada junto com o protocolo. */
+  const [enviada, setEnviada] = useState<OpcaoConcluida | null>(null);
   const [atualizar, setAtualizar] = useState<boolean | null>(null);
   const token = useRef<string | null>(null);
   const contextoIdentificacao = useRef<string | null>(null);
@@ -130,15 +139,16 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
         if (g === geracao.current) setEstado({ tipo: "INDISPONIVEL", mensagem });
         return;
       }
-      const corpo = await resposta.json() as { situacao: "EXPIRADA" } | { situacao: "CONCLUIDA"; protocolo?: string | null } | VistaAberta;
+      const corpo = await resposta.json() as { situacao: "EXPIRADA" } | { situacao: "CONCLUIDA"; protocolo?: string | null; opcao?: OpcaoConcluida } | VistaAberta;
       if (g !== geracao.current) return;
       if (corpo.situacao === "EXPIRADA") { setEstado({ tipo: "EXPIRADA" }); return; }
-      if (corpo.situacao === "CONCLUIDA") { setEstado({ tipo: "CONCLUIDA", protocolo: corpo.protocolo ?? null }); return; }
+      if (corpo.situacao === "CONCLUIDA") { setEstado({ tipo: "CONCLUIDA", protocolo: corpo.protocolo ?? null, opcao: corpo.opcao ?? null }); return; }
       const vista = corpo;
       contextoIdentificacao.current = vista.contextoIdentificacao ?? null;
       if (versaoAtual.current && versaoAtual.current !== vista.versaoId) {
         setAviso("O buffet atualizou esta proposta. Confira a nova versão antes de concluir.");
         setEtapa("PROPOSTA");
+        setMarcada(null);
         setEscolhas({});
         setChaveIntencao(null);
       }
@@ -162,7 +172,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
     setEstado({ tipo: "CARREGANDO" }); setEtapa("PROPOSTA"); setAviso(""); setErro(""); setOcupado(false);
     setDocumento(""); setIdentidade({ status: "INICIO" }); setCodigo(""); setCadastro(CADASTRO_VAZIO);
     setAniversarianteId(""); setAniversarianteNome(""); setIdade(""); setTema(""); setObservacoes("");
-    setBuffetAgora(false); setEscolhas({}); setChaveIntencao(null); setProtocolo(null); setAtualizar(null);
+    setMarcada(null); setBuffetAgora(false); setEscolhas({}); setChaveIntencao(null); setProtocolo(null); setEnviada(null); setAtualizar(null);
     void abrir(false);
   }, [abrir]);
 
@@ -184,14 +194,18 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
 
   // Revisão publicada com a página aberta: confere de tempos em tempos e ao voltar para a aba (fora do envio).
   useEffect(() => {
-    if (estado.tipo !== "ABERTA") return;
+    if (estado.tipo !== "ABERTA" || protocolo) return;
     const conferir = () => { if (!enviando.current && document.visibilityState === "visible") void abrir(true); };
     const intervalo = window.setInterval(conferir, 60_000);
     document.addEventListener("visibilitychange", conferir);
     return () => { window.clearInterval(intervalo); document.removeEventListener("visibilitychange", conferir); };
-  }, [estado.tipo, abrir]);
+  }, [estado.tipo, protocolo, abrir]);
 
-  const vista = estado.tipo === "ABERTA" ? estado.vista : null;
+  const aberta = estado.tipo === "ABERTA" ? estado.vista : null;
+  const opcoes = aberta?.opcoes?.length ? aberta.opcoes : null;
+  const opcao = opcoes ? opcaoEmFoco(opcoes, marcada) : null;
+  /** O que será contratado: a opção em foco ou, com um pacote só, a própria proposta. */
+  const vista: Vista | null = opcao ?? aberta;
   const doc = documentoDe(documento);
   const pj = doc?.tipo === "CNPJ";
 
@@ -348,6 +362,13 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
     });
   }
 
+  /** Outra opção = outro pacote: cardápio e chave do envio recomeçam; os dados da família e da festa ficam. */
+  function marcarOpcao(versaoId: string) {
+    if (enviando.current || versaoId === opcao?.versaoId) return;
+    setMarcada(versaoId);
+    setBuffetAgora(false); setEscolhas({}); setChaveIntencao(null); setErro("");
+  }
+
   function alternarEscolha(c: Categoria, chave: string) {
     setChaveIntencao(null);
     setEscolhas((atual) => {
@@ -381,6 +402,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
         const corpo = await resposta.json() as { protocolo: string };
         if (!daVez(g)) return;
         setProtocolo(corpo.protocolo);
+        setEnviada(opcao ? { nome: opcao.nome, valorContratoCentavos: opcao.composicao.valorContratoCentavos } : null);
         // r3: outro link aberto durante o envio: mostra o protocolo de A e oferece abrir o outro (a credencial dele fica).
         const espera = trocaEmEspera.current;
         trocaEmEspera.current = null;
@@ -415,6 +437,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
           <div className={styles.icone} aria-hidden>✓</div>
           <p className={styles.sobretitulo}>Pedido recebido</p>
           <h1 className={styles.titulo}>Agora o buffet confere os últimos detalhes.</h1>
+          {enviada ? <p className={styles.texto} data-opcao-escolhida="">Você escolheu <strong>{enviada.nome}</strong>, por <strong>{moeda(enviada.valorContratoCentavos)}</strong>.</p> : null}
           <p className={styles.protocolo}>Protocolo <strong>{protocolo}</strong></p>
           <p className={styles.texto}>
             Recebemos a sua confirmação. O buffet vai conferir a agenda e preparar o contrato com as condições desta proposta.
@@ -439,15 +462,16 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   if (estado.tipo === "INDISPONIVEL") return <Moldura><Aviso titulo="Link indisponível" texto={estado.mensagem} /></Moldura>;
   if (estado.tipo === "EXPIRADA") return <Moldura><Aviso titulo="Proposta vencida" texto="O prazo desta proposta terminou. Fale com o buffet para receber uma nova." /></Moldura>;
   if (estado.tipo === "CONCLUIDA") {
-    return <Moldura><Aviso titulo="Proposta já concluída" texto={`Esta proposta já foi concluída${estado.protocolo ? ` (protocolo ${estado.protocolo})` : ""}. O buffet vai entrar em contato com os próximos passos.`} /></Moldura>;
+    return <Moldura><Aviso titulo="Proposta já concluída" texto={`Esta proposta já foi concluída${estado.opcao ? `: ${estado.opcao.nome}, por ${moeda(estado.opcao.valorContratoCentavos)}` : ""}${estado.protocolo ? ` (protocolo ${estado.protocolo})` : ""}. O buffet vai entrar em contato com os próximos passos.`} /></Moldura>;
   }
-  const v = estado.vista;
+  const v = vista ?? estado.vista;
+  const escolhendo = opcoes !== null && etapa === "PROPOSTA";
   const podeIdentificar = identidade.status === "NOVO" || identidade.status === "VERIFICADO";
   const dadosOk = cadastroCompleto(cadastro) && !decisaoPendente;
   const aniversarianteOk = Boolean(aniversarianteId) || aniversarianteNome.trim().length > 0;
 
   return (
-    <Moldura>
+    <Moldura larga={escolhendo}>
       {aviso ? <p className={styles.alerta} role="status">{aviso}</p> : null}
       <ol className={styles.passos} aria-label="Etapas">
         {(["PROPOSTA", "IDENTIFICACAO", "ESCOLHAS", "CONFERIR"] as const).map((e, i) => (
@@ -455,12 +479,16 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
         ))}
       </ol>
 
-      {etapa === "PROPOSTA" ? (
+      {escolhendo && opcao ? (
+        <EscolhaDaOpcao opcoes={opcoes} escolhida={opcao} marcar={marcarOpcao} continuar={() => { setAviso(""); setEtapa("IDENTIFICACAO"); }} />
+      ) : null}
+
+      {etapa === "PROPOSTA" && !opcoes ? (
         <section className={styles.cartao}>
           <p className={styles.sobretitulo}>Proposta da sua festa</p>
           <h1 className={styles.titulo}>{v.pacote.nome}</h1>
           <Resumo v={v} />
-          <p className={styles.miudo}>Válida até {new Date(v.validaAte).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}.</p>
+          <p className={styles.miudo}>Válida até {validade(v)}.</p>
           <button type="button" className={styles.primario} onClick={() => { setAviso(""); setEtapa("IDENTIFICACAO"); }}>Conferi, quero continuar</button>
         </section>
       ) : null}
@@ -590,6 +618,12 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
       {etapa === "CONFERIR" ? (
         <section className={styles.cartao}>
           <h2 className={styles.subtitulo}>Confira e envie</h2>
+          {opcao ? (
+            <>
+              <p className={styles.sobretitulo}>Opção escolhida</p>
+              <h1 className={styles.titulo}>{opcao.nome}</h1>
+            </>
+          ) : null}
           <Resumo v={v} />
           <dl className={styles.lista}>
             <div><dt>Contratante</dt><dd>{cadastro.nomeCompleto}</dd></div>
@@ -599,6 +633,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
             {tema ? <div><dt>Tema</dt><dd>{tema}</dd></div> : null}
             <div><dt>Cardápio</dt><dd>{buffetAgora ? "Escolhido agora" : "Escolher depois"}</dd></div>
           </dl>
+          {opcao ? <button type="button" className={styles.secundario} disabled={ocupado} onClick={() => setEtapa("PROPOSTA")}>Trocar de opção</button> : null}
           <div className={styles.acoes}>
             <button type="button" className={styles.secundario} disabled={ocupado} onClick={() => setEtapa("ESCOLHAS")}>Voltar</button>
             <button type="button" className={styles.primario} disabled={ocupado} onClick={concluir}>{ocupado ? "Enviando…" : "Enviar pedido"}</button>
@@ -638,8 +673,78 @@ function EtapaCodigo({ envio, codigo, ocupado, definirCodigo, confirmar, reenvia
   );
 }
 
-function Moldura({ children }: { children: React.ReactNode }) {
-  return <main className={styles.pagina}><div className={styles.coluna}>{children}</div></main>;
+function Moldura({ children, larga = false }: { children: React.ReactNode; larga?: boolean }) {
+  return <main className={`${styles.pagina}${larga ? ` ${styles.larga}` : ""}`}><div className={styles.coluna}>{children}</div></main>;
+}
+
+/** Orçamento com 2 ou 3 opções: o que é igual em todas, um cartão por opção, a comparação e a barra com a escolha. */
+function EscolhaDaOpcao({ opcoes, escolhida, marcar, continuar }: {
+  opcoes: VistaOpcao[]; escolhida: VistaOpcao; marcar: (versaoId: string) => void; continuar: () => void;
+}) {
+  const { comuns, aMais, linhas } = compararOpcoes(opcoes);
+  const mesmoFim = opcoes.every((o) => o.fim === opcoes[0].fim);
+  const v = escolhida;
+  return (
+    <>
+      <section className={styles.cartao}>
+        <p className={styles.sobretitulo}>Proposta da sua festa</p>
+        <h1 className={styles.titulo}>Escolha a opção que combina com a sua festa</h1>
+        <dl className={styles.lista}>
+          <div><dt>Data</dt><dd>{dataLonga(v.data)}</dd></div>
+          <div><dt>Horário</dt><dd>{mesmoFim ? `${hora(v.inicio)} às ${hora(v.fim)}` : `Começa às ${hora(v.inicio)}`}{v.periodoNome ? ` · ${v.periodoNome}` : ""}</dd></div>
+          {v.unidade ? <div><dt>Unidade</dt><dd>{v.unidade.nome}</dd></div> : null}
+          {v.salao ? <div><dt>Salão</dt><dd>{v.salao.nome}</dd></div> : null}
+          <div><dt>Convidados</dt><dd>{textoConvidados(v)}</dd></div>
+          <div><dt>Pagamento</dt><dd>{rotuloForma(v.pagamento.forma)}{v.pagamento.descontoPercentual > 0 ? `, ${v.pagamento.descontoPercentual}% de desconto já aplicado` : ""}</dd></div>
+        </dl>
+        <p className={styles.miudo}>Válida até {validade(v)}.</p>
+      </section>
+      <fieldset className={styles.escolhas} aria-label="Opções da proposta" style={{ "--n": opcoes.length } as React.CSSProperties}>
+        {opcoes.map((o, i) => (
+          <label key={o.versaoId} className={styles.cartaoOpcao} data-opcao={i}>
+            <span className={styles.cabecaOpcao}>
+              <input type="radio" name="opcao" value={i} checked={o.versaoId === escolhida.versaoId} onChange={() => marcar(o.versaoId)} />
+              <span className={styles.nomeOpcao}>{o.nome}</span>
+              {o.recomendada ? <span className={styles.selo}>Recomendada</span> : null}
+            </span>
+            <span className={styles.preco}>{moeda(o.composicao.valorContratoCentavos)}</span>
+            <span className={styles.miudo}>
+              {[
+                `${o.pacote.nome}: ${moeda(o.composicao.pacoteCentavos)}${o.cobranca.modo === "POR_CONVIDADO" ? ` (${moeda(o.cobranca.centavos)} por convidado)` : ""}`,
+                ...o.adicionais.map((a) => `${a.nome}${a.quantidade > 1 ? ` × ${a.quantidade}` : ""}: ${moeda(a.valorTotalCentavos)}`),
+                ...(o.composicao.descontoCentavos > 0 ? [`Desconto (${rotuloForma(o.pagamento.forma)}): − ${moeda(o.composicao.descontoCentavos)}`] : []),
+                ...(textoParcelas(o) ? [`Pagamento: ${textoParcelas(o)}`] : []),
+                ...(mesmoFim ? [] : [`Horário: ${hora(o.inicio)} às ${hora(o.fim)}`]),
+              ].map((linha) => <span key={linha} className={styles.linhaOpcao}>{linha}</span>)}
+            </span>
+            <span className={styles.aMais}>{aMais[i].length ? <><b>A mais nesta opção:</b> {aMais[i].join(", ")}.</> : "O que está em todas as opções."}</span>
+          </label>
+        ))}
+      </fieldset>
+      {comuns.length ? <section className={styles.cartao}><h2 className={styles.subtitulo}>Incluído em todas</h2><p className={styles.miudo}>{comuns.join(", ")}.</p></section> : null}
+      {linhas.length ? (
+        <details className={styles.cartao}>
+          <summary className={styles.resumoComparar}>Comparar item por item</summary>
+          <table className={styles.comparacao}>
+            <thead><tr><th scope="col">Item</th>{opcoes.map((o) => <th key={o.versaoId} scope="col" className={o.versaoId === escolhida.versaoId ? styles.colunaMarcada : undefined}>{o.nome}</th>)}</tr></thead>
+            <tbody>
+              {linhas.map((l) => (
+                <tr key={l.item}><th scope="row">{l.item}</th>
+                  {l.celulas.map((celula, i) => <td key={opcoes[i].versaoId} className={`${celula === "Não" ? styles.nao : styles.sim}${opcoes[i].versaoId === escolhida.versaoId ? ` ${styles.colunaMarcada}` : ""}`}>{celula}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ) : null}
+      <div className={styles.barra}>
+        <div>
+          <p className={styles.miudo} aria-live="polite">Sua escolha: <strong className={styles.escolhaAtual}>{escolhida.nome}, {moeda(escolhida.composicao.valorContratoCentavos)}</strong></p>
+          <button type="button" className={styles.primario} onClick={continuar}>Continuar com {escolhida.nome}</button>
+        </div>
+      </div>
+    </>
+  );
 }
 
 function Aviso({ titulo, texto }: { titulo: string; texto: string }) {
@@ -650,8 +755,14 @@ function Campo({ rotulo, valor, definir, tipo = "text" }: { rotulo: string; valo
   return <label className={styles.campo}>{rotulo}<input type={tipo} value={valor} onChange={(e) => definir(e.target.value)} /></label>;
 }
 
-function Resumo({ v }: { v: Vista }) {
+const validade = (v: Vista) => new Date(v.validaAte).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+const textoConvidados = (v: Vista) => `${v.convidados.reais}${v.convidados.faturados !== v.convidados.reais ? ` (${v.convidados.faturados} cobrados)` : ""}`;
+function textoParcelas(v: Vista) {
   const pix = v.pagamento.condicaoPix;
+  return pix?.quantidadeParcelas ? `entrada ${moeda(pix.entradaCentavos ?? 0)} + ${pix.quantidadeParcelas}× ${moeda(pix.parcelaCentavos ?? 0)}` : "";
+}
+
+function Resumo({ v }: { v: Vista }) {
   return (
     <>
       <dl className={styles.lista}>
@@ -659,12 +770,12 @@ function Resumo({ v }: { v: Vista }) {
         <div><dt>Horário</dt><dd>{hora(v.inicio)} às {hora(v.fim)}{v.periodoNome ? ` · ${v.periodoNome}` : ""}</dd></div>
         {v.unidade ? <div><dt>Unidade</dt><dd>{v.unidade.nome}</dd></div> : null}
         {v.salao ? <div><dt>Salão</dt><dd>{v.salao.nome}</dd></div> : null}
-        <div><dt>Convidados</dt><dd>{v.convidados.reais}{v.convidados.faturados !== v.convidados.reais ? ` (${v.convidados.faturados} cobrados)` : ""}</dd></div>
+        <div><dt>Convidados</dt><dd>{textoConvidados(v)}</dd></div>
         <div><dt>Pacote</dt><dd>{v.cobranca.modo === "POR_CONVIDADO" ? `${moeda(v.cobranca.centavos)} por convidado` : "Valor fechado"} · {moeda(v.composicao.pacoteCentavos)}</dd></div>
         {v.adicionais.map((a) => <div key={a.nome}><dt>{a.nome}{a.quantidade > 1 ? ` × ${a.quantidade}` : ""}</dt><dd>{moeda(a.valorTotalCentavos)}</dd></div>)}
         {v.composicao.descontoCentavos > 0 ? <div><dt>Desconto ({rotuloForma(v.pagamento.forma)}, {v.composicao.descontoPercentual}%)</dt><dd>− {moeda(v.composicao.descontoCentavos)}</dd></div> : null}
         <div className={styles.total}><dt>Total</dt><dd>{moeda(v.composicao.valorContratoCentavos)}</dd></div>
-        <div><dt>Pagamento</dt><dd>{rotuloForma(v.pagamento.forma)}{pix?.quantidadeParcelas ? ` · entrada ${moeda(pix.entradaCentavos ?? 0)} + ${pix.quantidadeParcelas}× ${moeda(pix.parcelaCentavos ?? 0)}` : ""}</dd></div>
+        <div><dt>Pagamento</dt><dd>{rotuloForma(v.pagamento.forma)}{textoParcelas(v) ? ` · ${textoParcelas(v)}` : ""}</dd></div>
       </dl>
       {v.pacoteComposicao.inclusos.length + v.pacoteComposicao.itensEspecificos.length > 0 ? (
         <p className={styles.miudo}>Inclui: {[...v.pacoteComposicao.inclusos, ...v.pacoteComposicao.itensEspecificos].map((i) => i.nome).join(", ")}.</p>
