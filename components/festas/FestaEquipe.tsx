@@ -1015,7 +1015,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {principal && <div className={styles.actions}>{principal}</div>}
       {ativa && v.titular && !v.revisar && <p className={[styles.muted, styles.quebra].join(' ')}>{MSG_AVISO_SEM_REGISTRO} {textoAviso}</p>}
       {semCopiar === `aviso:${v.id}` && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
-      {!modoB2 && aviso && avisoVaga === v.id && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{avisoComRecarga}</p>}
+      {!modoB2 && aviso && avisoVaga === v.id && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} data-aviso="">{avisoComRecarga}</p>}
       {vagaDoEditor === v.id && !naLinha && editor}
       {convite && link && <div className={styles.success} ref={modoB2 ? undefined : mensagemRef}>
         <p><strong>Mensagem pronta</strong> (o sistema não envia; repetir não muda o convite nem o prazo):</p>
@@ -1144,7 +1144,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {recolhida && <p>{l.pessoas.filter(p => p.situacao === 'ok').map(p => p.nome).join(', ')}{naEspera ? ` · ${naEspera} na lista de espera` : ''}</p>}
         <button type="button" aria-expanded={!recolhida} aria-label={`${recolhida ? 'Ver detalhes' : 'Recolher'}: ${l.funcao}`} onClick={() => setVerFuncao(m => ({ ...m, [l.chave]: recolhida }))}>{recolhida ? 'Ver detalhes' : 'Recolher'}</button></div>}
       {l.avisoDaRegra && <p className={styles.muted} role="note">{l.avisoDaRegra}</p>}
-      {aviso && avisoVaga && ids.has(avisoVaga) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{avisoComRecarga}</p>}
+      {aviso && avisoVaga && ids.has(avisoVaga) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} data-aviso="">{avisoComRecarga}</p>}
       <div hidden={recolhida}>
       <ul className={styles.pessoas} aria-label={`Pessoas de ${l.funcao}`}>
         {l.pessoas.map(p => {
@@ -1243,6 +1243,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   return <section aria-labelledby="equipe-titulo">
     <section className={styles.card}>
       <h2 id="equipe-titulo">Equipe da festa</h2>
+      {/* O leitor de tela só é avisado quando o texto entra numa área que já existia: esta fica sempre montada, vazia sem aviso.
+          O aviso verde, que nasce onde a pessoa clicou, é só para a vista (sem role), para não ser lido duas vezes. */}
+      <p role="status" className={styles.soLeitor} data-anuncio="">{aviso ? avisoComRecarga : null}</p>
       <p>Horário da festa: {diaBr(dados.horarioFesta.data)} {dados.horarioFesta.inicio ? `${dados.horarioFesta.inicio} – ${dados.horarioFesta.fim ?? '?'}` : '(horário não informado)'}</p>
       {!dados.horarioInformado && <p className={styles.muted}>{MSG_HORARIO_NAO_INFORMADO}</p>}
       {dados.cancelada && <p className={styles.warning}>Contratação cancelada: a equipe fica só para consulta.</p>}
@@ -1258,7 +1261,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {operar && !modoB2 && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Nova vaga</button></div>}
     </section>
     {criarSugestao}
-    {aviso && !(modoB2 ? avisoNaLinha : avisoNoCartao) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{avisoComRecarga}</p>}
+    {aviso && !(modoB2 ? avisoNaLinha : avisoNoCartao) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} data-aviso="">{avisoComRecarga}</p>}
     {!form && alertas}
 
     {form && !vagaDoEditor && (form.tipo !== 'lote' || !linhas.some(x => x.chave === form.chave)) && editor}
