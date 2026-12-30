@@ -462,7 +462,7 @@ test('usabilidade (item 5): o aviso verde de um comando da vaga nasce no cartão
     const m = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES })]);
     await pronto(m);
     const a = await clicar(m, 'Remover Ana Souza');
-    const avisos = elementos(a).filter(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.');
+    const avisos = elementos(a).filter(e => e.type === 'p' && 'data-aviso' in e.props && texto(e) === 'Reserva removida.');
     assert.equal(avisos.length, 1, 'um aviso só');
     const cartao = elementos(a).find(e => e.type === 'article' && e.props['aria-label'] === 'Vaga Monitor')!;
     assert.ok(elementos(cartao).includes(avisos[0]), 'dentro do cartão da vaga, perto de onde a pessoa clicou');
@@ -480,7 +480,7 @@ test('usabilidade (item 5): o aviso verde de um comando da vaga nasce no cartão
     await clicar(m, 'Nova vaga');
     const a = await salvar(m);
     assert.equal(m.posts[0].corpo.acao, 'criar_vaga');
-    const aviso = elementos(a).find(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Vaga criada.'); assert.ok(aviso);
+    const aviso = elementos(a).find(e => e.type === 'p' && 'data-aviso' in e.props && texto(e) === 'Vaga criada.'); assert.ok(aviso); assert.equal(aviso.props.role, undefined, 'quem fala é a área fixa');
     assert.equal(elementos(a).filter(e => e.type === 'article').some(x => elementos(x).includes(aviso)), false, 'sem vaga: aviso no topo');
     const b = blocoFalso();
     (aviso.props.ref as { current: unknown }).current = b.el; m.t.efeitos();
@@ -496,7 +496,7 @@ test('P3 (g) de 28/12: depois de um comando, o aviso verde diz "Atualizando a eq
     await pronto(m);
     lenta = true;
     let a = await clicar(m, 'Remover Ana Souza');
-    const aviso = () => elementos(a).find(e => e.type === 'p' && e.props.role === 'status' && texto(e).startsWith('Reserva removida.'))!;
+    const aviso = () => elementos(a).find(e => e.type === 'p' && 'data-aviso' in e.props && texto(e).startsWith('Reserva removida.'))!;
     assert.equal(texto(aviso()), 'Reserva removida. Atualizando a equipe…', 'enquanto a equipe relê');
     const resumo = () => elementos(a).find(e => e.props['aria-label'] === 'Resumo da equipe');
     assert.ok(resumo()); assert.equal(resumo()!.props['aria-busy'], true);
@@ -508,6 +508,25 @@ test('P3 (g) de 28/12: depois de um comando, o aviso verde diz "Atualizando a eq
   });
 });
 
+test('leitor de tela (30/12): a área do aviso existe vazia antes do comando, recebe o texto e é a única que fala', async () => {
+  await comJanela(async () => {
+    let solta: () => void = () => undefined; const espera = new Promise<void>(r => { solta = r; });
+    const m = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES }), async () => { await espera; return ok({ vagaId: VAGA, reservaId: RES })(); }]);
+    let a: unknown = await pronto(m);
+    const anuncio = () => { const xs = elementos(a).filter(e => 'data-anuncio' in e.props); assert.equal(xs.length, 1, 'uma área só, sempre montada'); assert.equal(xs[0].props.role, 'status'); return texto(xs[0]); };
+    assert.equal(anuncio(), '', 'montada e vazia antes de qualquer comando');
+    a = await clicar(m, 'Remover Ana Souza');
+    assert.equal(anuncio(), 'Reserva removida.');
+    const comTexto = elementos(a).filter(e => e.props.role === 'status' && texto(e) === 'Reserva removida.');
+    assert.equal(comTexto.length, 1, 'o aviso verde não tem role: o texto é anunciado uma vez só');
+    // O mesmo aviso de novo: a área esvazia enquanto o comando vai, e o texto entra outra vez.
+    const b = botao(a, 'Remover Ana Souza'); assert.ok(b); (b.props.onClick as () => void)();
+    a = m.render(); assert.equal(anuncio(), '', 'vazia durante o envio');
+    solta(); for (let i = 0; i < 8; i++) await tique();
+    a = m.render(); assert.equal(anuncio(), 'Reserva removida.');
+  });
+});
+
 test('releitura que falha depois de um comando certo: o aviso verde fica, o erro diz que não recarregou e "Recarregar a equipe" lê de novo', async () => {
   await comJanela(async () => {
     let falhar = false;
@@ -516,7 +535,7 @@ test('releitura que falha depois de um comando certo: o aviso verde fica, o erro
     await pronto(m);
     falhar = true;
     let a = await clicar(m, 'Remover Ana Souza');
-    assert.ok(elementos(a).some(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.'), 'o comando deu certo e o aviso fica, sem "Atualizando"');
+    assert.ok(elementos(a).some(e => e.type === 'p' && 'data-aviso' in e.props && texto(e) === 'Reserva removida.'), 'o comando deu certo e o aviso fica, sem "Atualizando"');
     const alerta = elementos(a).find(e => e.props.role === 'alert');
     assert.ok(alerta); assert.match(texto(alerta), /O comando foi salvo, mas não foi possível recarregar a equipe/);
     assert.ok(botao(alerta, 'Recarregar a equipe'), 'a saída fica à mão, dentro do alerta');
@@ -524,7 +543,7 @@ test('releitura que falha depois de um comando certo: o aviso verde fica, o erro
     const alerta2 = elementos(a).find(e => e.props.role === 'alert');
     assert.ok(alerta2 && botao(alerta2, 'Recarregar a equipe'), 'falhou de novo: erro e botão continuam');
     assert.match(texto(alerta2!), /Não foi possível recarregar a equipe agora/);
-    assert.ok(elementos(a).some(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.'), 'e o aviso que confirma o salvo também');
+    assert.ok(elementos(a).some(e => e.type === 'p' && 'data-aviso' in e.props && texto(e) === 'Reserva removida.'), 'e o aviso que confirma o salvo também');
     falhar = false;
     a = await clicar(m, 'Recarregar a equipe');
     assert.equal(elementos(a).some(e => e.props.role === 'alert'), false, 'recarregou: o erro some');
@@ -537,7 +556,7 @@ test('releitura que falha depois de um comando certo: o aviso verde fica, o erro
     await pronto(m2);
     let a = await clicar(m2, 'Remover Ana Souza');
     assert.ok(elementos(a).some(e => e.props.role === 'alert'));
-    const avisoP = elementos(a).find(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.')!;
+    const avisoP = elementos(a).find(e => e.type === 'p' && 'data-aviso' in e.props && texto(e) === 'Reserva removida.')!;
     const b = blocoFalso();
     (avisoP.props.ref as { current: unknown }).current = b.el;
     a = await clicar(m2, 'Convidar Ana Souza');
@@ -1067,7 +1086,7 @@ test('tela A (item 2): quem não é da Gestão não manda valor nem aprova: cria
     await salvar(m); a = await assentar(m);
     assert.deepEqual(acoes(m), ['adicionar_reserva'], 'nenhum comando de aprovar nem de convidar');
     assert.equal(editorDe(a), undefined);
-    const avisos = elementos(a).filter(e => e.props.role === 'status' && texto(e) === 'Bia Lima entrou na lista de reservas. A Gestão precisa aprovar o valor antes do convite.');
+    const avisos = elementos(a).filter(e => 'data-aviso' in e.props && texto(e) === 'Bia Lima entrou na lista de reservas. A Gestão precisa aprovar o valor antes do convite.');
     assert.equal(avisos.length, 1);
     assert.ok(elementos(elementos(a).find(e => e.type === 'article')).includes(avisos[0]), 'no cartão da vaga');
     assert.doesNotMatch(texto(a), /Mensagem pronta/);
