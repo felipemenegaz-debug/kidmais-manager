@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { gradesIguais, MAXIMO_FAIXAS, normalizarValorInformado, trechosQuePerdemPreco, validarGrades, type GradePreco } from "./modelo-preco.ts";
 import { classificar } from "./pacote-precos.ts";
-import { blocosDaTela, centavosDigitados, erroDasGrades, gradesDaTela, gradesMudaram, gradesParaTela, precoAnterior, precoInvalido, reajustarGrades, valorDoReajuste } from "./precos-faixa-tela.ts";
+import { blocosDaTela, centavosDigitados, erroDasGrades, gradesDaTela, gradesMudaram, gradesParaTela, precoAnterior, precoInvalido, preencherFaixas, reajustarGrades, sugestaoPorFaixa, valorDoReajuste } from "./precos-faixa-tela.ts";
 
 const faixas = (base: number) => [
   { convidadosMin: 50, convidadosMax: 50, valor: base.toFixed(2) },
@@ -126,4 +126,22 @@ test("a tela do pacote usa a tabela editável e a importação avisa que troca o
   assert.match(pacotes, /!grades && !faixasEditaveis && gradesLeitura/);
   assert.match(readFileSync("components/admin/ImportacaoTabelaPrecos.tsx", "utf8"), /data-aviso-troca-precos/);
   assert.match(readFileSync("app/api/admin/configuracoes/pacotes/route.ts", "utf8"), /grades \? \{ grades, anteriores: gradesAnteriores \?\? \[\] \} : pontos/);
+});
+
+test("preencher automaticamente: só vazios, ou a coluna toda; ordem pelos convidados; texto ilegível fica", () => {
+  const grade = (...valores: string[]) => [{ categoria: "GERAL" as const, faixas: valores.map((valor, i) => ({ min: String(50 + i * 10), max: String(59 + i * 10), valor })) }];
+  const conta = (g: ReturnType<typeof grade>, somar: number, todos = false) => preencherFaixas(g, { horario: "GERAL", somar, todos })![0].faixas.map((f) => f.valor);
+  assert.deepEqual(conta(grade("1000", "", "abc", "", "3000", ""), 10_000), ["1000", "1.100,00", "abc", "1.300,00", "3000", "3.100,00"]);
+  assert.deepEqual(conta(grade("1000", "", "abc", "5"), 10_000, true), ["1000", "1.100,00", "1.200,00", "1.300,00"]);
+  assert.deepEqual(conta(grade("", "2000", ""), 10_000, true), ["", "2000", ""], "sem o primeiro preço nada muda");
+  assert.deepEqual(conta(grade("", "2000", ""), 10_000), ["", "2000", "2.100,00"]);
+  const trocada = grade("", "1000");
+  trocada[0].faixas.reverse();
+  trocada[0].faixas[0].min = "40";
+  assert.deepEqual(conta(trocada, 10_000), ["1000", "1.100,00"], "a faixa vazia vem depois da de 40");
+  assert.equal(preencherFaixas(grade("9.999.999.999,00", ""), { horario: "GERAL", somar: 10_000, todos: false }), null);
+  assert.deepEqual(preencherFaixas(grade("1000", ""), { horario: "NOBRE", somar: 10_000, todos: true }), grade("1000", ""));
+  assert.equal(sugestaoPorFaixa(grade("1000", "", "1200")[0].faixas), 10_000);
+  assert.equal(sugestaoPorFaixa(grade("1000", "900")[0].faixas), null);
+  assert.equal(sugestaoPorFaixa(grade("1000", "")[0].faixas), null);
 });
