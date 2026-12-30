@@ -444,7 +444,7 @@ const ESTADO_POSTGRES = {
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
   // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "187"] },
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "187", "188"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -524,7 +524,10 @@ const ESTADO_POSTGRES = {
   "lib/pagamentos/pix/parcela/migration-166.postgres.test.ts": { descartavel: "165" },
   "lib/pagamentos/pix/parcela/baixa-pix.postgres.test.ts": { descartavel: "166" },
   // Lembretes, fatia 1a (29/12/2026, LOCAL): lista de 30 dias, só leitura, sobre o Pix do Asaas da 166; roda também no modelo mais novo.
-  "lib/lembretes/lista.postgres.test.ts": { descartavel: "185", tambem: ["166"] },
+  "lib/lembretes/lista.postgres.test.ts": { descartavel: "185", tambem: ["166", "188"] },
+  // Fatia 1b (30/12): ciclo da 188 sobre a 187; pausar, voltar e liberar rodam na 188 e, na 187 (sem ela), provam a lista de antes e o 503.
+  "lib/lembretes/migration-188.postgres.test.ts": { descartavel: "187" },
+  "lib/lembretes/pausas.postgres.test.ts": { descartavel: "188", tambem: ["187"] },
   // 176 (prazo de quitação do Pix parcelado, LOCAL 22/12/2026): ciclo da migration sobre a 177 (a antecessora); o comportamento roda na 176 e,
   // na 177 (sem ela), prova que tudo segue com o limite no dia da festa.
   "lib/pagamentos/pix/migration-176.postgres.test.ts": { descartavel: "177" },
@@ -602,7 +605,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "187"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "187", "188"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

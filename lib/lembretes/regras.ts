@@ -19,7 +19,14 @@ export type TipoLembrete = "PARCELA_ANTES" | "PARCELA_NO_DIA" | "FESTA" | "FESTA
 export type Motivo =
   | "CONTRATO_CANCELADO" | "FESTA_REMOVIDA" | "CONTRATO_SEM_ASSINATURA"
   | "PIX_PRONTO" | "PIX_CONFERIR" | "PIX_CONFERIDO_SEM_BAIXA" | "PIX_SEM_RESPOSTA" | "PIX_DESCONECTADO" | "FAMILIA_AVISOU"
-  | "PEDIU_PARA_PARAR" | "CLIENTE_INATIVO" | "SEM_TELEFONE" | "FESTA_INCOMPLETA" | "LIMITE_DE_MENSAGENS";
+  | "PEDIU_PARA_PARAR" | "CLIENTE_INATIVO" | "SEM_TELEFONE" | "FESTA_INCOMPLETA" | "LIMITE_DE_MENSAGENS"
+  | "PAUSADO_FAMILIA" | "PAUSADO_MENSAGEM";
+export const ehPausa = (m: Motivo | null): m is "PAUSADO_FAMILIA" | "PAUSADO_MENSAGEM" => m === "PAUSADO_FAMILIA" || m === "PAUSADO_MENSAGEM";
+
+/** "Não enviar" (fatia 1b): famílias inteiras e mensagens avulsas, estas pela chave de cada parcela ou festa (chaveDaMensagem). */
+export type Pausas = { familias: ReadonlySet<string>; mensagens: ReadonlySet<string> };
+/** O vencimento ou a data da festa faz parte da chave: se mudar, é outra mensagem e a pausa antiga não vale para ela. */
+export const chaveDaMensagem = (tipo: TipoLembrete, alvo: string, referencia: string) => `${tipo}:${alvo}:${referencia}`;
 
 /** Quem recebe. `bloqueio` vem do cadastro e vale para todas as mensagens da família. */
 export type Familia = { clienteId: string; nome: string; telefone: string | null; bloqueio: Motivo | null };
@@ -63,13 +70,14 @@ function proximoDiaUtil(dia: string) {
 }
 
 /** `validade`: último dia em que a mensagem ainda serve. */
-type Candidato = Lembrete & { validade: string; prioridade: number };
+type Candidato = Lembrete & { validade: string; prioridade: number; pausa: Motivo | null };
 const PRIORIDADE: Record<TipoLembrete, number> = { PARCELA_NO_DIA: 1, FESTA: 2, FESTA_SEGUNDA: 2, PARCELA_ANTES: 3 };
 
 function candidato(tipo: TipoLembrete, alvo: string, referencia: string, ideal: string, validade: string, familia: Familia,
-  resto: Pick<Lembrete, "parcelas" | "vencimento" | "festa" | "motivo">): Candidato {
+  resto: Pick<Lembrete, "parcelas" | "vencimento" | "festa" | "motivo">, pausas: Pausas): Candidato {
   const envio = anteciparDiaUtil(ideal);
-  return { chave: `${tipo}:${alvo}:${referencia}`, tipo, envio, previsto: envio === ideal ? null : ideal, temPrimeiro: false,
+  const chave = chaveDaMensagem(tipo, alvo, referencia);
+  return { chave, pausa: pausas.familias.has(familia.clienteId) ? "PAUSADO_FAMILIA" : pausas.mensagens.has(chave) ? "PAUSADO_MENSAGEM" : null, tipo, envio, previsto: envio === ideal ? null : ideal, temPrimeiro: false,
     // Antecipada pelo fim de semana só serve na própria sexta: passar para segunda seria adiar.
     validade: envio === ideal ? validade : envio, prioridade: PRIORIDADE[tipo],
     clienteId: familia.clienteId, familia: familia.nome, telefone: familia.telefone, ...resto };
@@ -77,14 +85,14 @@ function candidato(tipo: TipoLembrete, alvo: string, referencia: string, ideal: 
 
 /**
  * Parcelas livres da mesma família, com o mesmo vencimento e o mesmo aviso, viram uma mensagem com a soma. Parcela impedida
- * fica sozinha: o Pix de uma não segura o lembrete da outra.
+ * fica sozinha: o Pix de uma não segura o lembrete da outra. Pausada só se junta com pausada.
  */
 function juntar(lista: Candidato[]): Candidato[] {
   const grupos = new Map<string, Candidato>();
   const saida: Candidato[] = [];
   for (const c of lista) {
     if (c.motivo || !c.vencimento) { saida.push(c); continue; }
-    const k = `${c.tipo}|${c.clienteId}|${c.vencimento}`;
+    const k = `${c.tipo}|${c.clienteId}|${c.vencimento}|${c.pausa ?? ""}`;
     const g = grupos.get(k);
     if (g) g.parcelas.push(...c.parcelas);
     else { grupos.set(k, c); saida.push(c); }
@@ -127,26 +135,31 @@ function distribuir(livres: Candidato[], fim: string): Candidato[] {
   return saida;
 }
 
-/** Uma linha por parcela ou festa impedida (a primeira data), para a equipe não ver o mesmo problema duas vezes. */
+/**
+ * Uma linha por parcela ou festa impedida (a primeira data), para a equipe não ver o mesmo problema duas vezes. As pausadas
+ * aparecem todas: cada uma pode voltar sozinha.
+ */
 function umaPorAlvo(impedidas: Candidato[]): Candidato[] {
   const vistos = new Set<string>();
   return [...impedidas].sort(porData).filter((c) => {
-    const alvo = c.festa ? `F${c.festa.festaId}` : c.parcelas.map((p) => p.parcelaId).join("+");
+    const alvo = ehPausa(c.motivo) ? c.chave : c.festa ? `F${c.festa.festaId}` : c.parcelas.map((p) => p.parcelaId).join("+");
     if (vistos.has(alvo)) return false;
     vistos.add(alvo);
     return true;
   });
 }
 const porData = (a: Lembrete, b: Lembrete) => a.envio.localeCompare(b.envio) || a.familia.localeCompare(b.familia, "pt-BR") || a.chave.localeCompare(b.chave);
-const limpo = ({ validade: _v, prioridade: _p, ...l }: Candidato): Lembrete => { void _v; void _p; return l; };
+const limpo = ({ validade: _v, prioridade: _p, pausa: _s, ...l }: Candidato): Lembrete => { void _v; void _p; void _s; return l; };
 
 /**
  * `inicio`: primeiro dia que ainda serve (hoje, ou amanhã depois das 18h). Nada anterior a ele aparece: o passado não sai.
  * A distribuição, porém, parte da parcela ou festa mais antiga da entrada, sem corte móvel: com um corte que anda junto com o
  * dia, o mesmo cadastro daria um plano diferente a cada manhã e o limite de 7 dias não valeria.
+ * A pausa entra depois da distribuição: a mensagem pausada guarda o lugar dela, então pausar ou voltar não muda o dia das outras.
  */
-export function montarLista(entrada: { inicio: string; familias: readonly Familia[]; parcelas: readonly ParcelaAberta[]; festas: readonly FestaProxima[] }) {
+export function montarLista(entrada: { inicio: string; familias: readonly Familia[]; parcelas: readonly ParcelaAberta[]; festas: readonly FestaProxima[]; pausas?: Pausas }) {
   const { inicio } = entrada;
+  const pausas = entrada.pausas ?? { familias: new Set<string>(), mensagens: new Set<string>() };
   const fim = somarDias(inicio, HORIZONTE_DIAS - 1);
   const familias = new Map(entrada.familias.map((f) => [f.clienteId, f]));
   const motivoDe = (f: Familia, proprio: Motivo | null) => proprio ?? f.bloqueio ?? (f.telefone ? null : "SEM_TELEFONE");
@@ -156,9 +169,9 @@ export function montarLista(entrada: { inicio: string; familias: readonly Famili
     if (!f || (p.saldoCentavos <= 0 && p.bloqueio !== "CONTRATO_CANCELADO")) continue;
     const resto = () => ({ parcelas: [{ parcelaId: p.parcelaId, contratoId: p.contratoId, numero: p.numero, total: p.total, saldoCentavos: p.saldoCentavos, dataFesta: p.dataFesta }],
       vencimento: p.vencimento, festa: null, motivo: motivoDe(f, p.bloqueio) });
-    todos.push(candidato("PARCELA_ANTES", p.parcelaId, p.vencimento, somarDias(p.vencimento, -DIAS_PARCELA_ANTES), somarDias(p.vencimento, -1), f, resto()));
+    todos.push(candidato("PARCELA_ANTES", p.parcelaId, p.vencimento, somarDias(p.vencimento, -DIAS_PARCELA_ANTES), somarDias(p.vencimento, -1), f, resto(), pausas));
     // A do dia só serve no próprio dia do envio: adiada, chegaria depois do vencimento.
-    todos.push(candidato("PARCELA_NO_DIA", p.parcelaId, p.vencimento, p.vencimento, anteciparDiaUtil(p.vencimento), f, resto()));
+    todos.push(candidato("PARCELA_NO_DIA", p.parcelaId, p.vencimento, p.vencimento, anteciparDiaUtil(p.vencimento), f, resto(), pausas));
   }
   for (const e of entrada.festas) {
     const f = familias.get(e.clienteId);
@@ -168,12 +181,13 @@ export function montarLista(entrada: { inicio: string; familias: readonly Famili
       festa: { festaId: e.festaId, contratoId: e.contratoId, data: e.data, inicio: e.inicio, fim: e.fim, convidados: e.convidados } });
     const [primeira, segunda] = DIAS_FESTA.map((n) => somarDias(e.data, -n));
     // A primeira nunca escorrega até o dia da segunda: seriam dois pedidos iguais seguidos.
-    todos.push(candidato("FESTA", e.festaId, e.data, primeira, somarDias(anteciparDiaUtil(segunda), -1), f, resto()));
-    todos.push(candidato("FESTA_SEGUNDA", e.festaId, e.data, segunda, somarDias(e.data, -DIAS_FESTA_LIMITE), f, resto()));
+    todos.push(candidato("FESTA", e.festaId, e.data, primeira, somarDias(anteciparDiaUtil(segunda), -1), f, resto(), pausas));
+    todos.push(candidato("FESTA_SEGUNDA", e.festaId, e.data, segunda, somarDias(e.data, -DIAS_FESTA_LIMITE), f, resto(), pausas));
   }
   const candidatos = juntar(todos.filter((c) => c.envio <= fim));
   const naJanela = (c: Candidato) => c.envio >= inicio;
-  const distribuidas = distribuir(candidatos.filter((c) => !c.motivo), fim).filter(naJanela);
+  const distribuidas = distribuir(candidatos.filter((c) => !c.motivo), fim).filter(naJanela)
+    .map((c) => (c.pausa ? { ...c, motivo: c.pausa } : c));
   const primeiros = new Set(distribuidas.filter((c) => c.tipo === "FESTA" && !c.motivo).map((c) => c.festa!.festaId));
   return {
     inicio, fim,

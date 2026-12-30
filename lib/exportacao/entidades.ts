@@ -308,6 +308,9 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'festas/chegadas', tabela: 'festa_chegadas', grupo: 'Festas', descricao: 'Chegadas marcadas na porta, com as desfeitas.', onde: EMP, migracao: '187' },
     { arquivo: 'festas/porta_regra', tabela: 'festa_porta_regras', grupo: 'Festas', descricao: 'Quem não paga em cada festa (regra que valeu na porta).', onde: EMP, migracao: '187' },
     { arquivo: 'catalogo/porta_regra', tabela: 'porta_regras_empresa', grupo: 'Catálogo', descricao: 'Regra do buffet sobre quem não paga na contagem de convidados, uma linha por versão.', onde: EMP, migracao: '187' },
+    // Lembretes (188): só ids, datas e quem decidiu.
+    { arquivo: 'financeiro/lembretes_pausados', tabela: 'lembrete_pausas', grupo: 'Financeiro', descricao: 'Lembretes que a equipe pediu para não enviar, com os que voltaram.', onde: EMP, migracao: '188' },
+    { arquivo: 'financeiro/lembretes_liberados', tabela: 'lembrete_liberacoes', grupo: 'Financeiro', descricao: 'Parcelas liberadas para lembrete depois de conferir que o Pix não foi pago (não é recebimento).', onde: EMP, migracao: '188' },
     { arquivo: 'convites/eventos', tabela: 'convite_eventos', grupo: 'Convites', descricao: 'Eventos do convite.', onde: em(CONVITES, 'convite_id') },
     { arquivo: 'convites/artes', tabela: 'convite_artes', grupo: 'Convites', descricao: 'Artes do convite (imagem: tamanho e SHA-256).', onde: EMP },
     { arquivo: 'convites/geracoes', tabela: 'convite_geracoes', grupo: 'Convites', descricao: 'Gerações com IA (resultado: tamanho e SHA-256).', onde: EMP },

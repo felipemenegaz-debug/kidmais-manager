@@ -35,4 +35,6 @@ export const MOTIVOS: Record<Motivo, { titulo: string; acao: string; destino: "F
   SEM_TELEFONE: { titulo: "Sem WhatsApp no cadastro.", acao: "Complete o cadastro para a família entrar na lista.", destino: "CLIENTE" },
   FESTA_INCOMPLETA: { titulo: "Falta horário ou número de convidados na festa.", acao: "Complete no contrato.", destino: "CONTRATO" },
   LIMITE_DE_MENSAGENS: { titulo: "A família já tem mensagens demais nesses dias.", acao: "O limite é 1 por dia e 3 em 7 dias.", destino: null },
+  PAUSADO_FAMILIA: { titulo: "Pausado por você.", acao: "A família inteira está pausada.", destino: null },
+  PAUSADO_MENSAGEM: { titulo: "Pausado por você.", acao: "Só esta mensagem.", destino: null },
 };

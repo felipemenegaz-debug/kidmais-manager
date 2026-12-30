@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { somarDias } from "../financeiro/calculos.ts";
-import { anteciparDiaUtil, montarLista, type Familia, type FestaProxima, type ParcelaAberta } from "./regras.ts";
+import { anteciparDiaUtil, chaveDaMensagem, montarLista, type Familia, type FestaProxima, type ParcelaAberta } from "./regras.ts";
 import { MOTIVOS, textoDaMensagem } from "./textos.ts";
 
 /** Regras aprovadas em 29/12/2026. 2027-01-04 é segunda-feira; 10/01 é domingo. */
@@ -153,4 +153,32 @@ test("todo motivo tem texto e nenhum texto fala em chave Pix ou link", () => {
   for (const m of Object.values(MOTIVOS)) assert.ok(m.titulo && m.acao);
   const r = lista({ parcelas: [parcela("p1", "2027-01-14")] });
   assert.doesNotMatch(textoDaMensagem(r.livres[0], "Buffet X"), /http|chave|copia e cola/i);
+});
+
+test("pausar uma mensagem tira só ela, sem mudar o dia das outras; a família inteira tira todas", () => {
+  const e = { parcelas: [parcela("p1", "2027-01-14"), parcela("p2", "2027-01-14", { numero: 3 })], festas: [festa("f1", "2027-01-24")] };
+  const antes = lista(e);
+  const alvo = antes.livres.find((l) => l.tipo === "PARCELA_ANTES")!;
+  const mensagens = new Set(alvo.parcelas.map((p) => chaveDaMensagem("PARCELA_ANTES", p.parcelaId, "2027-01-14")));
+  const uma = lista({ ...e, pausas: { familias: new Set(), mensagens } });
+  assert.deepEqual(uma.livres.map((l) => [l.chave, l.envio]), antes.livres.filter((l) => l !== alvo).map((l) => [l.chave, l.envio]));
+  assert.deepEqual(uma.impedidas.map((l) => [l.chave, l.motivo, l.envio, l.parcelas.length]), [[alvo.chave, "PAUSADO_MENSAGEM", alvo.envio, 2]], "o grupo pausado continua junto");
+  const todas = lista({ ...e, familias: [familia(1)], pausas: { familias: new Set(["c1"]), mensagens } });
+  assert.deepEqual(todas.livres, []);
+  assert.deepEqual(todas.impedidas.map((l) => [l.chave, l.motivo]), antes.livres.map((l) => [l.chave, "PAUSADO_FAMILIA"]), "cada mensagem pausada aparece");
+});
+
+test("pausa vale para aquele vencimento e perde para um impedimento de verdade", () => {
+  const pausas = { familias: new Set<string>(), mensagens: new Set([chaveDaMensagem("PARCELA_NO_DIA", "p1", "2027-01-14")]) };
+  assert.deepEqual(resumo(lista({ parcelas: [parcela("p1", "2027-01-14")], pausas }).livres), ["PARCELA_ANTES 2027-01-11"]);
+  assert.deepEqual(resumo(lista({ parcelas: [parcela("p1", "2027-01-15")], pausas }).livres), ["PARCELA_ANTES 2027-01-12", "PARCELA_NO_DIA 2027-01-15"], "venceu em outro dia: é outra mensagem");
+  const presa = lista({ parcelas: [parcela("p1", "2027-01-14", { bloqueio: "PIX_PRONTO" })], pausas: { ...pausas, familias: new Set(["c1"]) } });
+  assert.deepEqual(presa.impedidas.map((l) => l.motivo), ["PIX_PRONTO"]);
+});
+
+test("parcela nova no mesmo dia não entra na mensagem pausada; primeira confirmação pausada não conta como enviada", () => {
+  const pausas = { familias: new Set<string>(), mensagens: new Set([chaveDaMensagem("PARCELA_ANTES", "p1", "2027-01-14"), chaveDaMensagem("FESTA", "f9", "2027-01-25")]) };
+  const r = lista({ parcelas: [parcela("p1", "2027-01-14"), parcela("p2", "2027-01-14")], festas: [festa("f9", "2027-01-25", { clienteId: "c2" })], pausas });
+  assert.deepEqual(r.livres.filter((l) => l.tipo === "PARCELA_ANTES").map((l) => l.parcelas.map((p) => p.parcelaId)), [["p2"]]);
+  assert.deepEqual(r.livres.filter((l) => l.festa).map((l) => [l.tipo, l.temPrimeiro]), [["FESTA_SEGUNDA", false]]);
 });

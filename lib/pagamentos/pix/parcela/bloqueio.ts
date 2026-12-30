@@ -50,6 +50,7 @@ export async function parcelaComPixEmAndamento(tx: DbExecutor, empresaId: string
   return (await bloqueioPixDaParcela(tx, empresaId, parcelaId)) !== 'LIVRE';
 }
 
+export type FatoPix = { origem: 'CONFERENCIA' | 'COBRANCA'; id: string };
 export type PixSemDesfecho = 'SEM_RESPOSTA' | 'DESCONECTADO' | 'CONFERIDO_SEM_BAIXA';
 /**
  * Lembretes (29/12/2026): Pix da parcela que ainda não virou baixa e NÃO está na lista aberta. Só leitura.
@@ -59,25 +60,37 @@ export type PixSemDesfecho = 'SEM_RESPOSTA' | 'DESCONECTADO' | 'CONFERIDO_SEM_BA
  *    encerrada não deixa prova de que concluiu (consultado_em avança antes da consulta), então segura até uma pessoa resolver;
  *  - CONFERIDO_SEM_BAIXA: a equipe clicou em "Já conferi" (que nunca grava dinheiro) e nenhum recebimento da parcela
  *    foi confirmado depois (vale a hora da confirmação, não a do registro). Prevalece: já houve uma pessoa olhando.
+ * `liberados` (188): ids dos fatos que uma pessoa já conferiu e liberou; um fato novo, de id novo, volta a segurar.
+ * `fatos`: os que ainda seguram e que uma pessoa pode liberar. SEM_RESPOSTA não é liberável: o sistema ainda está tentando.
  * Não prova que a parcela não foi paga: quem for enviar precisa consultar o provedor e reler o saldo na hora.
  */
-export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string): Promise<Map<string, PixSemDesfecho>> {
+export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string, liberados: ReadonlySet<string> = new Set()): Promise<Map<string, { situacao: PixSemDesfecho; fatos: FatoPix[] }>> {
   if (!await pixProvedorInstalado(tx)) return new Map();
   await escopoPix(tx, empresaId);
-  const r = await tx.query<{ parcela_id: string; peso: number }>(
-    `SELECT parcela_id::text, max(peso)::int AS peso FROM (
-       SELECT parcela_id, 1 AS peso FROM parcela_cobrancas_pix
+  const r = await tx.query<{ parcela_id: string; id: string; peso: number }>(
+    `SELECT parcela_id::text, id::text, peso::int FROM (
+       SELECT parcela_id, id, 1 AS peso FROM parcela_cobrancas_pix
         WHERE empresa_id = $1::uuid AND (estado IN ('CRIANDO', 'INCERTA') OR (estado = 'ATIVA' AND sem_conclusao_desde IS NOT NULL))
        UNION ALL
-       SELECT parcela_id, 2 FROM parcela_cobrancas_pix
+       SELECT parcela_id, id, 2 FROM parcela_cobrancas_pix
         WHERE empresa_id = $1::uuid AND estado = 'CANCELADA' AND motivo_cancelamento = 'DESCONECTADA'
        UNION ALL
-       SELECT l.parcela_id, 3 FROM pix_a_conferir l
+       SELECT l.parcela_id, l.id, 3 FROM pix_a_conferir l
         WHERE l.empresa_id = $1::uuid AND l.estado = 'RESOLVIDO' AND l.resolucao = 'VISTO'
           AND NOT EXISTS (SELECT 1 FROM pagamento_recebimento_alocacoes a JOIN pagamento_recebimentos rec ON rec.id = a.recebimento_id
                            WHERE a.parcela_id = l.parcela_id AND rec.status = 'CONFIRMADO' AND coalesce(rec.confirmado_em, rec.criado_em) > l.resolvido_em)
-     ) x GROUP BY parcela_id`, [empresaId]);
-  return new Map(r.rows.map((l) => [l.parcela_id, (['SEM_RESPOSTA', 'DESCONECTADO', 'CONFERIDO_SEM_BAIXA'] as const)[Number(l.peso) - 1]] as const));
+     ) x ORDER BY parcela_id, peso, id`, [empresaId]);
+  const mapa = new Map<string, { situacao: PixSemDesfecho; fatos: FatoPix[] }>();
+  // Em ordem de peso: a última linha de cada parcela decide a situação.
+  for (const l of r.rows) {
+    const peso = Number(l.peso);
+    if (peso > 1 && liberados.has(l.id)) continue;
+    const p = mapa.get(l.parcela_id) ?? { situacao: 'SEM_RESPOSTA' as PixSemDesfecho, fatos: [] };
+    p.situacao = (['SEM_RESPOSTA', 'DESCONECTADO', 'CONFERIDO_SEM_BAIXA'] as const)[peso - 1];
+    if (peso > 1) p.fatos.push({ origem: peso === 3 ? 'CONFERENCIA' : 'COBRANCA', id: l.id });
+    mapa.set(l.parcela_id, p);
+  }
+  return mapa;
 }
 
 /** Há conta do Asaas conectada agora? A conciliação segue com ela mesmo com a emissão de novos QRs desligada. Só leitura. */

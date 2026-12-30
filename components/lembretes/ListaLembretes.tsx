@@ -1,15 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
+import { ehPausa } from '@/lib/lembretes/regras';
 import { MOTIVOS, diaBr, reais } from '@/lib/lembretes/textos';
 import type { ListaLembretes as Lista, LembreteDaTela } from '@/lib/lembretes/servico';
+import type { PedidoLembrete } from '@/lib/lembretes/pausas';
+import { DialogoLembrete, type AcaoComDialogo } from './DialogoLembrete';
 import styles from './lembretes.module.css';
 
 /**
- * Lembretes (fatia 1a): quem lembrar nos próximos 30 dias, com o texto pronto para copiar, e quem não deve ser lembrado
- * agora, com o motivo. O sistema não envia nada nesta fatia, e a tela diz isso.
+ * Lembretes: quem lembrar nos próximos 30 dias, com o texto pronto para copiar, e quem não deve ser lembrado agora, com o
+ * motivo (fatia 1a). A equipe pausa uma mensagem ou a família, volta atrás e libera uma parcela presa por um Pix que não foi
+ * pago (fatia 1b, com a 188). O sistema ainda não envia nada, e a tela diz isso.
  */
 type Lido = { dados: Lista | null; erro: string; podeTentar: boolean };
 type Aba = 'livres' | 'impedidas';
@@ -37,6 +41,25 @@ export function notasDaLinha(l: LembreteDaTela): string[] {
   if (l.tipo === 'FESTA_SEGUNDA') notas.push(l.temPrimeiro ? 'Só mande se a família não respondeu à primeira.' : 'Se a família já confirmou, não precisa mandar.');
   if (l.previsto) notas.push(l.envio < l.previsto ? 'Antecipado por causa do fim de semana.' : 'Passou para este dia para respeitar o limite de mensagens.');
   return notas;
+}
+/** O que fazer com a impedida; quando a parcela pode ser liberada, o texto aponta o botão. */
+export function acaoDaLinha(l: LembreteDaTela) {
+  if (!l.motivo) return '';
+  if (!l.liberar) return MOTIVOS[l.motivo].acao;
+  return l.motivo === 'PIX_CONFERIDO_SEM_BAIXA' ? 'Se o dinheiro entrou, registre o pagamento. Se não entrou, libere o lembrete.' : `${MOTIVOS[l.motivo].acao} Se não foi, libere o lembrete.`;
+}
+/** O aviso depois de decidir, pela lista que o servidor devolveu: nunca diz que voltou o que continua impedido. */
+export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, antes: Lista, depois: Lista) {
+  if (pedido.acao === 'pausar') {
+    const n = pedido.alcance === 'FAMILIA' ? antes.livres.filter((x) => x.clienteId === l.clienteId).length : 1;
+    return `${plural(n, 'mensagem pausada', 'mensagens pausadas')} para ${l.familia}.`;
+  }
+  if (pedido.acao === 'liberar') {
+    return depois.livres.some((x) => x.parcelas.some((p) => p.parcelaId === pedido.parcelaId)) ? `Lembrete de ${l.familia} liberado. Ele está em Para lembrar.`
+      : `Liberado, mas ainda há outro motivo para não lembrar ${l.familia}. Veja em Não lembrar agora.`;
+  }
+  if (!depois.livres.some((x) => (l.motivo === 'PAUSADO_FAMILIA' ? x.clienteId === l.clienteId : x.chave === l.chave))) return `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`;
+  return l.motivo === 'PAUSADO_FAMILIA' ? `${l.familia} voltou para a lista.` : `A mensagem de ${l.familia} voltou para a lista.`;
 }
 /** 5511955000001 → (11) 95500-0001; formato desconhecido aparece como está. */
 export function telefoneBr(d: string) {
@@ -80,18 +103,31 @@ export default function ListaLembretes() {
   const [tentativa, setTentativa] = useState(0);
   const [aba, setAba] = useState<Aba>('livres');
   const [aberta, setAberta] = useState<string | null>(null);
-  const [aviso, setAviso] = useState<{ chave: string; texto: string } | null>(null);
+  /** Sem `chave`: resultado de uma decisão, mostrado acima das abas (a linha mudou de lugar). */
+  const [aviso, setAviso] = useState<{ chave: string | null; texto: string; falhou?: boolean } | null>(null);
+  const [dialogo, setDialogo] = useState<AcaoComDialogo | null>(null);
+  const [gravando, setGravando] = useState(false);
   const abas = useRef<HTMLDivElement>(null);
+  /** Sobe a cada decisão: uma releitura que saiu antes dela traz a lista velha e é descartada. */
+  const versao = useRef(0);
+  const focarAba = useRef(false);
+  // Depois de decidir, a linha saiu do lugar: com a janela já fechada, o foco vai para a aba, que continua na tela.
+  useEffect(() => {
+    if (!focarAba.current || dialogo) return;
+    focarAba.current = false;
+    abas.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus();
+  });
   useEffect(() => {
     let vivo = true, lendo = false, lidoEm = 0;
     const atualizar = async () => {
       if (lendo) return;
       lendo = true;
+      const daVersao = versao.current;
       const r = await ler();
       lendo = false;
       lidoEm = Date.now();
       // Releitura que falhou não apaga a lista: fica na tela, com o aviso e sem poder copiar até ler de novo.
-      if (vivo) setLido((antes) => (r.podeTentar && antes?.dados ? { ...r, dados: antes.dados, erro: 'Não foi possível atualizar. A lista pode estar desatualizada.' } : r));
+      if (vivo && daVersao === versao.current) setLido((antes) => (r.podeTentar && antes?.dados ? { ...r, dados: antes.dados, erro: 'Não foi possível atualizar. A lista pode estar desatualizada.' } : r));
     };
     const voltou = () => { if (document.visibilityState === 'visible' && Date.now() - lidoEm > RELER_AO_VOLTAR_MS) void atualizar(); };
     void atualizar();
@@ -113,14 +149,42 @@ export default function ListaLembretes() {
   }
   // Com a lista na tela, tentar de novo não a apaga: se falhar outra vez, ela continua lá, ainda sem copiar.
   function tentarDeNovo() {
-    setLido((antes) => (antes?.dados ? { ...antes, erro: 'Atualizando a lista…' } : null));
+    setLido((antes) => (antes?.dados ? { ...antes, erro: 'Atualizando a lista…', podeTentar: false } : null));
     setTentativa((n) => n + 1);
   }
   function trocar(nova: Aba) { setAba(nova); setAviso(null); }
 
+  const fecharDialogo = useCallback(() => setDialogo(null), []);
+  async function decidir(l: LembreteDaTela, pedido: PedidoLembrete) {
+    const antes = lido?.dados;
+    if (gravando || !antes) return;
+    setGravando(true);
+    setAviso(null);
+    versao.current += 1;
+    let falha = '';
+    try {
+      const r = await adminFetch('/api/admin/lembretes/decisoes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(pedido) });
+      const corpo = await r.json().catch(() => null);
+      if (r.ok && corpo?.ok && Array.isArray(corpo.data?.livres)) {
+        const depois = corpo.data as Lista;
+        versao.current += 1;
+        setLido({ dados: depois, erro: '', podeTentar: false });
+        setAviso({ chave: null, texto: avisoDaDecisao(pedido, l, antes, depois) });
+      } else falha = typeof corpo?.erro === 'string' ? corpo.erro : 'Não foi possível salvar. Tente de novo.';
+    } catch {
+      falha = 'Não foi possível confirmar se foi salvo. Confira a lista antes de repetir.';
+    }
+    setGravando(false);
+    setDialogo(null);
+    if (falha) { setAviso({ chave: null, texto: falha, falhou: true }); tentarDeNovo(); }
+    focarAba.current = true;
+  }
+
   const dados = lido?.dados;
   const lista = dados ? dados[aba] : [];
   const dias = [...new Set(lista.map((l) => l.envio))];
+  // Com a lista desatualizada, nada se decide; durante a gravação, um clique por vez.
+  const parado = Boolean(lido?.erro) || gravando;
   const familias = new Set(dados?.livres.map((l) => l.clienteId)).size;
 
   return <main className={styles.pagina}>
@@ -139,6 +203,7 @@ export default function ListaLembretes() {
         <p><b>{plural(dados.vencidas.quantidade, 'parcela já venceu', 'parcelas já venceram')}, {reais(dados.vencidas.totalCentavos)}.</b> {dados.vencidas.quantidade === 1 ? 'Ela não entra nesta lista. Confira se já foi paga antes de falar com a família.' : 'Elas não entram nesta lista. Confira se alguma já foi paga antes de falar com a família.'}</p>
         <Link href="/admin/financeiro/contas-receber">Ver parcelas</Link></div>}
       <p className={styles.pix}>{TEXTO_PIX[dados.pix]}</p>
+      {aviso && !aviso.chave && <p className={aviso.falhou ? styles.falhou : styles.feito} aria-hidden="true">{aviso.texto}</p>}
       <section className={styles.card}>
         <div ref={abas} className={styles.abas} role="tablist" aria-label="Lembretes" onKeyDown={(e) => {
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -160,13 +225,16 @@ export default function ListaLembretes() {
                 <div className={styles.quem}><strong>{l.familia}</strong><p>{detalheDoLembrete(l)}</p>
                   {!l.motivo && l.telefone && <p>WhatsApp {telefoneBr(l.telefone)}</p>}
                   {notasDaLinha(l).map((n) => <p key={n}>{n}</p>)}
-                  {l.motivo && <><p className={styles.motivo}>{MOTIVOS[l.motivo].titulo}</p><p>{MOTIVOS[l.motivo].acao}</p></>}</div>
+                  {l.motivo && <><p className={styles.motivo}>{MOTIVOS[l.motivo].titulo}</p><p>{acaoDaLinha(l)}</p></>}</div>
                 <div className={styles.botoes}>
+                  {!l.motivo && dados.podePausar && <button type="button" className={styles.leve} disabled={parado} aria-label={`Não enviar para ${l.familia}`} onClick={() => setDialogo({ tipo: 'pausar', linha: l })}>Não enviar</button>}
+                  {ehPausa(l.motivo) && <button type="button" className={styles.leve} disabled={parado} aria-label={`${l.motivo === 'PAUSADO_FAMILIA' ? 'Voltar a família para a lista' : 'Voltar para a lista'}: ${l.familia}`} onClick={() => void decidir(l, { acao: 'voltar', chave: l.chave })}>{l.motivo === 'PAUSADO_FAMILIA' ? 'Voltar a família para a lista' : 'Voltar para a lista'}</button>}
+                  {l.liberar && <button type="button" className={styles.leve} disabled={parado} aria-label={`Liberar lembrete de ${l.familia}`} onClick={() => setDialogo({ tipo: 'liberar', linha: l })}>Liberar lembrete</button>}
                   {l.texto && <><button type="button" className={styles.leve} aria-expanded={mostra} onClick={() => setAberta(mostra ? null : l.chave)}>{mostra ? 'Fechar texto' : 'Ver texto'}</button>
                     <button type="button" disabled={Boolean(lido?.erro)} aria-describedby={lido?.erro ? `parado-${l.chave}` : undefined} onClick={() => void copiar(l)}>Copiar texto</button></>}
                   {ir && <Link href={ir.href}>{ir.rotulo}</Link>}
                 </div>
-                {l.texto && lido?.erro && <p id={`parado-${l.chave}`} className={styles.parado}>Atualize a lista para poder copiar.</p>}
+                {l.texto && lido?.erro && <p id={`parado-${l.chave}`} className={styles.parado}>{lido.podeTentar ? 'Para copiar, toque em Tentar de novo no começo da página.' : 'Atualizando a lista. Aguarde para copiar.'}</p>}
                 {mostra && l.texto && <p className={styles.texto}>{l.texto}</p>}
                 {aviso?.chave === l.chave && <p className={styles.copiado}>{aviso.texto}</p>}
               </li>;
@@ -175,5 +243,6 @@ export default function ListaLembretes() {
         </div>
       </section>
     </>}
+    {dialogo && <DialogoLembrete key={`${dialogo.tipo}-${dialogo.linha.chave}`} acao={dialogo} detalhe={detalheDoLembrete(dialogo.linha)} gravando={gravando} aoFechar={fecharDialogo} aoConfirmar={(p) => void decidir(dialogo.linha, p)} />}
   </main>;
 }
