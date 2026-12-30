@@ -36,9 +36,11 @@ type Vista = {
 };
 type VistaOpcao = Vista & { nome: string; recomendada: boolean };
 type VistaAberta = Vista & { contextoIdentificacao?: string | null; opcoes?: VistaOpcao[] };
+/** Orçamento com opções: a que virou pedido, com o valor da hora do envio. */
+type OpcaoConcluida = { nome: string; valorContratoCentavos: number };
 type Estado =
   | { tipo: "CARREGANDO" } | { tipo: "INDISPONIVEL"; mensagem: string } | { tipo: "EXPIRADA" }
-  | { tipo: "CONCLUIDA"; protocolo: string | null } | { tipo: "ABERTA"; vista: VistaAberta };
+  | { tipo: "CONCLUIDA"; protocolo: string | null; opcao: OpcaoConcluida | null } | { tipo: "ABERTA"; vista: VistaAberta };
 type Canal = { canal: "WHATSAPP" | "SMS" | "EMAIL"; destinoMascarado: string };
 type Aniversariante = { id: string; nome: string };
 type Etapa = "PROPOSTA" | "IDENTIFICACAO" | "ESCOLHAS" | "CONFERIR";
@@ -95,6 +97,8 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   const [escolhas, setEscolhas] = useState<Record<string, string[]>>({});
   const [chaveIntencao, setChaveIntencao] = useState<string | null>(null);
   const [protocolo, setProtocolo] = useState<string | null>(null);
+  /** A opção enviada, guardada junto com o protocolo. */
+  const [enviada, setEnviada] = useState<OpcaoConcluida | null>(null);
   const [atualizar, setAtualizar] = useState<boolean | null>(null);
   const token = useRef<string | null>(null);
   const contextoIdentificacao = useRef<string | null>(null);
@@ -135,10 +139,10 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
         if (g === geracao.current) setEstado({ tipo: "INDISPONIVEL", mensagem });
         return;
       }
-      const corpo = await resposta.json() as { situacao: "EXPIRADA" } | { situacao: "CONCLUIDA"; protocolo?: string | null } | VistaAberta;
+      const corpo = await resposta.json() as { situacao: "EXPIRADA" } | { situacao: "CONCLUIDA"; protocolo?: string | null; opcao?: OpcaoConcluida } | VistaAberta;
       if (g !== geracao.current) return;
       if (corpo.situacao === "EXPIRADA") { setEstado({ tipo: "EXPIRADA" }); return; }
-      if (corpo.situacao === "CONCLUIDA") { setEstado({ tipo: "CONCLUIDA", protocolo: corpo.protocolo ?? null }); return; }
+      if (corpo.situacao === "CONCLUIDA") { setEstado({ tipo: "CONCLUIDA", protocolo: corpo.protocolo ?? null, opcao: corpo.opcao ?? null }); return; }
       const vista = corpo;
       contextoIdentificacao.current = vista.contextoIdentificacao ?? null;
       if (versaoAtual.current && versaoAtual.current !== vista.versaoId) {
@@ -168,7 +172,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
     setEstado({ tipo: "CARREGANDO" }); setEtapa("PROPOSTA"); setAviso(""); setErro(""); setOcupado(false);
     setDocumento(""); setIdentidade({ status: "INICIO" }); setCodigo(""); setCadastro(CADASTRO_VAZIO);
     setAniversarianteId(""); setAniversarianteNome(""); setIdade(""); setTema(""); setObservacoes("");
-    setMarcada(null); setBuffetAgora(false); setEscolhas({}); setChaveIntencao(null); setProtocolo(null); setAtualizar(null);
+    setMarcada(null); setBuffetAgora(false); setEscolhas({}); setChaveIntencao(null); setProtocolo(null); setEnviada(null); setAtualizar(null);
     void abrir(false);
   }, [abrir]);
 
@@ -190,12 +194,12 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
 
   // Revisão publicada com a página aberta: confere de tempos em tempos e ao voltar para a aba (fora do envio).
   useEffect(() => {
-    if (estado.tipo !== "ABERTA") return;
+    if (estado.tipo !== "ABERTA" || protocolo) return;
     const conferir = () => { if (!enviando.current && document.visibilityState === "visible") void abrir(true); };
     const intervalo = window.setInterval(conferir, 60_000);
     document.addEventListener("visibilitychange", conferir);
     return () => { window.clearInterval(intervalo); document.removeEventListener("visibilitychange", conferir); };
-  }, [estado.tipo, abrir]);
+  }, [estado.tipo, protocolo, abrir]);
 
   const aberta = estado.tipo === "ABERTA" ? estado.vista : null;
   const opcoes = aberta?.opcoes?.length ? aberta.opcoes : null;
@@ -398,6 +402,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
         const corpo = await resposta.json() as { protocolo: string };
         if (!daVez(g)) return;
         setProtocolo(corpo.protocolo);
+        setEnviada(opcao ? { nome: opcao.nome, valorContratoCentavos: opcao.composicao.valorContratoCentavos } : null);
         // r3: outro link aberto durante o envio: mostra o protocolo de A e oferece abrir o outro (a credencial dele fica).
         const espera = trocaEmEspera.current;
         trocaEmEspera.current = null;
@@ -432,7 +437,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
           <div className={styles.icone} aria-hidden>✓</div>
           <p className={styles.sobretitulo}>Pedido recebido</p>
           <h1 className={styles.titulo}>Agora o buffet confere os últimos detalhes.</h1>
-          {opcao ? <p className={styles.texto} data-opcao-escolhida="">Você escolheu <strong>{opcao.nome}</strong>, por <strong>{moeda(opcao.composicao.valorContratoCentavos)}</strong>.</p> : null}
+          {enviada ? <p className={styles.texto} data-opcao-escolhida="">Você escolheu <strong>{enviada.nome}</strong>, por <strong>{moeda(enviada.valorContratoCentavos)}</strong>.</p> : null}
           <p className={styles.protocolo}>Protocolo <strong>{protocolo}</strong></p>
           <p className={styles.texto}>
             Recebemos a sua confirmação. O buffet vai conferir a agenda e preparar o contrato com as condições desta proposta.
@@ -457,7 +462,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   if (estado.tipo === "INDISPONIVEL") return <Moldura><Aviso titulo="Link indisponível" texto={estado.mensagem} /></Moldura>;
   if (estado.tipo === "EXPIRADA") return <Moldura><Aviso titulo="Proposta vencida" texto="O prazo desta proposta terminou. Fale com o buffet para receber uma nova." /></Moldura>;
   if (estado.tipo === "CONCLUIDA") {
-    return <Moldura><Aviso titulo="Proposta já concluída" texto={`Esta proposta já foi concluída${estado.protocolo ? ` (protocolo ${estado.protocolo})` : ""}. O buffet vai entrar em contato com os próximos passos.`} /></Moldura>;
+    return <Moldura><Aviso titulo="Proposta já concluída" texto={`Esta proposta já foi concluída${estado.opcao ? ` com a opção ${estado.opcao.nome}, por ${moeda(estado.opcao.valorContratoCentavos)}` : ""}${estado.protocolo ? ` (protocolo ${estado.protocolo})` : ""}. O buffet vai entrar em contato com os próximos passos.`} /></Moldura>;
   }
   const v = vista ?? estado.vista;
   const escolhendo = opcoes !== null && etapa === "PROPOSTA";
@@ -725,7 +730,7 @@ function EscolhaDaOpcao({ opcoes, escolhida, marcar, continuar }: {
             <tbody>
               {linhas.map((l) => (
                 <tr key={l.item}><th scope="row">{l.item}</th>
-                  {l.tem.map((tem, i) => <td key={opcoes[i].versaoId} className={`${tem ? styles.sim : styles.nao}${opcoes[i].versaoId === escolhida.versaoId ? ` ${styles.colunaMarcada}` : ""}`}>{tem ? "Sim" : "Não"}</td>)}
+                  {l.celulas.map((celula, i) => <td key={opcoes[i].versaoId} className={`${celula === "Não" ? styles.nao : styles.sim}${opcoes[i].versaoId === escolhida.versaoId ? ` ${styles.colunaMarcada}` : ""}`}>{celula}</td>)}
                 </tr>
               ))}
             </tbody>

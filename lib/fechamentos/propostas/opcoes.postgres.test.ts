@@ -190,6 +190,9 @@ test("publicar 2 opções e concluir a que não é a recomendada: um link, valor
     await recusa(() => concluir(f, { ...corpo, versaoId: outra.versaoId, conteudoHash: outra.conteudoHash }), "PROPOSTA_JA_CONCLUIDA");
     await recusa(() => concluir(f, conclusao(pub.token, outra)), "PROPOSTA_JA_CONCLUIDA");
     assert.deepEqual(await fechamentos(pub.propostaId), [{ versao: escolhida.versaoId, pacote: f.pacote2, valor: "2000.00" }]);
+    // Quem reabre o link (ou perdeu a resposta e trocou de opção) vê qual opção virou pedido.
+    assert.deepEqual(await publico().abrirProposta(executor(a), f.c.empresa, { token: pub.token }),
+      { situacao: "CONCLUIDA", protocolo: r.protocolo, opcao: { nome: "Essencial", valorContratoCentavos: 180_000 } });
     const depois = await detalhe(f, pub.propostaId);
     assert.equal(depois.situacao, "CONCLUIDA"); assert.equal(depois.vigente!.id, escolhida.versaoId);
     assert.equal(depois.conjunto!.escolhidaId, escolhida.versaoId); assert.equal(depois.conjunto!.opcoes.length, 2);

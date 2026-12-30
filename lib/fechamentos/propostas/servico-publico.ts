@@ -21,7 +21,7 @@ import { criarFechamentoNegociadoNaTransacao, type AdicionalNegociado } from "..
 import { gravarEscolhasBuffet } from "../services/escolhas-buffet.service.ts";
 import { FechamentoServiceError } from "../services/errors.ts";
 import type { CategoriaHorario, FormaPagamentoPretendida } from "../repositories/models.ts";
-import { conjuntoDaVersao, opcoesDaProposta, type LinhaOpcao } from "./conjunto.ts";
+import { conjuntoDaVersao, opcoesDaProposta, versaoDaConclusao, type LinhaOpcao } from "./conjunto.ts";
 import { PropostaError } from "./erros.ts";
 import { propostaIndisponivel } from "./empresa-publica.ts";
 import { selarContextoProposta } from "./contexto-identificacao.ts";
@@ -187,6 +187,19 @@ async function unidadeDaVersao(tx: DbExecutor, empresaId: string, estabeleciment
   }
 }
 
+/** Orçamento com opções já concluído: nome e valor da opção que virou pedido; null = um pacote só. */
+async function opcaoConcluida(tx: DbExecutor, empresaId: string, propostaId: string) {
+  const opcoes = await opcoesDaProposta(tx, empresaId, propostaId);
+  if (!opcoes.length) return null;
+  const versaoId = await versaoDaConclusao(tx, empresaId, propostaId);
+  const opcao = opcoes.find((o) => o.versaoId === versaoId);
+  if (!opcao) return null;
+  const versao = (await tx.query<{ conteudo: ConteudoProposta }>(
+    `SELECT conteudo FROM proposta_fechamento_versoes WHERE id = $1::uuid AND empresa_id = $2::uuid AND proposta_id = $3::uuid AND publicada`,
+    [versaoId, empresaId, propostaId])).rows[0];
+  return versao ? { nome: opcao.nome, valorContratoCentavos: versao.conteudo.composicao.valorContratoCentavos } : null;
+}
+
 async function protocoloDaProposta(tx: DbExecutor, empresaId: string, propostaId: string) {
   const f = (await tx.query<{ id: string }>(
     `SELECT id::text AS id FROM fechamentos WHERE empresa_id = $1::uuid AND proposta_id = $2::uuid`, [empresaId, propostaId])).rows[0];
@@ -229,7 +242,8 @@ export type RespostaAbrir =
   /** `opcoes` só no orçamento com 2 ou 3; os campos de cima são os da recomendada. */
   | (VistaProposta & { contextoIdentificacao: string | null; opcoes?: VistaOpcao[] })
   | { situacao: "EXPIRADA" }
-  | { situacao: "CONCLUIDA"; protocolo: string | null };
+  /** `opcao` só no orçamento com 2 ou 3: a que virou pedido, como a família a escolheu (a revisão posterior não muda isto). */
+  | { situacao: "CONCLUIDA"; protocolo: string | null; opcao?: { nome: string; valorContratoCentavos: number } };
 
 /**
  * Abre a proposta (leitura): mesma recusa para token inexistente, de outra empresa, substituído e proposta cancelada.
@@ -241,7 +255,10 @@ export async function abrirProposta(tx: DbExecutor, empresaId: string, raw: unkn
   await exigirPropostasInstaladas(tx);
   const p = await propostaPeloToken(tx, empresaId, parsed.data.token, false);
   if (!p) throw propostaIndisponivel();
-  if (p.situacao === "CONCLUIDA") return { situacao: "CONCLUIDA", protocolo: await protocoloDaProposta(tx, empresaId, p.id) };
+  if (p.situacao === "CONCLUIDA") {
+    const opcao = await opcaoConcluida(tx, empresaId, p.id);
+    return { situacao: "CONCLUIDA", protocolo: await protocoloDaProposta(tx, empresaId, p.id), ...(opcao ? { opcao } : {}) };
+  }
   if (p.situacao !== "EMITIDA" || !p.conteudo || !p.versao_id || !p.conteudo_hash) throw propostaIndisponivel();
   if (!(await unidadeDaVersao(tx, empresaId, p.estabelecimento_id))) throw propostaIndisponivel();
   if (p.vencida) return { situacao: "EXPIRADA" };
