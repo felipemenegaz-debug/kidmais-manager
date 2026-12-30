@@ -11,6 +11,7 @@
 .dentro.dentro h3 { font-size:15px; color:var(--main-text); }
 .tabela { margin:0 0 8px; font-size:13px; color:var(--secondary-text); }
 .tabela button { margin-left:4px; }
+.soLeitor { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .bloco { padding:0 0 14px; margin:0 0 14px; border-bottom:1px solid var(--input-border); }
 .bloco.bloco h3 { display:flex; justify-content:space-between; gap:8px; margin:0 0 2px; font-size:15px; color:var(--main-text); overflow-wrap:anywhere; }
 .bloco h3 > span:last-child { font-variant-numeric:tabular-nums; white-space:nowrap; }

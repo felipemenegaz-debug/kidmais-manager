@@ -2198,6 +2198,12 @@ const opcaoGravada = (nome: string, recomendada: boolean, numero: number, extra:
 const DUAS = [opcaoGravada('Pocket', false, 1), opcaoGravada('Completa', true, 2, { pacote: { id: 'q', codigo: 'COMPLETA', nome: 'Completa', convidadosMaximos: null },
   cobranca: { modo: 'VALOR_FECHADO', centavos: 480000 }, composicao: { ...conteudo().composicao, pacoteCentavos: 480000, totalCentavos: 480000, valorContratoCentavos: 456000 } })];
 const abas = (arvore: unknown) => elementos(arvore).filter((e) => e.type === 'button' && 'data-opcao' in e.props);
+/** Depois da primeira leitura, o preço da tabela espera a digitação parar (300 ms). */
+async function comPreco(tela: Tela, props: object) {
+  await assentar(tela, props, 1);
+  await new Promise((pronto) => { setTimeout(pronto, 330); });
+  return assentar(tela, props);
+}
 const comAtributo = (arvore: unknown, nome: string) => elementos(arvore).filter((e) => nome in e.props);
 
 test('Opções: formulário — oferecer, abrir, trocar pacote, recomendar e retirar; com uma só restando volta a ser um pacote', () => {
@@ -2266,13 +2272,14 @@ test('Valor da tabela: vem preenchido, muda com os convidados cobrados, respeita
   arvore = await assentar(tela, PROPS_NOVO);
   assert.equal(campo(arvore, 'Valor por convidado').valor, '120,00');
   assert.match(texto(comAtributo(arvore, 'data-preco-tabela')[0]), /R\$\s?120,00 por convidado \(em uso\)/);
-  campo(arvore, 'Mínimo faturável').onChange({ target: { value: '40' } });
-  arvore = await assentar(tela, PROPS_NOVO);
+  for (const v of ['4', '40']) campo(arvore, 'Mínimo faturável').onChange({ target: { value: v } });
+  arvore = await comPreco(tela, PROPS_NOVO);
+  assert.equal(pedidas.filter((p) => p.url.includes('preco-tabela')).length, 2, 'uma leitura por parada na digitação');
   assert.ok(pedidas.at(-1) && pedidas.some((p) => p.url.includes('preco-tabela') && p.url.includes('convidados=40')), 'preço dos convidados cobrados');
   campo(arvore, 'Valor por convidado').onChange({ target: { value: '99,00' } });
   arvore = await assentar(tela, PROPS_NOVO);
   campo(arvore, 'Convidados reais').onChange({ target: { value: '50' } });
-  arvore = await assentar(tela, PROPS_NOVO);
+  arvore = await comPreco(tela, PROPS_NOVO);
   assert.equal(campo(arvore, 'Valor por convidado').valor, '99,00', 'digitado não é sobrescrito');
   await clicar(arvore, 'Usar este preço');
   arvore = await assentar(tela, PROPS_NOVO);
@@ -2288,6 +2295,34 @@ test('Valor da tabela: sem preço ou leitura que falha deixa o campo vazio e exp
     assert.equal(campo(arvore, 'Valor por convidado').valor, '');
     assert.match(texto(comAtributo(arvore, 'data-preco-tabela')[0]), aviso);
   }
+});
+
+test('Valor da tabela: depois de uma falha, "Tentar de novo" lê outra vez', async () => {
+  let falhar = true;
+  const { tela } = carregarEditor(async (u) => (falhar && u.pathname === `${API}/preco-tabela` ? Response.json({ ok: false }, { status: 500 }) : precos(u)) as Response, { gestao: true });
+  campo(await assentar(tela, PROPS_NOVO), 'Convidados reais').onChange({ target: { value: '20' } });
+  const arvore = await assentar(tela, PROPS_NOVO);
+  falhar = false;
+  await clicar(arvore, 'Tentar de novo');
+  assert.equal(campo(await comPreco(tela, PROPS_NOVO), 'Valor por convidado').valor, '120,00');
+});
+
+test('Opções: o que falta numa opção abre essa opção; adicionar, recomendar e retirar são anunciados', async () => {
+  const { tela } = carregarEditor(async (u) => (u.pathname === `${API}/preco-tabela` ? ok({ preco: null }) : null) as Response, { gestao: true });
+  const anuncio = (arvore: unknown) => texto(comAtributo(arvore, 'data-aviso-opcoes')[0]);
+  await clicar(await assentar(tela, PROPS_NOVO), 'Oferecer 2 ou 3 opções');
+  let arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(anuncio(arvore), 'Opção B adicionada. O orçamento tem 2 opções.');
+  await clicar(arvore, 'Ver prévia');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.match(texto(arvore), /Confira:.*opção A: valor por convidado/);
+  assert.deepEqual(abas(arvore).map((e) => e.props['aria-pressed']), [true, false], 'abre a primeira com falta');
+  (abas(arvore)[1].props.onClick as () => void)();
+  await clicar(await assentar(tela, PROPS_NOVO), 'Marcar como recomendada');
+  arvore = await assentar(tela, PROPS_NOVO);
+  assert.equal(anuncio(arvore), 'Opção B marcada como recomendada.');
+  await clicar(arvore, 'Retirar esta opção');
+  assert.equal(anuncio(await assentar(tela, PROPS_NOVO)), 'Opção B retirada. A proposta voltou a ter um pacote só.');
 });
 
 /** Com opções, a prévia traz uma assinatura por opção, em sequência. */
@@ -2312,6 +2347,7 @@ test('Opções: montar duas, ver a prévia de cada uma e a recusa abrir a opçã
   arvore = await assentar(tela, PROPS_NOVO);
   assert.deepEqual(abas(arvore).map((e) => e.props['aria-pressed']), [false, true]);
   assert.match(texto(abas(arvore)[0]), /Opção A.*Recomendada/);
+  arvore = await comPreco(tela, PROPS_NOVO);
   assert.equal(campo(arvore, 'Valor fechado').valor, '4800,00', 'a cobrança acompanha a linha da tabela');
   await clicar(arvore, 'Ver prévia');
   arvore = await assentar(tela, PROPS_NOVO);
@@ -2374,4 +2410,13 @@ test('Opções: concluída mostra o que a família escolheu e as não escolhidas
   assert.equal(abas(arvore).length, 0);
   assert.equal(comAtributo(arvore, 'data-oferecer-opcoes').length, 0);
   assert.equal(campo(arvore, 'Pacote').valor, 'COMPLETA');
+});
+
+test('Opções: revisada depois da escolha, a frase guarda o valor escolhido e mostra o atual', async () => {
+  const base = detalhe('CONCLUIDA') as Record<string, unknown> & { vigente: Record<string, unknown> };
+  const { tela } = carregarEditor(async (u) => (u.pathname === `${API}/${ID}`
+    ? ok({ ...base, vigente: { ...base.vigente, id: V1, conteudo: { ...DUAS[1].conteudo, composicao: { ...conteudo().composicao, valorContratoCentavos: 440000 } } },
+      conjunto: { escolhidaId: DUAS[1].versaoId, opcoes: DUAS }, pedido: pedidoDe('REVISAVEL') }) : precos(u) as Response), { gestao: true });
+  const frase = texto(comAtributo(await assentar(tela, { ...PROPS_ID, opcoesLigadas: true }), 'data-escolha')[0]);
+  assert.match(frase, /por R\$\s?4\.560,00\..*revisadas depois; valor atual: R\$\s?4\.400,00\./);
 });

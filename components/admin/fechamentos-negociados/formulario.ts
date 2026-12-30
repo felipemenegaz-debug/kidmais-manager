@@ -430,22 +430,24 @@ function lerParte(o: OpcaoFormulario): { parte: Record<string, unknown> } | { fa
 /** Opções → o que a rota espera, ou o que falta em cada uma ("opção B: valor fechado"). */
 function lerOpcoes(opcoes: OpcaoFormulario[]) {
   const faltando: string[] = [];
+  let primeira = -1;
   const lidas = opcoes.map((o, i) => {
     const lida = lerParte(o);
     const problemas = 'faltando' in lida ? lida.faltando : [];
     if (!o.nome.trim()) problemas.unshift('nome que a família vê');
     else if (opcoes.some((x, k) => k < i && x.nome.trim().toLowerCase() === o.nome.trim().toLowerCase())) problemas.unshift('nome repetido (use um nome diferente em cada opção)');
+    if (problemas.length && primeira < 0) primeira = i;
     faltando.push(...problemas.map((p) => `opção ${LETRAS[i]}: ${p}`));
     return { nome: o.nome.trim(), ...('parte' in lida ? lida.parte : {}) };
   });
-  return faltando.length ? { faltando } : { lidas };
+  return faltando.length ? { faltando, primeira } : { lidas };
 }
 
 /**
  * Formulário → entrada das rotas, ou a lista do que falta preencher ou corrigir (antes de chamar o servidor). Com opções, o término
  * não vai: cada pacote tem a própria duração e quem calcula é o servidor.
  */
-export function entradaDoFormulario(f: Formulario): { entrada: Record<string, unknown> } | { faltando: string[] } {
+export function entradaDoFormulario(f: Formulario): { entrada: Record<string, unknown> } | { faltando: string[]; opcao?: number } {
   const faltando: string[] = [];
   const h = partesDoHorario(f.horario);
   const convidadosLido = lerInteiro(f.convidados, 1, LIMITE_CONVIDADOS);
@@ -468,7 +470,8 @@ export function entradaDoFormulario(f: Formulario): { entrada: Record<string, un
   const pix: { problemas?: string[]; condicao?: Record<string, number | null> | null } =
     f.formaPagamento === 'PIX_PARCELADO' ? condicaoPixDoFormulario(f) : { condicao: null };
   if (pix.problemas) faltando.push(...pix.problemas);
-  if (faltando.length || !('valor' in convidadosLido) || !('valor' in minimoLido)) return { faltando };
+  // `opcao`: a primeira com falta, para a tela abri-la.
+  if (faltando.length || !('valor' in convidadosLido) || !('valor' in minimoLido)) return { faltando, ...(conjunto && 'primeira' in conjunto ? { opcao: conjunto.primeira } : {}) };
   const { pacote, cobranca, adicionais } = (unica && 'parte' in unica ? unica.parte : {}) as Record<string, unknown>;
   return {
     entrada: {

@@ -176,15 +176,18 @@ function useLeitura<T>(url: string | null, extrair: (corpo: Record<string, unkno
 }
 /**
  * Preço da tabela de cada endereço pedido (um por pacote do formulário). Ausente = ainda lendo; null = a tabela não tem preço para o
- * caso; 'erro' = não deu para ler (a próxima mudança que volte ao endereço tenta de novo).
+ * caso; 'erro' = não deu para ler (`repetir` lê de novo). Depois da primeira leitura, espera a digitação parar antes de pedir.
  */
+const ESPERA_DO_PRECO = 300;
 function usePrecosDaTabela(urls: string[]) {
   const [lidos, setLidos] = useState<Record<string, PrecoDaTabela | null | 'erro'>>({});
+  const [tentativa, setTentativa] = useState(0);
   const pedidos = useRef(new Set<string>());
   const chave = urls.join('\n');
   useEffect(() => {
-    for (const url of chave ? chave.split('\n') : []) {
-      if (pedidos.current.has(url)) continue;
+    const novos = (chave ? chave.split('\n') : []).filter((url) => !pedidos.current.has(url));
+    if (!novos.length) return;
+    const ler = () => novos.forEach((url) => {
       pedidos.current.add(url);
       void chamar(url).then((r) => {
         const corpo = r.ok && r.data && typeof r.data === 'object' ? r.data as { preco?: PrecoDaTabela | null } : null;
@@ -192,9 +195,16 @@ function usePrecosDaTabela(urls: string[]) {
         if (!valido) pedidos.current.delete(url);
         setLidos((l) => ({ ...l, [url]: valido ? corpo.preco ?? null : 'erro' }));
       });
-    }
-  }, [chave]);
-  return lidos;
+    });
+    if (!pedidos.current.size) { ler(); return; }
+    const espera = setTimeout(ler, ESPERA_DO_PRECO);
+    return () => clearTimeout(espera);
+  }, [chave, tentativa]);
+  const repetir = (url: string) => {
+    setLidos((l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== url)));
+    setTentativa((n) => n + 1);
+  };
+  return { lidos, repetir };
 }
 
 /** O que mudou entre duas prévias; com opções, cada linha diz de qual opção é. */
@@ -257,6 +267,18 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
   // Etapa 5: modo "Revisar condições" da proposta concluída (só a Gestão, só com o pedido revisável). A unidade e o nome
   // ficam travados; a publicação vai para .../revisar-concluida; a prévia mostra a diferença para as condições em vigor.
   const [revisandoConcluida, setRevisandoConcluida] = useState(false);
+  // Orçamento com opções: o botão usado some da tela; o foco vai para um ponto que fica e o leitor de tela ouve o que mudou.
+  const [avisoOpcoes, setAvisoOpcoes] = useState('');
+  const focar = useRef<'opcao' | 'pacote' | 'valor' | null>(null);
+  const tituloOpcaoRef = useRef<HTMLHeadingElement>(null);
+  const pacoteRef = useRef<HTMLSelectElement>(null);
+  const valorRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const alvo = focar.current;
+    if (!alvo) return;
+    focar.current = null;
+    ({ opcao: tituloOpcaoRef, pacote: pacoteRef, valor: valorRef })[alvo].current?.focus();
+  });
 
   function definirEstado(valor: Estado | null) {
     estadoRef.current = valor;
@@ -351,7 +373,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
     return Array.isArray(lista) ? lista as Adicional[] : null;
   });
   // Preço da tabela (só com a chave das opções): preenche o valor de cada parte enquanto ninguém o digita.
-  const precos = usePrecosDaTabela(opcoesLigadas
+  const { lidos: precos, repetir: repetirPreco } = usePrecosDaTabela(opcoesLigadas
     ? [...new Set(partesDoFormulario(form).map((o) => consultaDoPreco(form, o.pacote)).filter((u): u is string => u !== null))] : []);
   const precoLido = (f: Formulario, pacote: string) => { const url = opcoesLigadas ? consultaDoPreco(f, pacote) : null; return url ? precos[url] : undefined; };
   const precoDe = (f: Formulario) => (pacote: string) => { const p = precoLido(f, pacote); return p === 'erro' ? null : p; };
@@ -407,6 +429,38 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
   function mudarOpcoes(novo: Formulario) {
     setHorarioAConferir(true);
     aplicarForm(novo);
+    focar.current = novo.opcoes.length ? 'opcao' : 'pacote';
+  }
+
+  function acrescentarOpcao(lista: Array<{ id: string; nome: string }>) {
+    const novo = adicionarOpcao(formRef.current, lista);
+    mudarOpcoes(novo);
+    setAvisoOpcoes(`Opção ${LETRAS[novo.aberta]} adicionada. O orçamento tem ${novo.opcoes.length} opções.`);
+  }
+
+  function retirarAberta() {
+    const letra = LETRAS[formRef.current.aberta];
+    const novo = retirarOpcao(formRef.current);
+    mudarOpcoes(novo);
+    setAvisoOpcoes(`Opção ${letra} retirada. ${novo.opcoes.length ? `Agora está aberta a opção ${LETRAS[novo.aberta]}.` : 'A proposta voltou a ter um pacote só.'}`);
+  }
+
+  function recomendarAberta() {
+    mudar('recomendada', formRef.current.aberta);
+    focar.current = 'opcao';
+    setAvisoOpcoes(`Opção ${LETRAS[formRef.current.aberta]} marcada como recomendada.`);
+  }
+
+  function usarPrecoDaTabela() {
+    aplicarForm(comMudanca(formRef.current, { valorAuto: true, valor: '' }));
+    focar.current = 'valor';
+    setAvisoOpcoes('Valor de volta ao preço da tabela.');
+  }
+
+  function lerPrecoDeNovo() {
+    const url = consultaDoPreco(formRef.current, formRef.current.pacote);
+    if (url) repetirPreco(url);
+    focar.current = 'valor';
   }
 
   /** Só troca a opção na tela: a prévia conferida continua valendo. */
@@ -435,7 +489,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
       return null;
     }
     const r = entradaDoFormulario(comPrecosDaTabela(atual, precoDe(atual)));
-    if ('faltando' in r) { setMensagem(`Confira: ${r.faltando.join(', ')}.`); return null; }
+    if ('faltando' in r) {
+      setMensagem(`Confira: ${r.faltando.join(', ')}.`);
+      if (r.opcao !== undefined) abrirAba(r.opcao);
+      return null;
+    }
     return r.entrada;
   }
 
@@ -767,10 +825,10 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
       {/* r2 (Astra r1 P2): a releitura falhou depois de sair ou aplicar: "Tentar de novo" relê sem reenviar nada. */}
       {falhaLeitura ? quadroFalhaLeitura : mensagem && <p className={styles.error} role="alert">{mensagem}</p>}
       {aviso && <p className={styles.pending} role="status">{aviso}</p>}
-      {detalhe.situacao === 'CONCLUIDA' && detalhe.conjunto && fraseDaEscolha(detalhe.conjunto)}
+      {detalhe.situacao === 'CONCLUIDA' && detalhe.conjunto && fraseDaEscolha(detalhe.conjunto, detalhe.vigente)}
+      {detalhe.conjunto && opcoesEnviadas(detalhe.conjunto)}
       {detalhe.situacao === 'CONCLUIDA' && quadroConcluida(detalhe, gestao,
         <button type="button" disabled={!detalhe.vigente || estado === null || aplicando || falhaLeitura} onClick={entrarRevisaoConcluida} data-entrar-revisao="">Revisar condições</button>)}
-      {detalhe.conjunto && opcoesEnviadas(detalhe.conjunto)}
       {detalhe.situacao === 'CANCELADA' && <p className={styles.pending}>Esta proposta foi cancelada. Ela fica só para consulta.</p>}
       {c && resumo(c)}
       {historico}
@@ -809,11 +867,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
   // Preço da tabela ao lado do valor: em uso, ou a um toque de voltar para ele.
   const linhaDaTabela = opcoesLigadas && consultaDoPreco(form, form.pacote) !== null && <p className={opcoesCss.tabela} data-preco-tabela="" role="status">
     {precoAberto === undefined ? 'Lendo o preço da tabela…'
-      : precoAberto === 'erro' ? 'Não foi possível ler o preço da tabela. Digite o valor.'
+      : precoAberto === 'erro' ? <>Não foi possível ler o preço da tabela. Digite o valor ou <button type="button" data-repetir-preco="" onClick={lerPrecoDeNovo}>Tentar de novo</button></>
         : precoAberto === null ? 'A tabela não tem preço para este pacote nesta data, horário e convidados. Digite o valor.'
           : <>Preço da tabela nesta data: {brl(precoAberto.centavos)}{precoAberto.modo === 'POR_CONVIDADO' ? ' por convidado' : ' pelo pacote'}{' '}
             {parte.cobranca === precoAberto.modo && centavosDe(parte.valor) === precoAberto.centavos ? '(em uso)'
-              : <button type="button" onClick={() => aplicarForm(comMudanca(formRef.current, { valorAuto: true, valor: '' }))}>Usar este preço</button>}</>}
+              : <button type="button" onClick={usarPrecoDaTabela}>Usar este preço</button>}</>}
   </p>;
   const blocoAdicionais = <>
     {form.adicionais.length === 0 && <p className={styles.intro}>Nenhum adicional.</p>}
@@ -930,6 +988,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
 
         <fieldset className={styles.card} disabled={bloqueado}>
           <legend>{emOpcoes ? 'Opções da proposta' : 'Pacote e valores'}</legend>
+          {opcoesLigadas && <p className={opcoesCss.soLeitor} role="status" data-aviso-opcoes="">{avisoOpcoes}</p>}
           {emOpcoes && <>
             <p className={styles.intro}>Toque numa opção para editar. A família vê as opções lado a lado e escolhe uma.</p>
             <div className={opcoesCss.opcoes} role="group" aria-label="Opções da proposta">
@@ -945,19 +1004,19 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
                 </button>;
               })}
               {opcoesLigadas && form.opcoes.length < MAXIMO_DE_OPCOES && <button type="button" className={`${opcoesCss.aba} ${opcoesCss.nova}`} data-adicionar-opcao=""
-                onClick={() => mudarOpcoes(adicionarOpcao(formRef.current, pacotes))}>+ Adicionar opção</button>}
+                disabled={agenda === null} onClick={() => acrescentarOpcao(pacotes)}>+ Adicionar opção</button>}
             </div>
           </>}
           <div className={emOpcoes ? `${opcoesCss.dentro} ${opcoesCss.campos}` : opcoesCss.campos}>
             {emOpcoes && <>
-              <h3>Opção {LETRAS[form.aberta]}</h3>
+              <h3 ref={tituloOpcaoRef} tabIndex={-1}>Opção {LETRAS[form.aberta]}</h3>
               <label>Nome que a família vê
                 <input value={form.opcoes[form.aberta].nome} maxLength={LIMITE_NOME_OPCAO} data-nome-opcao=""
                   onChange={(e) => aplicarForm({ ...formRef.current, opcoes: formRef.current.opcoes.map((o, i) => (i === formRef.current.aberta ? { ...o, nome: e.target.value } : o)) })} />
               </label>
             </>}
             <label>Pacote
-              <select value={form.pacote} onChange={(e) => mudarPacote(e.target.value, pacotes)}>
+              <select ref={pacoteRef} value={form.pacote} onChange={(e) => mudarPacote(e.target.value, pacotes)}>
                 <option value="">Escolha o pacote</option>
                 {form.pacote && !pacotes.some((p) => p.id === form.pacote) && <option value={form.pacote}>{nomeDoPacote(form.pacote)}</option>}
                 {pacotes.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
@@ -975,18 +1034,18 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
               </select>
             </label>
             <label>{parte.cobranca === 'VALOR_FECHADO' ? 'Valor fechado (R$)' : 'Valor por convidado (R$)'}
-              <input inputMode="decimal" value={parte.valor} placeholder="0,00"
+              <input ref={valorRef} inputMode="decimal" value={parte.valor} placeholder="0,00"
                 onChange={(e) => aplicarForm(comMudanca(formRef.current, { cobranca: parte.cobranca, valor: e.target.value, valorAuto: false }))} />
             </label>
             {linhaDaTabela}
             {emOpcoes && <><h3>Adicionais desta opção</h3>{blocoAdicionais}</>}
           </div>
           {emOpcoes && <div className={styles.actions}>
-            {form.aberta !== form.recomendada && <button type="button" data-recomendar="" onClick={() => mudar('recomendada', form.aberta)}>Marcar como recomendada</button>}
-            <button type="button" data-retirar-opcao="" onClick={() => mudarOpcoes(retirarOpcao(formRef.current))}>Retirar esta opção</button>
+            {form.aberta !== form.recomendada && <button type="button" data-recomendar="" onClick={recomendarAberta}>Marcar como recomendada</button>}
+            <button type="button" data-retirar-opcao="" onClick={retirarAberta}>Retirar esta opção</button>
           </div>}
           {!emOpcoes && opcoesLigadas && !modoConcluida && <div className={styles.actions}>
-            <button type="button" data-oferecer-opcoes="" onClick={() => mudarOpcoes(adicionarOpcao(formRef.current, pacotes))}>Oferecer 2 ou {MAXIMO_DE_OPCOES} opções</button>
+            <button type="button" data-oferecer-opcoes="" disabled={agenda === null} onClick={() => acrescentarOpcao(pacotes)}>Oferecer 2 ou {MAXIMO_DE_OPCOES} opções</button>
           </div>}
         </fieldset>
 
@@ -1061,12 +1120,13 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
 
 type Conjunto = NonNullable<Detalhe['conjunto']>;
 
-/** 186: na concluída, o que a família escolheu (o pedido foi criado só com ela). */
-function fraseDaEscolha(conjunto: Conjunto) {
+/** 186: na concluída, o que a família escolheu (o pedido foi criado só com ela) e, se o buffet revisou depois, o valor atual. */
+function fraseDaEscolha(conjunto: Conjunto, vigente: Detalhe['vigente']) {
   const i = conjunto.opcoes.findIndex((o) => o.versaoId === conjunto.escolhidaId);
   if (i < 0) return null;
   const o = conjunto.opcoes[i];
-  return <p className={opcoesCss.escolha} data-escolha="">A família escolheu <strong>a opção {LETRAS[i]}, {o.nome}</strong>, por <strong>{brl(o.conteudo.composicao.valorContratoCentavos)}</strong>. O pedido foi criado só com ela.</p>;
+  return <p className={opcoesCss.escolha} data-escolha="">A família escolheu <strong>a opção {LETRAS[i]}, {o.nome}</strong>, por <strong>{brl(o.conteudo.composicao.valorContratoCentavos)}</strong>. O pedido foi criado só com ela.
+    {vigente && vigente.id !== o.versaoId && <> As condições foram revisadas depois; valor atual: <strong>{brl(vigente.conteudo.composicao.valorContratoCentavos)}</strong>.</>}</p>;
 }
 
 /** 186: todas as opções enviadas no link; depois da escolha, qual foi e quais não foram. */
