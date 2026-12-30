@@ -1,20 +1,16 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-// Portão do deploy: o CI aprovou exatamente este conteúdo? (docs/DEPLOY_ENXUTO_20261230.md)
+// Portão do deploy: o CI aprovou exatamente este commit? (docs/DEPLOY_ENXUTO_20261230.md)
 //
-//   node scripts/ci-verde.cjs --sha <sha completo>   antes do deploy: o commit que vai ao ar
-//   node scripts/ci-verde.cjs --pr <número>          antes do merge: a PR foi testada sobre a ponta atual da base
+//   node scripts/ci-verde.cjs --sha <sha completo>
 //
-// Sai 0 só com prova; dúvida, resposta incompleta ou erro sai 1. A prova vem das execuções do ci.yml no GitHub:
-//   1. push em staging: se houve execução para este SHA, só a última decide;
-//   2. sem execução de push (production não tem): a última execução da ponta da PR terminou com sucesso e o merge que ela testou
-//      tem os mesmos arquivos deste commit. O SHA testado vem de um passo do próprio job `ci` ("SHA testado: ..."), que o título
-//      da PR não alcança. Se a base andou depois do CI, os arquivos diferem e o portão recusa.
+// Uma pergunta só, numa consulta só: a última execução de push do ci.yml para este commit terminou com sucesso?
+// Sai 0 só com essa prova. Sem execução, em andamento, com falha, resposta incompleta ou erro: sai 1.
+// O CI de PR não conta: ele testa a PR com a base daquela hora, não o commit que vai ao ar.
 const { execFileSync } = require("node:child_process");
 
 const REPOSITORIO = "felipemenegaz-debug/kidmais-manager";
 const WORKFLOW = ".github/workflows/ci.yml";
-const SHA = /^[0-9a-f]{40}$/;
-const PASSO = /^SHA testado: ([0-9a-f]{40})$/;
+const BRANCHES = ["staging", "production"];
 
 function criarApi(token, buscar = fetch) {
   return async (caminho) => {
@@ -22,66 +18,22 @@ function criarApi(token, buscar = fetch) {
       headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28" },
       signal: AbortSignal.timeout(20_000),
     });
-    if (!resposta.ok) throw new Error(`GitHub respondeu ${resposta.status} em ${caminho.split("?")[0]}`);
+    if (!resposta.ok) throw new Error(`GitHub respondeu ${resposta.status}`);
     return resposta.json();
   };
 }
 
-async function lerCommit(api, sha) {
-  if (!SHA.test(sha)) throw new Error("informe o SHA completo, com 40 caracteres");
-  const commit = await api(`git/commits/${sha}`);
-  if (commit.sha !== sha || !SHA.test(commit.tree?.sha ?? "") || !Array.isArray(commit.parents)) throw new Error("commit não conferido no GitHub");
-  return { arvore: commit.tree.sha, pais: commit.parents.map((pai) => pai.sha) };
-}
-
-/**
- * A execução mais recente do CI para o SHA e o evento: undefined se não houve nenhuma, null se ela ou o job `ci` não terminou
- * com sucesso. Execução sem identificação completa, ou de outro repositório, é erro: não dá para saber se era a mais recente.
- */
-async function ultimaExecucao(api, sha, evento) {
-  const filtro = evento === "push" ? "&branch=staging" : "";
-  const { workflow_runs: lista, total_count: total } = await api(`actions/workflows/ci.yml/runs?head_sha=${sha}&event=${evento}${filtro}&per_page=100`);
+/** Devolve a última execução de push do commit se ela terminou com sucesso, ou null. Resposta que não dá para conferir é erro. */
+async function execucaoVerde(api, sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("informe o SHA completo, com 40 caracteres");
+  const { workflow_runs: lista, total_count: total } = await api(`actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=100`);
   if (!Array.isArray(lista) || total !== lista.length) throw new Error("lista de execuções incompleta");
   for (const run of lista) {
-    if (run.head_sha !== sha || run.event !== evento || run.path !== WORKFLOW || !Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_number)
-      || run.head_repository?.full_name !== REPOSITORIO || (evento === "push" && run.head_branch !== "staging")) throw new Error("execução do CI sem identificação completa");
+    if (run.head_sha !== sha || run.event !== "push" || run.path !== WORKFLOW || !BRANCHES.includes(run.head_branch)
+      || run.head_repository?.full_name !== REPOSITORIO || !Number.isSafeInteger(run.run_number)) throw new Error("execução do CI sem identificação completa");
   }
-  const [run] = lista.sort((a, b) => b.run_number - a.run_number);
-  if (!run) return undefined;
-  if (run.status !== "completed" || run.conclusion !== "success") return null;
-  const { jobs } = await api(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
-  const doCi = Array.isArray(jobs) ? jobs.filter((job) => job.name === "ci") : [];
-  return doCi.length === 1 && doCi[0].conclusion === "success" ? { run, passos: doCi[0].steps } : null;
-}
-
-/** Última execução verde da ponta da PR e o merge que ela testou, ou null. */
-async function mergeTestado(api, ponta) {
-  const ultima = await ultimaExecucao(api, ponta, "pull_request");
-  const provas = Array.isArray(ultima?.passos) ? ultima.passos.filter((passo) => PASSO.test(passo.name) && passo.conclusion === "success") : [];
-  if (provas.length !== 1) return null;
-  const merge = await lerCommit(api, PASSO.exec(provas[0].name)[1]);
-  return merge.pais.length === 2 && merge.pais[1] === ponta ? { run: ultima.run, merge } : null;
-}
-
-/** Devolve a execução que aprovou o conteúdo do commit, ou null. */
-async function execucaoVerde(api, sha) {
-  const commit = await lerCommit(api, sha);
-  const push = await ultimaExecucao(api, sha, "push");
-  if (push !== undefined) return push?.run ?? null;
-  if (commit.pais.length !== 2) return null;
-  const prova = await mergeTestado(api, commit.pais[1]);
-  return prova?.merge.arvore === commit.arvore ? prova.run : null;
-}
-
-/** Devolve a execução que aprovou a PR sobre a ponta atual da base, ou null. */
-async function prVerde(api, numero) {
-  if (!/^[1-9]\d{0,6}$/.test(numero)) throw new Error("informe o número da PR");
-  const pr = await api(`pulls/${numero}`);
-  if (pr.state !== "open" || !SHA.test(pr.head?.sha ?? "") || !/^[\w./-]+$/.test(pr.base?.ref ?? "")) throw new Error("PR fechada ou não conferida no GitHub");
-  const base = await api(`git/ref/heads/${pr.base.ref}`);
-  if (!SHA.test(base.object?.sha ?? "")) throw new Error("ponta da base não conferida no GitHub");
-  const prova = await mergeTestado(api, pr.head.sha);
-  return prova?.merge.pais[0] === base.object.sha ? prova.run : null;
+  const [ultima] = lista.sort((a, b) => b.run_number - a.run_number);
+  return ultima?.status === "completed" && ultima.conclusion === "success" ? ultima : null;
 }
 
 function tokenLocal(env = process.env) {
@@ -89,19 +41,17 @@ function tokenLocal(env = process.env) {
 }
 
 async function principal(argumentos, { env = process.env, api, registrar = console.log } = {}) {
-  const [modo, alvo] = argumentos;
-  const conferir = modo === "--sha" ? execucaoVerde : modo === "--pr" ? prVerde : null;
-  if (argumentos.length !== 2 || !conferir) {
-    registrar("Uso: node scripts/ci-verde.cjs --sha <sha completo> | --pr <número>");
+  const [modo, sha] = argumentos;
+  if (argumentos.length !== 2 || modo !== "--sha") {
+    registrar("Uso: node scripts/ci-verde.cjs --sha <sha completo>");
     return 1;
   }
-  const [oQue, proibido] = modo === "--sha" ? [`o conteúdo de ${alvo}`, "Não publicar."] : [`a PR ${alvo} sobre a ponta atual da base`, "Não juntar: atualize a branch com a base e espere o CI."];
   try {
-    const verde = await conferir(api ?? criarApi(tokenLocal(env)), alvo);
-    registrar(verde ? `PASS: o CI aprovou ${oQue} (${verde.html_url})` : `FAIL: nenhum CI verde para ${oQue}. ${proibido}`);
+    const verde = await execucaoVerde(api ?? criarApi(tokenLocal(env)), sha);
+    registrar(verde ? `PASS: o CI aprovou ${sha} (${verde.html_url})` : `FAIL: nenhum CI de push verde para ${sha}. Não publicar.`);
     return verde ? 0 : 1;
   } catch (erro) {
-    registrar(`FAIL: não foi possível conferir (${erro.message}). ${proibido}`);
+    registrar(`FAIL: não foi possível conferir (${erro.message}). Não publicar.`);
     return 1;
   }
 }

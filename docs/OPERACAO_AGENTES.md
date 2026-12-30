@@ -31,10 +31,10 @@ Leitura somente de metadados pelo Render MCP (`list_services`/`list_deploys`, wo
 
 ### Antes de todo deploy (30/12/2026)
 
-- Onde o comando de build do serviço for `npm run build:render`, o Render só monta o sistema: não roda testes, lint nem `tsc`. Quem barra código quebrado é o CI. Rodar `node scripts/ci-verde.cjs --sha <sha completo>` e publicar só com saída 0. Em production, `--sha` e `--pr` só valem depois que o `ci.yml` novo estiver na branch `production`; até lá, o portão sempre recusa e segue o procedimento atual, com o check completo no build.
+- Onde o comando de build do serviço for `npm run build:render`, o Render só monta o sistema: não roda testes, lint nem `tsc`. Quem barra código quebrado é o CI. Rodar `node scripts/ci-verde.cjs --sha <sha completo>` e publicar só com saída 0. Em production, vale depois que o `ci.yml` novo chegar à branch `production`; até lá, segue o procedimento atual, com o check completo no build.
 - O deploy é do lote de PRs prontas, não de cada PR: skill `juntar-deploys` do workspace (Claude e Codex). Ninguém fica parado esperando lote.
 - Mudança só de variável não pede build novo, salvo `NEXT_PUBLIC_*`.
-- O Blueprint de staging tem sincronização automática: merge que altera o `render.yaml` pode aplicar o arquivo inteiro ao serviço e disparar deploy antes do CI do push. Antes desse merge (e, com o `ci.yml` novo já em production, de todo merge de lá), rodar `node scripts/ci-verde.cjs --pr <número>` e juntar só com saída 0.
+- O Blueprint de staging tem sincronização automática: merge que altera o `render.yaml` pode aplicar o arquivo inteiro ao serviço e disparar deploy antes do CI do push. Esse merge entra sozinho, com o ambiente reservado, o CI da PR verde e a branch atualizada com a ponta de staging.
 - Detalhes e volta: [DEPLOY_ENXUTO_20261230.md](DEPLOY_ENXUTO_20261230.md).
 
 Revalidar identidade, configuração e efeitos relevantes antes de uma escrita. Esta política não cria proteção de branch nem altera permissões do GitHub, Render ou Codex.
