@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { execucaoVerde, principal, REPOSITORIO, WORKFLOW } = require("./ci-verde.cjs");
+const { principal, REPOSITORIO, WORKFLOW } = require("./ci-verde.cjs");
 const render = require("./build-render.cjs");
 const { etapasDoCheck, concorrenciaDosTestes } = require("./regressao-v1-estatica.cjs");
 
@@ -17,21 +17,32 @@ const execucao = (evento, mais = {}) => ({
   head_sha: evento === "push" ? SHA : PONTA, head_branch: evento === "push" ? "staging" : "claude/x",
   display_title: evento === "push" ? `${SHA} staging` : `${TESTADO} Título da PR`, head_repository: { full_name: REPOSITORIO }, ...mais,
 });
-function apiFalsa({ push = [], pr = [], jobs = [{ name: "ci", conclusion: "success" }], alvo = commit(SHA, ARVORE, [BASE, PONTA]), testado = commit(TESTADO, ARVORE, [BASE, PONTA]) } = {}) {
+const CI_NOVO = ler(".github/workflows/ci.yml");
+const CI_ANTIGO = CI_NOVO.replace(/^run-name:.*$/m, "");
+const arquivo = (texto) => ({ encoding: "base64", content: Buffer.from(texto).toString("base64") });
+function apiFalsa({ push = [], pr = [], jobs = [{ name: "ci", conclusion: "success" }], alvo = commit(SHA, ARVORE, [BASE, PONTA]), testado = commit(TESTADO, ARVORE, [BASE, PONTA]), ciPonta = CI_NOVO, ciAlvo = CI_NOVO, total, base = BASE, estado = "open" } = {}) {
   return async (caminho) => {
     if (caminho === `git/commits/${SHA}`) return alvo;
     if (caminho === `git/commits/${TESTADO}`) return testado;
-    if (caminho.startsWith("actions/workflows/ci.yml/runs?")) return { workflow_runs: caminho.includes("event=push") ? push : pr };
+    if (caminho.startsWith("actions/workflows/ci.yml/runs?")) {
+      const lista = caminho.includes("event=push") ? push : pr;
+      return { total_count: total ?? lista.length, workflow_runs: lista };
+    }
+    if (caminho === `contents/${WORKFLOW}?ref=${PONTA}`) return arquivo(ciPonta);
+    if (caminho === `contents/${WORKFLOW}?ref=${SHA}`) return arquivo(ciAlvo);
+    if (caminho === "pulls/12") return { state: estado, head: { sha: PONTA }, base: { ref: "staging" } };
+    if (caminho === "git/ref/heads/staging") return { object: { sha: base } };
     if (/^actions\/runs\/\d+\/jobs\?/.test(caminho)) return { jobs };
     throw new Error(`chamada inesperada: ${caminho}`);
   };
 }
-const recusar = async (casos) => {
-  for (const [nome, caso] of Object.entries(casos)) assert.equal(await execucaoVerde(apiFalsa(caso), SHA), null, nome);
+const rodar = (argumentos, api) => principal(argumentos, { api, registrar: () => {} });
+const recusar = async (casos, argumentos = ["--sha", SHA]) => {
+  for (const [nome, caso] of Object.entries(casos)) assert.equal(await rodar(argumentos, apiFalsa(caso)), 1, nome);
 };
 
 test("push em staging: vale só a última execução deste SHA, inteira e com o job ci aprovado", async () => {
-  assert.equal((await execucaoVerde(apiFalsa({ push: [execucao("push")] }), SHA)).id, 7);
+  assert.equal(await rodar(["--sha", SHA], apiFalsa({ push: [execucao("push")] })), 0);
   await recusar({
     "sem execução": {},
     "falhou": { push: [execucao("push", { conclusion: "failure" })] },
@@ -42,6 +53,9 @@ test("push em staging: vale só a última execução deste SHA, inteira e com o 
     "outra branch": { push: [execucao("push", { head_branch: "claude/x" })] },
     "outro workflow": { push: [execucao("push", { path: ".github/workflows/postgres.yml" })] },
     "outro repositório": { push: [execucao("push", { head_repository: { full_name: "x/y" } })] },
+    "verde antiga, última sem repositório": { push: [execucao("push"), execucao("push", { id: 8, run_number: 8, conclusion: "failure", head_repository: null })] },
+    "verde sem número para ordenar": { push: [execucao("push", { run_number: undefined })] },
+    "lista cortada": { push: [execucao("push")], total: 101 },
     "job ci pulado": { push: [execucao("push")], jobs: [{ name: "ci", conclusion: "skipped" }] },
     "sem job ci": { push: [execucao("push")], jobs: [{ name: "b23-bases", conclusion: "success" }] },
   });
@@ -49,13 +63,15 @@ test("push em staging: vale só a última execução deste SHA, inteira e com o 
 
 test("merge de PR: vale só se o merge que o CI testou tem os mesmos arquivos do commit", async () => {
   const pr = [execucao("pull_request")];
-  assert.equal((await execucaoVerde(apiFalsa({ pr }), SHA)).id, 7);
+  assert.equal(await rodar(["--sha", SHA], apiFalsa({ pr })), 0);
   await recusar({
     "a base andou: arquivos diferentes": { pr, testado: commit(TESTADO, OUTRA, [BASE, PONTA]) },
     "o SHA do título é de outra PR": { pr, testado: commit(TESTADO, ARVORE, [BASE, OUTRA]) },
     "o SHA do título não é um merge": { pr, testado: commit(TESTADO, ARVORE, [PONTA]) },
     "título sem SHA": { pr: [execucao("pull_request", { display_title: "Título da PR" })] },
     "título ausente": { pr: [execucao("pull_request", { display_title: undefined })] },
+    "execução legada com SHA válido no título": { pr, ciPonta: CI_ANTIGO },
+    "ci.yml publicado sem o SHA no título": { pr, ciAlvo: CI_ANTIGO },
     "PR com falha": { pr: [execucao("pull_request", { conclusion: "failure" })] },
     "PR de fork": { pr: [execucao("pull_request", { head_repository: { full_name: "x/y" } })] },
     "commit direto, sem merge": { pr, alvo: commit(SHA, ARVORE, [BASE]) },
@@ -63,7 +79,6 @@ test("merge de PR: vale só se o merge que o CI testou tem os mesmos arquivos do
 });
 
 test("portão do deploy: sai 0 só com prova; dúvida ou erro sai 1", async () => {
-  const rodar = (argumentos, api) => principal(argumentos, { api, registrar: () => {} });
   const verde = apiFalsa({ push: [execucao("push")] });
   assert.equal(await rodar(["--sha", SHA], verde), 0);
   assert.equal(await rodar(["--sha", SHA], apiFalsa()), 1);
@@ -71,7 +86,20 @@ test("portão do deploy: sai 0 só com prova; dúvida ou erro sai 1", async () =
   assert.equal(await rodar(["--sha", SHA], apiFalsa({ push: [execucao("push")], alvo: commit(OUTRA, ARVORE, [BASE, PONTA]) })), 1, "commit trocado");
   assert.equal(await rodar(["--sha", SHA], async () => ({})), 1, "resposta vazia");
   assert.equal(await rodar(["--sha", SHA], async () => { throw new Error("rede"); }), 1, "erro de rede");
-  assert.equal(await rodar([], verde), 2);
+  for (const argumentos of [[], ["--sha"], ["--pr"], ["--sha", SHA, "x"], ["--outro", SHA]]) assert.equal(await rodar(argumentos, verde), 1, argumentos.join(" "));
+});
+
+test("portão do merge: a PR aberta foi testada sobre a ponta atual da base", async () => {
+  const pr = [execucao("pull_request")];
+  assert.equal(await rodar(["--pr", "12"], apiFalsa({ pr })), 0);
+  await recusar({
+    "a base andou": { pr, base: OUTRA },
+    "sem CI": {},
+    "CI em andamento": { pr: [execucao("pull_request", { status: "in_progress", conclusion: null })] },
+    "execução legada": { pr, ciPonta: CI_ANTIGO },
+    "PR fechada": { pr, estado: "closed" },
+  }, ["--pr", "12"]);
+  assert.equal(await rodar(["--pr", "12/x"], apiFalsa({ pr })), 1);
 });
 
 test("ci.yml: o título da execução começa pelo SHA testado e o job ci nunca é pulado", () => {

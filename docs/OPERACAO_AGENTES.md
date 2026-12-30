@@ -34,7 +34,7 @@ Leitura somente de metadados pelo Render MCP (`list_services`/`list_deploys`, wo
 - O Render com `npm run build:render` só monta o sistema: não roda testes, lint nem `tsc`. Quem barra código quebrado é o CI. Rodar `node scripts/ci-verde.cjs --sha <sha completo>` e publicar só com saída 0. Production usa o mesmo portão depois que o comando de build de lá for trocado no painel; até lá, segue com o check completo.
 - O deploy é do lote de PRs prontas, não de cada PR: skill `juntar-deploys` do workspace (Claude e Codex). Ninguém fica parado esperando lote.
 - Mudança só de variável não pede build novo, salvo `NEXT_PUBLIC_*`.
-- O Blueprint de staging tem sincronização automática: merge que altera o `render.yaml` pode aplicar o arquivo inteiro ao serviço.
+- O Blueprint de staging tem sincronização automática: merge que altera o `render.yaml` pode aplicar o arquivo inteiro ao serviço e disparar deploy antes do CI do push. Antes desse merge, e de todo merge em production, rodar `node scripts/ci-verde.cjs --pr <número>` e juntar só com saída 0.
 - Detalhes e volta: [DEPLOY_ENXUTO_20261230.md](DEPLOY_ENXUTO_20261230.md).
 
 Revalidar identidade, configuração e efeitos relevantes antes de uma escrita. Esta política não cria proteção de branch nem altera permissões do GitHub, Render ou Codex.
