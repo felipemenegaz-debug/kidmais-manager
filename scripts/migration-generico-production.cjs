@@ -746,6 +746,15 @@ const MIGRATIONS = Object.freeze({
       restricaoExata('festa_equipe_eventos', 'kidmais185_eventos_autor_check', 'd647087e471dd0f3cdfb95a50477b1b07a16681dac7a8f9871f5788faba30c1c')],
     // ALTER TABLE em festa_equipe_eventos pede a posse dela; nada é criado no schema. Nenhuma linha muda. Sem GRANT.
     privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
+  '186': congelar({escopo: 'orçamento com 2 ou 3 opções no mesmo link: tabela nova vazia proposta_fechamento_opcoes (quais versões da proposta negociada formam o conjunto, a ordem, o nome que a família vê e a recomendada), com três funções e três gatilhos só nela (imutável com a versão publicada; conjunto de 2 ou 3, com uma recomendada e publicado por inteiro, conferido no COMMIT; sem TRUNCATE); proposta_fechamento_versoes ganha só um índice único, alvo da ligação, e nenhuma coluna, função, gatilho ou linha existente muda; o índice e a FK travam proposta_fechamento_versoes para escrita (até SHARE ROW EXCLUSIVE) até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 186 (sem ela, a proposta de um pacote segue igual e a de opções responde NAO_INSTALADO) e montar opções fica atrás de ORCAMENTO_OPCOES_ENABLED, desligada por padrão; exige a 151; aplicação só pelo registro',
+    arquivos: [['precheck', 'database/checks/20261229_186_precheck.sql', 'a5e17166c54f1d9cb9980e46062dc8d2cf636aace978c04694481efdcb35fcdf'],
+      ['migration', 'database/migrations/20261229_186_proposta_opcoes.sql', '0b8faded995985eed44779c967aa8b4edf31c52f1ac99c8b89849b56ad740875'],
+      ['postcheck', 'database/checks/20261229_186_postcheck.sql', '7ca628075f5559f55e03abaa57728d3225dcda395c81d0fd5f6cdc2ad3a91d45']],
+    criados: [tabela('proposta_fechamento_opcoes'), tabela('kidmais186_versao_publicada_uk'), funcao('kidmais186_opcao_guardar()'), funcao('kidmais186_conjunto_conferir()'), funcao('kidmais186_recusar_truncate()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só em proposta_fechamento_versoes (151), que ganha o índice único da ligação e por isso
+    // pede a posse dela; nenhuma coluna, linha ou gatilho dela muda. Os gatilhos (SECURITY INVOKER) leem e
+    // travam proposta_fechamento_versoes com o papel de quem escreve na tabela nova, em execução. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['proposta_fechamento_versoes'], funcoes: [], referenciadas: ['proposta_fechamento_versoes']}}),
   '187': congelar({escopo: 'porta da festa (chegada dos convidados): três tabelas novas vazias, porta_regras_empresa (regra do buffet sobre quem não paga, uma linha por versão), festa_porta_regras (a regra que vale na festa) e festa_chegadas (cada chegada marcada, só quantidades e só acréscimo; desfazer é outra linha), com três funções e cinco gatilhos só nelas; nenhuma tabela, coluna, função, gatilho ou linha existente muda; as FKs travam empresas, usuarios_administrativos, festas, convites e convite_familias em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 187 e fica atrás de PORTA_FESTA_ENABLED, desligada por padrão; exige a 016, a 056, a 073 e a 074; aplicação só pelo registro',
     arquivos: [['precheck', 'database/checks/20261229_187_precheck.sql', 'afe1992af9e37e7e6e92609edb9c0c8cb71ccfd6732a6fc23fbddd12f0623158'],
       ['migration', 'database/migrations/20261229_187_porta_festa.sql', 'f0c4ae659401e2db777d53a9c43a725dffe67e9145d95482667a258ed85d3b8b'],
@@ -1251,7 +1260,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '187']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
