@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
-import { faixasContiguas, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarPontos, type FaixaFixa, type PontoPreco } from "./modelo-preco.ts";
+import { faixasContiguas, gradesIguais, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarGrades, validarPontos, type CategoriaPreco, type FaixaFixa, type GradePreco, type PontoPreco } from "./modelo-preco.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
+import { sqlPacoteExcluido } from "../db/pacote-excluido.ts";
 
 type Contexto = { empresaId: string; usuarioId: string; requestId: string; motivo?: string };
 
@@ -18,36 +19,70 @@ export type LeituraFaixas = {
   /** Preço por convidado único (o mesmo em todo horário): a conversão parte de valor × convidados. */
   porConvidado?: { valor: string };
   aviso: string | null;
-  /** Quando não editável: as grades como estão na tabela (promocional, nobre, por convidado), só para mostrar. */
+  /** As grades como estão na tabela (promocional, nobre, por convidado). */
   grades?: Array<{ categoria: string; porConvidado: boolean; faixas: FaixaFixa[] }>;
+  /**
+   * Só faixas de preço fixo: a tela edita as grades por horário, com { grades } (Felipe, 28/12/2026). `editavel` continua
+   * dizendo se um preço ÚNICO para todo horário pode ser gravado (IA), que apagaria a diferença entre nobre e promocional.
+   */
+  porFaixa?: boolean;
 };
 
-const AVISO_HORARIO = "Este pacote tem preços diferentes conforme o horário. A tela não junta esses valores, para não perder a diferença.";
+const AVISO_HORARIO = "Este pacote tem preços diferentes conforme o horário. Altere cada horário na tela Pacotes.";
 const AVISO_POR_CONVIDADO = "Este pacote cobra por convidado. A tela de faixas não altera esse cálculo.";
 const PRECO_BLOQUEADO = "Não consegui aplicar o preço novo sem mudar o que já foi contratado. Nada foi salvo.";
+const PRECO_MUDOU = "Os preços deste pacote mudaram depois que você abriu a tela. Abra o pacote de novo para ver os preços atuais. Nada foi salvo.";
 const PRECO_NAO_SALVO = "Não foi possível guardar os preços. Nada foi salvo.";
 const PRECO_NAO_PRESERVADO = "Não foi possível preservar o preço atual deste pacote. Nenhuma alteração foi salva.";
 
 /** Pontos (092) ou faixas fixas (modelo anterior, ainda gravado pela ação de pacotes da IA). */
-export type PrecosInformados = FaixaFixa[] | { pontos: PontoPreco[]; conversao?: boolean };
+export type PrecosInformados = FaixaFixa[] | { pontos: PontoPreco[]; conversao?: boolean } | {
+  grades: GradePreco[];
+  /** O que a tela leu ao abrir: outra pessoa pode ter mudado um horário nesse meio-tempo, e a grade enviada o desfaria. */
+  anteriores: GradePreco[];
+};
 
 function pontosIguais(atuais: PontoPreco[], anteriores: PontoPreco[]) {
   return atuais.length === anteriores.length
     && atuais.every((ponto, indice) => ponto.convidados === anteriores[indice]?.convidados && ponto.valor === anteriores[indice]?.valor);
 }
 
-type Prontos = { tipo: "FAIXAS"; faixas: FaixaFixa[] } | { tipo: "PONTOS"; pontos: PontoPreco[]; conversao: boolean };
+type Prontos = { tipo: "FAIXAS"; faixas: FaixaFixa[] } | { tipo: "PONTOS"; pontos: PontoPreco[]; conversao: boolean } | { tipo: "GRADES"; grades: GradePreco[] };
 
-function prontosDe(precos: PrecosInformados, limites: { minimo: number; maximo: number }): Prontos {
+function gradesDaLeitura(leitura: LeituraFaixas): GradePreco[] {
+  return (leitura.grades ?? []).map((g) => ({ categoria: g.categoria as CategoriaPreco, faixas: g.faixas }));
+}
+
+/**
+ * Grades por horário só trocam as grades que a tela leu (mesmo modelo, faixas e valores); preço único não entra em
+ * pacote com preços por horário. Chamar com a tabela corrente travada.
+ */
+function exigirGravavel(precos: PrecosInformados, leitura: LeituraFaixas) {
+  if (!Array.isArray(precos) && "grades" in precos) {
+    if (!leitura.porFaixa || !gradesIguais(precos.anteriores, gradesDaLeitura(leitura))) recusar("PRECO_MUDOU", PRECO_MUDOU, 409);
+  } else if (!leitura.editavel) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
+}
+
+function prontosDe(precos: PrecosInformados, limites: { minimo: number; maximo: number }, leitura?: LeituraFaixas): Prontos {
+  if (!Array.isArray(precos) && "grades" in precos) {
+    return { tipo: "GRADES", grades: validarGrades(precos.grades, leitura ? gradesDaLeitura(leitura) : [], limites) };
+  }
   if (Array.isArray(precos)) return { tipo: "FAIXAS", faixas: validarFaixas(precos, limites) };
   return { tipo: "PONTOS", pontos: validarPontos(precos.pontos, limites), conversao: Boolean(precos.conversao) };
 }
 
 function vazio(prontos: Prontos) {
+  if (prontos.tipo === "GRADES") return prontos.grades.length === 0;
   return prontos.tipo === "FAIXAS" ? prontos.faixas.length === 0 : prontos.pontos.length === 0;
 }
 
 function iguais(prontos: Prontos, leitura: LeituraFaixas) {
+  if (prontos.tipo === "GRADES") {
+    const atuais = gradesDaLeitura(leitura);
+    return prontos.grades.length === atuais.length
+      && prontos.grades.every((g) => faixasIguais(g.faixas, atuais.find((a) => a.categoria === g.categoria)?.faixas ?? []));
+  }
+  if (!leitura.editavel) return false;
   if (prontos.tipo === "FAIXAS") return leitura.pontos.length === 0 && faixasIguais(prontos.faixas, leitura.faixas);
   return leitura.faixas.length === 0 && pontosIguais(prontos.pontos, leitura.pontos);
 }
@@ -148,7 +183,9 @@ export function classificar(linhas: LinhaPreco[], limites?: Limites): LeituraFai
     grupos.set(linha.categoria_horario, `${grupo}|${chave}`);
   }
   const assinaturas = [...grupos.values()];
-  if (new Set(assinaturas).size > 1) return naoEditavel(AVISO_HORARIO, linhas);
+  // Preço só de um horário (nobre ou promocional sozinho): o preço único gravaria GERAL e passaria a valer no outro.
+  const todoHorario = grupos.has("GERAL") || (grupos.has("PADRAO") && grupos.has("NOBRE"));
+  if (new Set(assinaturas).size > 1 || !todoHorario) return { ...naoEditavel(AVISO_HORARIO, linhas), porFaixa: true };
   const categoria = linhas[0]?.categoria_horario;
   const faixas = linhas
     .filter((linha) => linha.categoria_horario === categoria)
@@ -157,7 +194,7 @@ export function classificar(linhas: LinhaPreco[], limites?: Limites): LeituraFai
       convidadosMax: linha.convidados_max == null ? null : Number(linha.convidados_max),
       valor: Number(linha.valor).toFixed(2),
     }));
-  return { editavel: true, faixas, pontos: [], aConfirmar: true, aviso: null };
+  return { editavel: true, faixas, pontos: [], aConfirmar: true, aviso: null, grades: gradesDe(linhas), porFaixa: true };
 }
 
 const CORRENTE = `
@@ -196,7 +233,10 @@ export async function lerFaixasPacote(
   return leitura;
 }
 
-/** Pacotes cujo preço corrente ainda é por faixas ou por convidado (a conversão espera a confirmação do buffet). */
+/**
+ * Pacotes que só ficam editáveis depois de confirmar a conversão: os de preço por convidado. Os de faixas se editam
+ * direto na tela (Felipe, 28/12/2026), então a conversão deles é opcional e não vira pendência.
+ */
 export async function pacotesComPrecoAConfirmar(tx: DbExecutor, empresaId: string): Promise<Set<string>> {
   const tabela = await tabelaDeHoje(tx, empresaId);
   if (!tabela) return new Set();
@@ -206,8 +246,9 @@ export async function pacotesComPrecoAConfirmar(tx: DbExecutor, empresaId: strin
        JOIN pacotes p ON p.id = pp.pacote_id
       WHERE pp.tabela_preco_id = $1::uuid
         AND pp.ativo
+        AND NOT ${sqlPacoteExcluido("p")}
       GROUP BY pp.pacote_id, p.convidados_minimos, p.convidados_maximos
-     HAVING bool_and(pp.tipo_calculo IN ('FIXO', 'POR_CONVIDADO'))`,
+     HAVING bool_and(pp.tipo_calculo = 'POR_CONVIDADO')`,
     [tabela.id],
   );
   const ids = new Set<string>();
@@ -262,6 +303,7 @@ async function criarNaoPublicada(tx: DbExecutor, empresaId: string, origemId: st
   return criada.rows[0]?.id ?? recusar("DADOS_INVALIDOS", PRECO_NAO_SALVO, 500);
 }
 
+/** Copia a tabela inteira, menos o pacote excluído: ele não é mais vendido e ninguém conseguiria corrigir o preço dele. */
 async function copiarAgregado(tx: DbExecutor, empresaId: string, origemId: string, destinoId: string) {
   await tx.query(
     `INSERT INTO precos_pacote (
@@ -272,7 +314,8 @@ async function copiarAgregado(tx: DbExecutor, empresaId: string, origemId: strin
        JOIN pacotes p ON p.id = pp.pacote_id
       WHERE pp.tabela_preco_id = $2::uuid
         AND pp.ativo
-        AND p.empresa_id = $3::uuid`,
+        AND p.empresa_id = $3::uuid
+        AND NOT ${sqlPacoteExcluido("p")}`,
     [destinoId, origemId, empresaId],
   );
   await tx.query(
@@ -291,10 +334,12 @@ async function copiarAgregado(tx: DbExecutor, empresaId: string, origemId: strin
          tabela_preco_id, pacote_id, categoria_horario, cobertura_continua,
          limite_convidados_min, limite_convidados_max
        )
-       SELECT $1::uuid, pacote_id, categoria_horario, cobertura_continua,
-              limite_convidados_min, limite_convidados_max
-         FROM tabela_preco_escopos
-        WHERE tabela_preco_id = $2::uuid
+       SELECT $1::uuid, o.pacote_id, o.categoria_horario, o.cobertura_continua,
+              o.limite_convidados_min, o.limite_convidados_max
+         FROM tabela_preco_escopos o
+         JOIN pacotes p ON p.id = o.pacote_id
+        WHERE o.tabela_preco_id = $2::uuid
+          AND NOT ${sqlPacoteExcluido("p")}
        RETURNING id, pacote_id, categoria_horario
      )
      INSERT INTO tabela_preco_escopo_faixas (escopo_id, convidados_min, convidados_max)
@@ -309,11 +354,12 @@ async function copiarAgregado(tx: DbExecutor, empresaId: string, origemId: strin
   );
 }
 
-async function substituirFaixas(
+/** Uma grade por categoria de horário; o preço único da empresa sem horários entra como GERAL. */
+async function substituirGrades(
   tx: DbExecutor,
   tabelaId: string,
   pacoteId: string,
-  prontas: FaixaFixa[],
+  grades: GradePreco[],
   limites: { minimo: number; maximo: number },
 ) {
   await tx.query(
@@ -332,30 +378,32 @@ async function substituirFaixas(
     `DELETE FROM precos_pacote WHERE tabela_preco_id = $1::uuid AND pacote_id = $2::uuid`,
     [tabelaId, pacoteId],
   );
-  for (const faixa of prontas) {
-    await tx.query(
-      `INSERT INTO precos_pacote (
-         tabela_preco_id, pacote_id, convidados_min, convidados_max, tipo_calculo, valor, categoria_horario
-       ) VALUES ($1::uuid, $2::uuid, $3, $4, 'FIXO', $5, 'GERAL')`,
-      [tabelaId, pacoteId, faixa.convidadosMin, faixa.convidadosMax, faixa.valor],
+  for (const { categoria, faixas } of grades) {
+    if (faixas.length === 0) continue;
+    for (const faixa of faixas) {
+      await tx.query(
+        `INSERT INTO precos_pacote (
+           tabela_preco_id, pacote_id, convidados_min, convidados_max, tipo_calculo, valor, categoria_horario
+         ) VALUES ($1::uuid, $2::uuid, $3, $4, 'FIXO', $5, $6)`,
+        [tabelaId, pacoteId, faixa.convidadosMin, faixa.convidadosMax, faixa.valor, categoria],
+      );
+    }
+    const escopo = await tx.query<{ id: string }>(
+      `INSERT INTO tabela_preco_escopos (
+         tabela_preco_id, pacote_id, categoria_horario, cobertura_continua,
+         limite_convidados_min, limite_convidados_max
+       ) VALUES ($1::uuid, $2::uuid, $4, $3, NULL, NULL)
+       RETURNING id`,
+      [tabelaId, pacoteId, faixasContiguas(faixas, limites), categoria],
     );
-  }
-  if (prontas.length === 0) return;
-  const escopo = await tx.query<{ id: string }>(
-    `INSERT INTO tabela_preco_escopos (
-       tabela_preco_id, pacote_id, categoria_horario, cobertura_continua,
-       limite_convidados_min, limite_convidados_max
-     ) VALUES ($1::uuid, $2::uuid, 'GERAL', $3, NULL, NULL)
-     RETURNING id`,
-    [tabelaId, pacoteId, faixasContiguas(prontas, limites)],
-  );
-  const escopoId = escopo.rows[0]?.id ?? recusar("DADOS_INVALIDOS", PRECO_NAO_SALVO, 500);
-  for (const faixa of prontas) {
-    await tx.query(
-      `INSERT INTO tabela_preco_escopo_faixas (escopo_id, convidados_min, convidados_max)
-       VALUES ($1::uuid, $2, $3)`,
-      [escopoId, faixa.convidadosMin, faixa.convidadosMax],
-    );
+    const escopoId = escopo.rows[0]?.id ?? recusar("DADOS_INVALIDOS", PRECO_NAO_SALVO, 500);
+    for (const faixa of faixas) {
+      await tx.query(
+        `INSERT INTO tabela_preco_escopo_faixas (escopo_id, convidados_min, convidados_max)
+         VALUES ($1::uuid, $2, $3)`,
+        [escopoId, faixa.convidadosMin, faixa.convidadosMax],
+      );
+    }
   }
 }
 
@@ -412,10 +460,11 @@ async function substituirPrecos(
   limites: { minimo: number; maximo: number },
 ) {
   if (prontos.tipo === "PONTOS") await substituirPontos(tx, tabelaId, pacoteId, prontos.pontos);
-  else await substituirFaixas(tx, tabelaId, pacoteId, prontos.faixas, limites);
+  else await substituirGrades(tx, tabelaId, pacoteId, prontos.tipo === "GRADES" ? prontos.grades : [{ categoria: "GERAL", faixas: prontos.faixas }], limites);
 }
 
 function depoisDe(prontos: Prontos) {
+  if (prontos.tipo === "GRADES") return { grades: prontos.grades };
   return prontos.tipo === "PONTOS" ? { pontos: prontos.pontos } : { faixas: prontos.faixas };
 }
 
@@ -538,8 +587,13 @@ function exigirConfirmacaoPorConvidado(leitura: LeituraFaixas, prontos: Prontos)
   }
 }
 
-function porConvidadoDe(leitura: LeituraFaixas) {
-  return leitura.porConvidado ? { porConvidado: leitura.porConvidado } : {};
+function antesDe(leitura: LeituraFaixas) {
+  return {
+    faixas: leitura.faixas,
+    pontos: leitura.pontos,
+    ...(leitura.porConvidado ? { porConvidado: leitura.porConvidado } : {}),
+    ...(leitura.porFaixa ? { grades: gradesDaLeitura(leitura) } : {}),
+  };
 }
 
 export async function gravarFaixasPacote(
@@ -557,8 +611,8 @@ export async function gravarFaixasPacote(
   const leitura = origemId
     ? classificar(await linhasDaTabela(tx, empresaId, pacoteId, origemId), limites)
     : { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null } satisfies LeituraFaixas;
-  if (!leitura.editavel) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
-  const prontos = prontosDe(precos, limites);
+  exigirGravavel(precos, leitura);
+  const prontos = prontosDe(precos, limites, leitura);
   if (iguais(prontos, leitura) || (vazio(prontos) && leitura.faixas.length === 0 && leitura.pontos.length === 0)) {
     return { aplicado: true, aviso: null };
   }
@@ -567,7 +621,7 @@ export async function gravarFaixasPacote(
   if (origemId) await copiarAgregado(tx, empresaId, origemId, tabelaId);
   await substituirPrecos(tx, tabelaId, pacoteId, prontos, limites);
   await concluirTabela(tx, empresaId, origemId, tabelaId, ctx, {
-    antes: { faixas: leitura.faixas, pontos: leitura.pontos, ...porConvidadoDe(leitura), tabelaCorrenteId: origemId },
+    antes: { ...antesDe(leitura), tabelaCorrenteId: origemId },
     depois: { pacoteId, ...depoisDe(prontos), sucessoraDe: origemId },
   }, acaoDe(prontos));
   return { aplicado: true, aviso: null as string | null };
@@ -611,6 +665,25 @@ async function copiarPacoteNaTabela(tx: DbExecutor, origemTabelaId: string, orig
 }
 
 /**
+ * Faixa sem fim só é publicada em pacote sem máximo (047/092). A revisão que define o máximo, sem mexer no preço, fecha
+ * nele a faixa copiada: o valor é o mesmo e o pacote original continua como estava.
+ */
+async function fecharFaixaSemFim(tx: DbExecutor, tabelaId: string, pacoteId: string, maximo: number) {
+  await tx.query(
+    `UPDATE precos_pacote SET convidados_max = $3
+      WHERE tabela_preco_id = $1::uuid AND pacote_id = $2::uuid AND convidados_max IS NULL AND convidados_min <= $3`,
+    [tabelaId, pacoteId, maximo],
+  );
+  await tx.query(
+    `UPDATE tabela_preco_escopo_faixas f SET convidados_max = $3
+       FROM tabela_preco_escopos e
+      WHERE f.escopo_id = e.id AND e.tabela_preco_id = $1::uuid AND e.pacote_id = $2::uuid
+        AND f.convidados_max IS NULL AND f.convidados_min <= $3`,
+    [tabelaId, pacoteId, maximo],
+  );
+}
+
+/**
  * Uma revisão de pacote utilizado e a troca de faixas compartilham a mesma sucessora.
  * O save não pode publicar B e em seguida substituir B por C.
  */
@@ -631,13 +704,16 @@ export async function aplicarPrecoDaRevisao(
     const tabelaId = await criarNaoPublicada(tx, empresaId, origemTabelaId);
     await copiarAgregado(tx, empresaId, origemTabelaId, tabelaId);
     await copiarPacoteNaTabela(tx, origemTabelaId, origemPacoteId, tabelaId, destinoPacoteId);
+    if (linhas.some((l) => l.convidados_max == null)) await fecharFaixaSemFim(tx, tabelaId, destinoPacoteId, limites.maximo);
     await concluirTabela(tx, empresaId, origemTabelaId, tabelaId, ctx, {
       antes: { pacoteOrigemId: origemPacoteId, tabelaCorrenteId: origemTabelaId },
       depois: { pacoteId: destinoPacoteId, precoPreservado: true, sucessoraDe: origemTabelaId },
     });
     return { aplicado: true, aviso: null as string | null };
   }
-  const prontos = prontosDe(precos, limites);
+  const leitura = classificar(linhas, limites);
+  exigirGravavel(precos, leitura);
+  const prontos = prontosDe(precos, limites, leitura);
   if (vazio(prontos)) recusar("PRECO_INCOMPLETO", PRECO_NAO_PRESERVADO, 409);
   if (!origemTabelaId) {
     const tabelaId = await criarNaoPublicada(tx, empresaId, null);
@@ -648,17 +724,15 @@ export async function aplicarPrecoDaRevisao(
     }, acaoDe(prontos));
     return { aplicado: true, aviso: null as string | null };
   }
-  const leitura = classificar(linhas, limites);
-  const manter = leitura.editavel && iguais(prontos, leitura);
-  if (!manter && !leitura.editavel) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
+  const manter = iguais(prontos, leitura);
   if (!manter) exigirConfirmacaoPorConvidado(leitura, prontos);
   const tabelaId = await criarNaoPublicada(tx, empresaId, origemTabelaId);
   await copiarAgregado(tx, empresaId, origemTabelaId, tabelaId);
   await copiarPacoteNaTabela(tx, origemTabelaId, origemPacoteId, tabelaId, destinoPacoteId);
   if (!manter) await substituirPrecos(tx, tabelaId, destinoPacoteId, prontos, limites);
   await concluirTabela(tx, empresaId, origemTabelaId, tabelaId, ctx, {
-    antes: { pacoteOrigemId: origemPacoteId, tabelaCorrenteId: origemTabelaId, faixas: leitura.faixas, pontos: leitura.pontos, ...porConvidadoDe(leitura) },
-    depois: { pacoteId: destinoPacoteId, ...(manter ? { faixas: leitura.faixas, pontos: leitura.pontos } : depoisDe(prontos)), sucessoraDe: origemTabelaId },
+    antes: { pacoteOrigemId: origemPacoteId, tabelaCorrenteId: origemTabelaId, ...antesDe(leitura) },
+    depois: { pacoteId: destinoPacoteId, ...(manter ? antesDe(leitura) : depoisDe(prontos)), sucessoraDe: origemTabelaId },
   }, manter ? undefined : acaoDe(prontos));
   return { aplicado: true, aviso: null as string | null };
 }
@@ -707,6 +781,8 @@ export async function lerPrecosAdicionais(tx: DbExecutor, empresaId: string) {
   return { tabelaCorrente: true, precos };
 }
 
+const PRECO_DE_PACOTE_ANTES = "Publique a tabela de preços dos pacotes antes de definir o valor do adicional.";
+
 /**
  * Preço único do adicional (qualquer número de convidados) pela mesma sucessão das faixas de pacote: nova tabela
  * copiada da corrente, troca só as linhas deste adicional, publica e substitui a anterior. `null` tira o preço (o
@@ -725,7 +801,7 @@ export async function gravarPrecoAdicional(
   await travarEmpresa(tx, empresaId);
   const origemId = await travarCorrente(tx, empresaId);
   if (!origemId) {
-    recusar("TABELA_NAO_PUBLICADA", "Publique a tabela de preços dos pacotes antes de definir o valor do adicional.", 409);
+    recusar("TABELA_NAO_PUBLICADA", PRECO_DE_PACOTE_ANTES, 409);
   }
   const atuais = await tx.query<{ convidados_min: number; convidados_max: number | null; valor: string }>(
     `SELECT convidados_min, convidados_max, valor::text AS valor
@@ -738,6 +814,10 @@ export async function gravarPrecoAdicional(
   if (valor === null ? atuais.rows.length === 0 : unica !== null && Number(unica) === Number(valor)) return { aplicado: false };
   const tabelaId = await criarNaoPublicada(tx, empresaId, origemId);
   await copiarAgregado(tx, empresaId, origemId, tabelaId);
+  // Só fica sem pacote quando todos os que tinham preço foram excluídos: é o mesmo caso de não haver tabela publicada.
+  if (!(await tx.query(`SELECT 1 FROM tabela_preco_escopos WHERE tabela_preco_id = $1::uuid LIMIT 1`, [tabelaId])).rows[0]) {
+    recusar("TABELA_NAO_PUBLICADA", PRECO_DE_PACOTE_ANTES, 409);
+  }
   await tx.query(`DELETE FROM precos_adicional WHERE tabela_preco_id = $1::uuid AND adicional_id = $2::uuid`, [tabelaId, adicionalId]);
   if (valor !== null) {
     await tx.query(
@@ -771,6 +851,7 @@ export async function publicarTabelaSucessora(
   if (origemId) await copiarAgregado(tx, empresaId, origemId, tabelaId);
   const depois = await preencher(tabelaId, origemId);
   const lacunas = await tx.query<{ codigo: string; detalhe: string }>(`SELECT codigo, detalhe FROM kidmais_047_lacunas_escopo($1::uuid)`, [tabelaId]);
+  if (lacunas.rows.some((l) => l.codigo === "ESCOPO_AUSENTE")) recusar("TABELA_NAO_PUBLICADA", PRECO_DE_PACOTE_ANTES, 409);
   if (lacunas.rows.length) {
     recusar("PRECO_INCOMPLETO", `A tabela importada ficou incompleta: ${lacunas.rows.slice(0, 3).map((l) => `${l.codigo} (${l.detalhe})`).join("; ")}. Nada foi publicado.`, 409);
   }
@@ -848,7 +929,7 @@ export async function lerPrecosCorrentes(tx: DbExecutor, empresaId: string) {
   if (!tabela) return { tabelaId: null as string | null, pacotes: [], adicionais: [] };
   const pacotes = await tx.query<{ pacote_id: string; categoria_horario: string; tipo_calculo: string; convidados_min: number; convidados_max: number | null; valor: string }>(
     `SELECT pp.pacote_id::text AS pacote_id, pp.categoria_horario, pp.tipo_calculo, pp.convidados_min, pp.convidados_max, pp.valor::text AS valor
-       FROM precos_pacote pp JOIN pacotes p ON p.id = pp.pacote_id AND p.empresa_id = $2::uuid
+       FROM precos_pacote pp JOIN pacotes p ON p.id = pp.pacote_id AND p.empresa_id = $2::uuid AND NOT ${sqlPacoteExcluido("p")}
       WHERE pp.tabela_preco_id = $1::uuid AND pp.ativo
       ORDER BY pp.pacote_id, pp.categoria_horario, pp.convidados_min`,
     [tabela.id, empresaId],

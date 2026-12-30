@@ -47,12 +47,13 @@ test("por convidado que a tela não junta continua só leitura", () => {
   }
 });
 
-test("faixas fixas continuam como antes e a lista de pacotes a confirmar inclui por convidado", () => {
+test("faixas fixas se editam direto e a lista de pacotes a confirmar só tem por convidado", () => {
   const fixas = classificar([linha("4500.00", "GERAL", "FIXO", 20, 30)]);
   assert.equal(fixas.aConfirmar, true);
   assert.equal(fixas.porConvidado, undefined);
   assert.equal(fixas.faixas.length, 1);
-  assert.match(fonte, /HAVING bool_and\(pp\.tipo_calculo IN \('FIXO', 'POR_CONVIDADO'\)\)/);
+  assert.equal(fixas.porFaixa, true);
+  assert.match(fonte, /HAVING bool_and\(pp\.tipo_calculo = 'POR_CONVIDADO'\)/);
   assert.match(fonte, /pontosDePorConvidado\(leitura\.porConvidado\.valor, limites\)/);
 });
 
@@ -71,7 +72,9 @@ test("preço por convidado só muda pela confirmação, na tela, na revisão e n
   const vezes = (texto: string, trecho: string) => texto.split(trecho).length - 1;
   assert.ok(fonte.includes('if (leitura.porConvidado && !(prontos.tipo === "PONTOS" && prontos.conversao))'));
   assert.equal(vezes(fonte, "exigirConfirmacaoPorConvidado(leitura, prontos);"), 2);
-  assert.equal(vezes(fonte, "...porConvidadoDe(leitura)"), 2);
+  assert.equal(vezes(fonte, "...antesDe(leitura), tabelaCorrenteId"), 1);
+  assert.equal(vezes(fonte, "tabelaCorrenteId: origemTabelaId, ...antesDe(leitura) }"), 1);
+  assert.ok(fonte.includes("{ porConvidado: leitura.porConvidado }"));
   assert.ok(fonte.includes("classificar(await linhasDaTabela(tx, empresaId, pacoteId, origemId), limites)"));
   assert.ok(fonte.includes("classificar(linhas, limites)"));
   const walle = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../inteligencia/acoes/pacotes.ts"), "utf8");
@@ -188,7 +191,7 @@ test("revisão do pacote: conversão confirmada grava os pontos no pacote novo e
 test("confirmação do Pocket: 20 convidados de R$ 3.800 para R$ 4.000 mostra o aumento", async () => {
   const modeloPreco = await import("./modelo-preco.ts");
   const { achar, carregarComponente, cssFalso, texto } = await import("../../components/admin/teste-componente.ts");
-  const precos = carregarComponente("components/admin/PrecosPorQuantidade.tsx", {
+  const precos = carregarComponente("components/admin/PrecosPorQuantidade.tsx", { "./PreencherPrecos": { PreencherPrecos: () => null },
     "@/lib/comercial/modelo-preco": modeloPreco, "./precos-quantidade.module.css": cssFalso, "./workspace.module.css": cssFalso,
   }).modulo;
   const nova = () => carregarComponente("components/admin/ConfirmarPrecosPacote.tsx", {

@@ -206,6 +206,7 @@ export default function ImportacaoTabelaPrecos() {
               </select>
             </label>
           </div>
+          {p.pacoteId && p.cobranca !== 'SOB_CONSULTA' && Boolean(p.atual?.grades.length) && <p className={imp.ajuda} data-aviso-troca-precos>Este pacote já tem preços. Publicar troca todos eles pelos do documento, inclusive os que você mudou na tela Pacotes. Para manter os preços de hoje, escolha “Ignorar”.</p>}
           {p.cobranca === 'SOB_CONSULTA' && <p className={imp.ajuda}>Sem preço no PDF: o preço atual do pacote não muda.</p>}
           {p.cobranca === 'POR_CONVIDADO' && <div className={imp.linha2}>
             <label>Valor por convidado<input inputMode="decimal" defaultValue={p.porConvidado?.toString().replace('.', ',') ?? ''} onBlur={(e) => mudarPacote(pacoteAberto, { porConvidado: lerValor(e.target.value), confirmado: false })} /></label>
