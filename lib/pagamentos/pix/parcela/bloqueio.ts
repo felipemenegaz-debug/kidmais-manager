@@ -52,6 +52,10 @@ export async function parcelaComPixEmAndamento(tx: DbExecutor, empresaId: string
 
 export type FatoPix = { origem: 'CONFERENCIA' | 'COBRANCA'; id: string };
 export type PixSemDesfecho = 'SEM_RESPOSTA' | 'DESCONECTADO' | 'CONFERIDO_SEM_BAIXA';
+const origemDoFato = (peso: number) => (peso === 3 ? 'CONFERENCIA' as const : 'COBRANCA' as const);
+/** Cobrança e conferência são de tabelas diferentes: o id sozinho não diz qual é o fato. */
+export const chaveDoFato = (f: FatoPix) => `${f.origem}:${f.id}`;
+
 /**
  * Lembretes (29/12/2026): Pix da parcela que ainda não virou baixa e NÃO está na lista aberta. Só leitura.
  *  - SEM_RESPOSTA: emissão sem desfecho (CRIANDO, INCERTA: o provedor pode ter recebido o pedido) ou ATIVA cuja última
@@ -60,7 +64,7 @@ export type PixSemDesfecho = 'SEM_RESPOSTA' | 'DESCONECTADO' | 'CONFERIDO_SEM_BA
  *    encerrada não deixa prova de que concluiu (consultado_em avança antes da consulta), então segura até uma pessoa resolver;
  *  - CONFERIDO_SEM_BAIXA: a equipe clicou em "Já conferi" (que nunca grava dinheiro) e nenhum recebimento da parcela
  *    foi confirmado depois (vale a hora da confirmação, não a do registro). Prevalece: já houve uma pessoa olhando.
- * `liberados` (188): ids dos fatos que uma pessoa já conferiu e liberou; um fato novo, de id novo, volta a segurar.
+ * `liberados` (188): os fatos (chaveDoFato) que uma pessoa já conferiu e liberou; um fato novo, de id novo, volta a segurar.
  * `fatos`: os que ainda seguram e que uma pessoa pode liberar. SEM_RESPOSTA não é liberável: o sistema ainda está tentando.
  * Não prova que a parcela não foi paga: quem for enviar precisa consultar o provedor e reler o saldo na hora.
  */
@@ -84,10 +88,10 @@ export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string
   // Em ordem de peso: a última linha de cada parcela decide a situação.
   for (const l of r.rows) {
     const peso = Number(l.peso);
-    if (peso > 1 && liberados.has(l.id)) continue;
+    if (peso > 1 && liberados.has(chaveDoFato({ origem: origemDoFato(peso), id: l.id }))) continue;
     const p = mapa.get(l.parcela_id) ?? { situacao: 'SEM_RESPOSTA' as PixSemDesfecho, fatos: [] };
     p.situacao = (['SEM_RESPOSTA', 'DESCONECTADO', 'CONFERIDO_SEM_BAIXA'] as const)[peso - 1];
-    if (peso > 1) p.fatos.push({ origem: peso === 3 ? 'CONFERENCIA' : 'COBRANCA', id: l.id });
+    if (peso > 1) p.fatos.push({ origem: origemDoFato(peso), id: l.id });
     mapa.set(l.parcela_id, p);
   }
   return mapa;

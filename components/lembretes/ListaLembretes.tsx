@@ -58,7 +58,7 @@ export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, antes:
     return depois.livres.some((x) => x.parcelas.some((p) => p.parcelaId === pedido.parcelaId)) ? `Lembrete de ${l.familia} liberado. Ele está em Para lembrar.`
       : `Liberado, mas ainda há outro motivo para não lembrar ${l.familia}. Veja em Não lembrar agora.`;
   }
-  if (!depois.livres.some((x) => (l.motivo === 'PAUSADO_FAMILIA' ? x.clienteId === l.clienteId : x.chave === l.chave))) return `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`;
+  if (!depois.livres.some((x) => (l.motivo === 'PAUSADO_FAMILIA' ? x.clienteId === l.clienteId : l.chaves.some((k) => x.chaves.includes(k))))) return `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`;
   return l.motivo === 'PAUSADO_FAMILIA' ? `${l.familia} voltou para a lista.` : `A mensagem de ${l.familia} voltou para a lista.`;
 }
 /** 5511955000001 → (11) 95500-0001; formato desconhecido aparece como está. */
@@ -228,7 +228,7 @@ export default function ListaLembretes() {
                   {l.motivo && <><p className={styles.motivo}>{MOTIVOS[l.motivo].titulo}</p><p>{acaoDaLinha(l)}</p></>}</div>
                 <div className={styles.botoes}>
                   {!l.motivo && dados.podePausar && <button type="button" className={styles.leve} disabled={parado} aria-label={`Não enviar para ${l.familia}`} onClick={() => setDialogo({ tipo: 'pausar', linha: l })}>Não enviar</button>}
-                  {ehPausa(l.motivo) && <button type="button" className={styles.leve} disabled={parado} aria-label={`${l.motivo === 'PAUSADO_FAMILIA' ? 'Voltar a família para a lista' : 'Voltar para a lista'}: ${l.familia}`} onClick={() => void decidir(l, { acao: 'voltar', chave: l.chave })}>{l.motivo === 'PAUSADO_FAMILIA' ? 'Voltar a família para a lista' : 'Voltar para a lista'}</button>}
+                  {ehPausa(l.motivo) && <button type="button" className={styles.leve} disabled={parado} aria-label={`${l.motivo === 'PAUSADO_FAMILIA' ? 'Voltar a família para a lista' : 'Voltar para a lista'}: ${l.familia}`} onClick={() => void decidir(l, { acao: 'voltar', pausas: l.pausas })}>{l.motivo === 'PAUSADO_FAMILIA' ? 'Voltar a família para a lista' : 'Voltar para a lista'}</button>}
                   {l.liberar && <button type="button" className={styles.leve} disabled={parado} aria-label={`Liberar lembrete de ${l.familia}`} onClick={() => setDialogo({ tipo: 'liberar', linha: l })}>Liberar lembrete</button>}
                   {l.texto && <><button type="button" className={styles.leve} aria-expanded={mostra} onClick={() => setAberta(mostra ? null : l.chave)}>{mostra ? 'Fechar texto' : 'Ver texto'}</button>
                     <button type="button" disabled={Boolean(lido?.erro)} aria-describedby={lido?.erro ? `parado-${l.chave}` : undefined} onClick={() => void copiar(l)}>Copiar texto</button></>}
@@ -243,6 +243,6 @@ export default function ListaLembretes() {
         </div>
       </section>
     </>}
-    {dialogo && <DialogoLembrete key={`${dialogo.tipo}-${dialogo.linha.chave}`} acao={dialogo} detalhe={detalheDoLembrete(dialogo.linha)} gravando={gravando} aoFechar={fecharDialogo} aoConfirmar={(p) => void decidir(dialogo.linha, p)} />}
+    {dialogo && <DialogoLembrete key={`${dialogo.tipo}-${dialogo.linha.chave}`} acao={dialogo} detalhe={detalheDoLembrete(dialogo.linha)} gravando={gravando} desatualizada={Boolean(lido?.erro)} aoFechar={fecharDialogo} aoConfirmar={(p) => void decidir(dialogo.linha, p)} />}
   </main>;
 }

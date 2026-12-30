@@ -33,7 +33,7 @@ const { confirmarRecebimentoPix, jaConferi, linhasAbertasPix } = carregar<typeof
 const { criarSimuladorAsaas } = carregar<typeof import("../pagamentos/pix/provedor/falso.ts")>("lib/pagamentos/pix/provedor/falso.ts");
 const { registrarRecebimentoPagamento } = carregar<typeof import("../pagamentos/services/pagamento.service.ts")>("lib/pagamentos/services/pagamento.service.ts");
 const { listarLembretes } = carregar<typeof import("./servico.ts")>("lib/lembretes/servico.ts");
-const { decidirLembrete } = carregar<typeof import("./pausas.ts")>("lib/lembretes/pausas.ts");
+const { pedidoLembrete, decidirLembrete } = carregar<typeof import("./pausas.ts")>("lib/lembretes/pausas.ts");
 const { hojeBrasilia, somarDias } = carregar<typeof import("../financeiro/calculos.ts")>("lib/financeiro/calculos.ts");
 
 type Deps = Parameters<Emissao["emitirPixDaParcela"]>[0];
@@ -220,4 +220,4 @@ const situacao = (l: Lista, parcela: string) => {
   return livre ? "LIVRE" : presa?.motivo ?? null;
 };
 
-export { codigo, novaEmpresaCom, contrato, carregar, transacaoSalva, instalarPool, executor, umId, opt, ENV, HOJE, VENCE, somarDias, criarSimuladorAsaas, conectarProvedorPix, desconectarProvedorPix, emitirPixDaParcela, conciliarCobranca, confirmarRecebimentoPix, jaConferi, linhasAbertasPix, registrarRecebimentoPagamento, listarLembretes, decidirLembrete, lista, situacao, type Deps, type Empresa, type Lista };
+export { codigo, novaEmpresaCom, contrato, carregar, transacaoSalva, instalarPool, executor, umId, opt, ENV, HOJE, VENCE, somarDias, criarSimuladorAsaas, conectarProvedorPix, desconectarProvedorPix, emitirPixDaParcela, conciliarCobranca, confirmarRecebimentoPix, jaConferi, linhasAbertasPix, registrarRecebimentoPagamento, listarLembretes, decidirLembrete, pedidoLembrete, lista, situacao, type Deps, type Empresa, type Lista };

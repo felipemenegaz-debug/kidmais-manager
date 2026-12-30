@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 import type { PedidoLembrete } from "./pausas.ts";
-import { conciliarCobranca, conectarProvedorPix, contrato, criarSimuladorAsaas, decidirLembrete, desconectarProvedorPix, emitirPixDaParcela, ENV, HOJE, instalarPool, jaConferi,
-  lista, codigo, novaEmpresaCom, opt, situacao, somarDias, transacaoSalva, umId, VENCE, type Deps, type Empresa, type Lista } from "./fixture.postgres.test-apoio.ts";
+import { pedidoLembrete, conciliarCobranca, conectarProvedorPix, contrato, criarSimuladorAsaas, decidirLembrete, desconectarProvedorPix, emitirPixDaParcela, ENV, HOJE, instalarPool, jaConferi,
+  lista, listarLembretes, codigo, novaEmpresaCom, opt, situacao, somarDias, transacaoSalva, umId, VENCE, type Deps, type Empresa, type Lista } from "./fixture.postgres.test-apoio.ts";
 
 /**
  * Lembretes (fatia 1b) no PostgreSQL DESCARTÁVEL: pausar uma mensagem ou a família, voltar e liberar a parcela presa por um Pix
@@ -54,7 +54,7 @@ test("sem a 188: a lista é a de antes e decidir responde 503", { skip: !opt(), 
   const l = await lista(db, A.id);
   assert.equal(l.podePausar, false);
   assert.equal(situacao(l, c.parcelas[0]), "LIVRE");
-  await assert.rejects(decidir({ acao: "pausar", chave: l.livres[0].chave, alcance: "MENSAGEM" }), recusado("LEMBRETES_INDISPONIVEL", 503));
+  await assert.rejects(decidir({ acao: "pausar", chaves: l.livres[0].chaves, alcance: "MENSAGEM" }), recusado("LEMBRETES_INDISPONIVEL", 503));
 }, true));
 
 test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra empresa e permissão", { skip: !opt(), timeout: 600_000 }, () => preparar(async (db, A, decidir) => {
@@ -68,41 +68,58 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
   const linhas = async () => (await db.query<{ alcance: string; valendo: boolean }>("SELECT alcance, desfeita_em IS NULL AS valendo FROM lembrete_pausas WHERE empresa_id = $1::uuid ORDER BY criada_em, id", [A.id])).rows;
 
   // Uma mensagem: só ela sai, sem texto para copiar, e as outras não mudam de dia.
-  const pausada = await decidir({ acao: "pausar", chave: m.chave, alcance: "MENSAGEM" });
+  const pausada = await decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" });
   const linha = pausada.impedidas.find((x) => x.chave === m.chave)!;
   assert.deepEqual([linha.motivo, linha.texto, linha.parcelas.length, linha.envio], ["PAUSADO_MENSAGEM", null, 2, m.envio]);
   const semEla = antes.livres.filter((x) => x.chave !== m.chave).map((x) => [x.chave, x.envio]);
   assert.deepEqual(pausada.livres.map((x) => [x.chave, x.envio]), semEla);
   assert.deepEqual(await lista(db, A.id), pausada, "o que a rota devolve é o que a tela lê depois");
   assert.deepEqual(await linhas(), [{ alcance: "MENSAGEM", valendo: true }, { alcance: "MENSAGEM", valendo: true }], "uma por parcela");
-  assert.deepEqual(await decidir({ acao: "pausar", chave: m.chave, alcance: "MENSAGEM" }), pausada, "repetir o clique não empilha");
+  assert.deepEqual(await decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" }), pausada, "repetir o clique não empilha");
   assert.equal((await linhas()).length, 2);
-  // Tela velha: a mensagem já não está livre para pausar a família por ela, nem existe com outra chave.
-  await assert.rejects(decidir({ acao: "pausar", chave: m.chave, alcance: "FAMILIA" }), recusado("LEMBRETE_MUDOU", 409));
-  await assert.rejects(decidir({ acao: "voltar", chave: `PARCELA_ANTES:${randomUUID()}:${VENCE}` }), recusado("LEMBRETE_MUDOU", 409));
+  // Tela velha: a mensagem precisa juntar exatamente o que a pessoa viu, e a volta aponta pausas que existem.
+  const voltarM = { acao: "voltar" as const, pausas: linha.pausas };
+  await assert.rejects(decidir({ acao: "pausar", chaves: [...m.chaves, `PARCELA_ANTES:${randomUUID()}:${VENCE}`], alcance: "MENSAGEM" }), recusado("LEMBRETE_MUDOU", 409));
+  await assert.rejects(decidir({ acao: "pausar", clienteId: randomUUID(), alcance: "FAMILIA" }), recusado("LEMBRETE_MUDOU", 409));
+  await assert.rejects(decidir({ acao: "voltar", pausas: [linha.pausas[0]] }), recusado("LEMBRETE_MUDOU", 409), "metade da mensagem");
+  await assert.rejects(decidir({ acao: "voltar", pausas: [randomUUID()] }), recusado("LEMBRETE_MUDOU", 409));
 
   // Outra empresa não alcança a mensagem, nem pedindo a empresa alheia.
-  await assert.rejects(decidir({ acao: "voltar", chave: m.chave }, B), recusado("LEMBRETE_MUDOU", 409));
-  await assert.rejects(decidirLembrete(B.sessao as never, A.id, { acao: "voltar", chave: m.chave }, ctx()));
+  await assert.rejects(decidir(voltarM, B), recusado("LEMBRETE_MUDOU", 409));
+  await assert.rejects(decidirLembrete(B.sessao as never, A.id, voltarM, ctx()));
   assert.deepEqual(await lista(db, A.id), pausada, "nada mudou, e a mensagem do dia continua livre");
   assert.equal(daParcela(pausada, c.parcelas[0], "PARCELA_NO_DIA")[0].motivo, null);
 
-  const voltou = await decidir({ acao: "voltar", chave: m.chave });
+  const voltou = await decidir(voltarM);
   assert.deepEqual(voltou, antes, "voltar devolve a lista inteira de antes");
-  assert.deepEqual(await decidir({ acao: "voltar", chave: m.chave }), antes, "repetir a volta não é erro");
+  assert.deepEqual(await decidir(voltarM), antes, "repetir a volta não é erro");
   assert.deepEqual((await linhas()).map((x) => x.valendo), [false, false], "a história fica");
 
   // Família inteira: parcela e festa; a outra família não sente.
-  await decidir({ acao: "pausar", chave: m.chave, alcance: "MENSAGEM" });
-  const doDia = daParcela(antes, c.parcelas[0], "PARCELA_NO_DIA")[0];
-  const familia = await decidir({ acao: "pausar", chave: doDia.chave, alcance: "FAMILIA" });
+  const voltarAvulsa = { acao: "voltar" as const, pausas: (await decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" })).impedidas.find((x) => x.chave === m.chave)!.pausas };
+  const pausarFamilia = { acao: "pausar" as const, alcance: "FAMILIA" as const, clienteId: c.cliente };
+  const familia = await decidir(pausarFamilia);
+  assert.deepEqual(await decidir(pausarFamilia), familia, "repetir não empilha");
+  // Clique velho para voltar a mensagem não reativa a família.
+  await assert.rejects(decidir(voltarAvulsa), recusado("LEMBRETE_MUDOU", 409));
+  assert.deepEqual(await decidir({ acao: "pausar", chaves: m.chaves, alcance: "MENSAGEM" }), familia, "a pausa avulsa continua gravada");
   const dela = antes.livres.filter((x) => x.clienteId === c.cliente);
   assert.ok(dela.length >= 4 && dela.some((x) => x.festa), "parcela e festa");
   assert.deepEqual(familia.impedidas.filter((x) => x.clienteId === c.cliente).map((x) => [x.chave, x.motivo]), dela.map((x) => [x.chave, "PAUSADO_FAMILIA"]));
   assert.equal(situacao(familia, outra.parcelas[0]), "LIVRE");
   // Parcela nova da família pausada também não entra.
-  const deNovo = await decidir({ acao: "voltar", chave: doDia.chave });
+  const voltarFamilia = { acao: "voltar" as const, pausas: familia.impedidas.find((x) => x.chave === m.chave)!.pausas };
+  const deNovo = await decidir(voltarFamilia);
   assert.deepEqual(deNovo.impedidas.map((x) => [x.chave, x.motivo]), [[m.chave, "PAUSADO_MENSAGEM"]], "a pausa só da mensagem continua");
+  assert.deepEqual(await decidir(voltarFamilia), deNovo, "repetir a volta da família não desfaz a pausa da mensagem");
+
+  // Parcela nova no mesmo vencimento: a tela velha não pausa o que a pessoa não viu.
+  const replica = async (sql: string, v: unknown[]) => { await db.query("SET LOCAL session_replication_role = replica"); await db.query(sql, v); await db.query("SET LOCAL session_replication_role = origin"); };
+  const n = await contrato(db, A, [{ valor: 50, vencimento: VENCE }, { valor: 60, vencimento: somarDias(VENCE, 7) }]);
+  const vista = daParcela(await lista(db, A.id), n.parcelas[0], "PARCELA_ANTES")[0];
+  await replica("UPDATE pagamento_parcelas SET vencimento = $2::date WHERE id = $1::uuid", [n.parcelas[1], VENCE]);
+  await assert.rejects(decidir({ acao: "pausar", chaves: vista.chaves, alcance: "MENSAGEM" }), recusado("LEMBRETE_MUDOU", 409));
+  assert.equal(daParcela(await lista(db, A.id), n.parcelas[1], "PARCELA_ANTES")[0].chaves.length, 2);
 
   // Mudou o vencimento: é outra mensagem.
   await db.query("SET LOCAL session_replication_role = replica");
@@ -124,6 +141,21 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
   await recusa(db, "DELETE FROM lembrete_pausas", [], /pausa não é apagada/);
   await recusa(db, "UPDATE lembrete_pausas SET desfeita_em = NULL, desfeita_por = NULL WHERE desfeita_em IS NOT NULL", [], /só pode ser desfeita, uma vez/);
   await recusa(db, "TRUNCATE lembrete_pausas", [], /não aceita TRUNCATE/);
+}));
+
+test("a hora é a de quando a vez chega: quem esperou a trava e passou das 18h não decide pela lista de hoje", { skip: !opt(), timeout: 300_000 }, () => preparar(async (db, A) => {
+  const dia = "2030-01-16", as17 = new Date(`${dia}T20:00:00Z`), as18 = new Date(`${dia}T21:00:01Z`);
+  const c = await contrato(db, A, [{ valor: 100, vencimento: dia }], { evento: "2030-06-01" });
+  const deHoje = (await listarLembretes(db as never, A.id, as17)).livres.find((x) => x.parcelas.some((p) => p.parcelaId === c.parcelas[0]))!;
+  assert.equal(deHoje.envio, dia);
+  const consultas: string[] = [];
+  const original = db.query.bind(db) as (...a: unknown[]) => unknown;
+  (db as { query: unknown }).query = (...a: unknown[]) => { consultas.push(String((a[0] as { text?: string })?.text ?? a[0])); return original(...a); };
+  try {
+    const relogio = () => { assert.ok(consultas.some((q) => /empresas[\s\S]*FOR (NO KEY )?UPDATE/.test(q)), "a hora só é lida com a empresa travada"); return as18; };
+    await assert.rejects(decidirLembrete(A.sessao as never, null, { acao: "pausar", alcance: "MENSAGEM", chaves: deHoje.chaves }, ctx(), relogio), recusado("LEMBRETE_MUDOU", 409));
+  } finally { (db as { query: unknown }).query = original; }
+  await decidirLembrete(A.sessao as never, null, { acao: "pausar", alcance: "MENSAGEM", chaves: deHoje.chaves }, ctx(), () => as17);
 }));
 
 test("liberar: só o Pix que a pessoa viu e conferiu; fato novo segura de novo; nenhum dinheiro é gravado", { skip: !opt(), timeout: 600_000 }, () => preparar(async (db, A, decidir) => {
@@ -159,6 +191,7 @@ test("liberar: só o Pix que a pessoa viu e conferiu; fato novo segura de novo; 
   assert.deepEqual([conferida.motivo, conferida.liberar], ["PIX_CONFERIDO_SEM_BAIXA", { parcelaId: p, fatos: [{ origem: "CONFERENCIA", id: l1.id }] }]);
   await assert.rejects(decidir({ acao: "liberar", parcelaId: p, fatos: [{ origem: "CONFERENCIA", id: randomUUID() }] }), recusado("LEMBRETE_MUDOU", 409), "fato que não é o da tela");
   const pedido = { acao: "liberar" as const, ...conferida.liberar! };
+  assert.ok(pedidoLembrete.safeParse({ ...pedido, fatos: Array.from({ length: 120 }, () => ({ origem: "COBRANCA", id: randomUUID() })) }).success, "a rota aceita quantos fatos a tela mostrar");
   const antes = await dinheiro();
   const solta = await decidir(pedido);
   assert.equal(situacao(solta, p), "LIVRE");
@@ -179,7 +212,13 @@ test("liberar: só o Pix que a pessoa viu e conferiu; fato novo segura de novo; 
   await desconectarProvedorPix(deps(), A.sessao as never, A.id, ctx());
   const desligada = presa(await lista(db, A.id), q);
   assert.deepEqual([desligada.motivo, desligada.liberar!.fatos], ["PIX_DESCONECTADO", [{ origem: "COBRANCA", id: e3.id }]]);
-  assert.equal(situacao(await decidir({ acao: "liberar", ...desligada.liberar! }), q), "LIVRE");
+  // A conferência da outra parcela com o MESMO id da cobrança: liberar uma não solta a outra.
+  await db.query("SET LOCAL session_replication_role = replica");
+  await db.query("UPDATE pix_a_conferir SET id = $2::uuid WHERE id = $1::uuid", [l2.id, e3.id]);
+  await db.query("SET LOCAL session_replication_role = origin");
+  const soltaQ = await decidir({ acao: "liberar", ...desligada.liberar! });
+  assert.deepEqual([situacao(soltaQ, q), situacao(soltaQ, p)], ["LIVRE", "PIX_CONFERIDO_SEM_BAIXA"]);
+  await assert.rejects(decidir({ acao: "liberar", parcelaId: q, fatos: [{ origem: "CONFERENCIA", id: e3.id }] }), recusado("LEMBRETE_MUDOU", 409), "origem trocada não é repetição");
   sim.pagar("cred-lb", e3.externo, { liquido: 98 });
   await conectar();
   assert.equal(await conciliarCobranca(deps(), A.id, e3.id), "CONFERIR");
@@ -195,7 +234,7 @@ test("liberar: só o Pix que a pessoa viu e conferiu; fato novo segura de novo; 
   const inserir = "INSERT INTO lembrete_liberacoes (empresa_id, parcela_id, conferencia_id, cobranca_id, liberada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid)";
   await recusa(db, inserir, [A.id, q, l2.id, null, A.gestor], /já conferido desta parcela/);
   await recusa(db, inserir, [A.id, s.parcelas[0], null, e4.id, A.gestor], /conta desligada desta parcela/);
-  await recusa(db, inserir, [A.id, p, l2.id, e4.id, A.gestor], /conta desligada|kidmais188_liberacao_fato/);
+  await recusa(db, inserir, [A.id, p, e3.id, e4.id, A.gestor], /conta desligada|kidmais188_liberacao_fato/);
   await recusa(db, "UPDATE lembrete_liberacoes SET liberada_em = now()", [], /não aceita UPDATE/);
   await recusa(db, "DELETE FROM lembrete_liberacoes", [], /não aceita DELETE/);
   assert.equal(await dinheiro(), antes);

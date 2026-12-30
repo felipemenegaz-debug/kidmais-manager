@@ -4,8 +4,9 @@ import { exigirAcessoComercial } from "../assinatura/paywall.ts";
 import { registrarAuditoria } from "../clientes/repositories/auditoria.repository.ts";
 import { PacoteAdminError } from "../comercial/pacotes-admin.ts";
 import { exigirLeituraFinanceira } from "../financeiro/leitura.ts";
+import { chaveDoFato } from "../pagamentos/pix/parcela/bloqueio.ts";
 import { withTenantTransaction, type SessaoParaTenant } from "../saas/provar-tenant.ts";
-import { lembretesComPausas } from "./decisoes.ts";
+import { lembretesComPausas, lerDecisoes } from "./decisoes.ts";
 import { ehPausa } from "./regras.ts";
 import { listarLembretes, type LembreteDaTela, type ListaLembretes } from "./servico.ts";
 
@@ -17,12 +18,13 @@ import { listarLembretes, type LembreteDaTela, type ListaLembretes } from "./ser
  * A lista é refeita na própria transação e a ação só vale para o que está nela agora: tela velha recebe 409 e se atualiza. A
  * empresa fica travada (withTenantTransaction), então duas pessoas da mesma empresa não decidem ao mesmo tempo.
  */
-const chave = z.string().min(1).max(120);
-export const pedidoLembrete = z.discriminatedUnion("acao", [
-  z.strictObject({ acao: z.literal("pausar"), chave, alcance: z.enum(["MENSAGEM", "FAMILIA"]) }),
-  z.strictObject({ acao: z.literal("voltar"), chave }),
-  z.strictObject({ acao: z.literal("liberar"), parcelaId: z.uuid(),
-    fatos: z.array(z.strictObject({ origem: z.enum(["CONFERENCIA", "COBRANCA"]), id: z.uuid() })).min(1).max(50) }),
+// Sem teto nas listas: o pedido repete o que a tela recebeu, qualquer que seja a quantidade.
+const varios = <T extends z.ZodType>(item: T) => z.array(item).min(1);
+export const pedidoLembrete = z.union([
+  z.strictObject({ acao: z.literal("pausar"), alcance: z.literal("MENSAGEM"), chaves: varios(z.string().min(1).max(120)) }),
+  z.strictObject({ acao: z.literal("pausar"), alcance: z.literal("FAMILIA"), clienteId: z.uuid() }),
+  z.strictObject({ acao: z.literal("voltar"), pausas: varios(z.uuid()) }),
+  z.strictObject({ acao: z.literal("liberar"), parcelaId: z.uuid(), fatos: varios(z.strictObject({ origem: z.enum(["CONFERENCIA", "COBRANCA"]), id: z.uuid() })) }),
 ]);
 export type PedidoLembrete = z.infer<typeof pedidoLembrete>;
 export type ContextoLembrete = { requestId: string; ip: string | null; userAgent: string | null };
@@ -35,17 +37,19 @@ function alvos(l: LembreteDaTela) {
     : l.parcelas.map((p) => ({ parcelaId: p.parcelaId, festaId: null, referencia: l.vencimento! }));
 }
 
-export async function decidirLembrete(sessao: SessaoParaTenant, empresaSolicitada: string | null, pedido: PedidoLembrete, ctx: ContextoLembrete, agora = new Date()): Promise<ListaLembretes> {
+export async function decidirLembrete(sessao: SessaoParaTenant, empresaSolicitada: string | null, pedido: PedidoLembrete, ctx: ContextoLembrete, relogio = () => new Date()): Promise<ListaLembretes> {
   return withTenantTransaction(sessao, empresaSolicitada, async (tx, tenant) => {
     exigirLeituraFinanceira(tenant);
     // A empresa provada aqui é a que grava: o paywall da guarda pode ter conferido outra (sessão sem empresa escolhida).
     await exigirAcessoComercial(tx, { usuario_id: tenant.usuarioId, empresa_ativa_id: tenant.empresaComprovada }, "POST", "/api/admin/lembretes/decisoes");
     if (!await lembretesComPausas(tx)) throw new PacoteAdminError("LEMBRETES_INDISPONIVEL", "Pausar lembretes ainda não está disponível.", 503);
     const empresa = tenant.empresaComprovada, usuario = tenant.usuarioId;
+    // Só agora, com a empresa travada: quem esperou a vez e passou das 18h decide pela lista de amanhã.
+    const agora = relogio();
     const lista = await listarLembretes(tx, empresa, agora);
     if (pedido.acao === "liberar") await liberar(tx, empresa, usuario, lista, pedido, ctx);
     else if (pedido.acao === "pausar") await pausar(tx, empresa, usuario, lista, pedido, ctx);
-    else await voltar(tx, empresa, usuario, lista, pedido.chave, ctx);
+    else await voltar(tx, empresa, usuario, lista, pedido.pausas, ctx);
     return listarLembretes(tx, empresa, agora);
   });
 }
@@ -55,12 +59,15 @@ function auditar(tx: DbExecutor, usuario: string, ctx: ContextoLembrete, acao: s
     dadosDepois: dados, origem: "LEMBRETES", ...ctx }, tx);
 }
 
+const iguais = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
+
 async function pausar(tx: DbExecutor, empresa: string, usuario: string, lista: ListaLembretes, pedido: Extract<PedidoLembrete, { acao: "pausar" }>, ctx: ContextoLembrete) {
-  const l = lista.livres.find((x) => x.chave === pedido.chave);
+  // A mensagem precisa juntar as mesmas parcelas que a pessoa viu: uma parcela nova no grupo pede outra decisão.
+  const l = lista.livres.find((x) => (pedido.alcance === "FAMILIA" ? x.clienteId === pedido.clienteId : iguais(x.chaves, pedido.chaves)));
   if (!l) {
     // Repetir o mesmo clique (resposta perdida) não é erro: já está como a pessoa pediu.
-    const feita = pedido.alcance === "FAMILIA" ? "PAUSADO_FAMILIA" : "PAUSADO_MENSAGEM";
-    if (lista.impedidas.some((x) => x.chave === pedido.chave && x.motivo === feita)) return;
+    const { familias, mensagens } = await lerDecisoes(tx, empresa, true);
+    if (pedido.alcance === "FAMILIA" ? familias.has(pedido.clienteId) : pedido.chaves.every((k) => mensagens.has(k))) return;
     throw mudou();
   }
   if (pedido.alcance === "FAMILIA") {
@@ -71,34 +78,26 @@ async function pausar(tx: DbExecutor, empresa: string, usuario: string, lista: L
         VALUES ($1::uuid, $2::uuid, 'MENSAGEM', $3, $4::uuid, $5::uuid, $6::date, $7::uuid)`, [empresa, l.clienteId, l.tipo, a.parcelaId, a.festaId, a.referencia, usuario]);
     }
   }
-  await auditar(tx, usuario, ctx, "LEMBRETE_PAUSADO", l, { alcance: pedido.alcance, ...(pedido.alcance === "MENSAGEM" ? { mensagem: l.chave } : {}) });
+  await auditar(tx, usuario, ctx, "LEMBRETE_PAUSADO", l, { alcance: pedido.alcance, ...(pedido.alcance === "MENSAGEM" ? { mensagens: l.chaves } : {}) });
 }
 
-async function voltar(tx: DbExecutor, empresa: string, usuario: string, lista: ListaLembretes, chaveDaLinha: string, ctx: ContextoLembrete) {
-  const l = lista.impedidas.find((x) => x.chave === chaveDaLinha && ehPausa(x.motivo));
+/** Desfaz só as pausas que a linha mostrava, pelo id: repetir o pedido, ou clicar numa tela velha, nunca alcança outra pausa. */
+async function voltar(tx: DbExecutor, empresa: string, usuario: string, lista: ListaLembretes, pedidas: string[], ctx: ContextoLembrete) {
+  const l = lista.impedidas.find((x) => ehPausa(x.motivo) && iguais(x.pausas, pedidas));
   if (!l) {
-    if (lista.livres.some((x) => x.chave === chaveDaLinha)) return;
+    const ids = [...new Set(pedidas)];
+    const r = await tx.query<{ n: number }>("SELECT count(*)::int AS n FROM lembrete_pausas WHERE empresa_id = $1::uuid AND id = ANY ($2::uuid[]) AND desfeita_em IS NOT NULL", [empresa, ids]);
+    if (Number(r.rows[0].n) === ids.length) return;
     throw mudou();
   }
-  const familia = l.motivo === "PAUSADO_FAMILIA";
-  if (familia) {
-    await tx.query(`UPDATE lembrete_pausas SET desfeita_em = clock_timestamp(), desfeita_por = $3::uuid
-      WHERE empresa_id = $1::uuid AND cliente_id = $2::uuid AND alcance = 'FAMILIA' AND desfeita_em IS NULL`, [empresa, l.clienteId, usuario]);
-  } else {
-    for (const a of alvos(l)) {
-      await tx.query(`UPDATE lembrete_pausas SET desfeita_em = clock_timestamp(), desfeita_por = $6::uuid
-        WHERE empresa_id = $1::uuid AND tipo = $2 AND parcela_id IS NOT DISTINCT FROM $3::uuid AND festa_id IS NOT DISTINCT FROM $4::uuid AND referencia = $5::date
-          AND desfeita_em IS NULL`, [empresa, l.tipo, a.parcelaId, a.festaId, a.referencia, usuario]);
-    }
-  }
-  await auditar(tx, usuario, ctx, "LEMBRETE_VOLTOU", l, { alcance: familia ? "FAMILIA" : "MENSAGEM", ...(familia ? {} : { mensagem: l.chave }) });
+  await tx.query("UPDATE lembrete_pausas SET desfeita_em = clock_timestamp(), desfeita_por = $3::uuid WHERE empresa_id = $1::uuid AND id = ANY ($2::uuid[]) AND desfeita_em IS NULL", [empresa, l.pausas, usuario]);
+  await auditar(tx, usuario, ctx, "LEMBRETE_VOLTOU", l, l.motivo === "PAUSADO_FAMILIA" ? { alcance: "FAMILIA" } : { alcance: "MENSAGEM", mensagens: l.chaves });
 }
 
 async function liberar(tx: DbExecutor, empresa: string, usuario: string, lista: ListaLembretes, pedido: Extract<PedidoLembrete, { acao: "liberar" }>, ctx: ContextoLembrete) {
   const l = lista.impedidas.find((x) => x.liberar?.parcelaId === pedido.parcelaId);
   // Só os fatos que a pessoa viu: se entrou outro Pix desde então, ela precisa conferir de novo.
-  const ids = (fatos: ReadonlyArray<{ origem: string; id: string }>) => fatos.map((f) => `${f.origem}:${f.id}`).sort().join();
-  if (!l?.liberar || ids(l.liberar.fatos) !== ids(pedido.fatos)) {
+  if (!l?.liberar || !iguais(l.liberar.fatos.map(chaveDoFato), pedido.fatos.map(chaveDoFato))) {
     if (!l && await todosLiberados(tx, empresa, pedido)) return;
     throw mudou();
   }
@@ -110,8 +109,8 @@ async function liberar(tx: DbExecutor, empresa: string, usuario: string, lista: 
 }
 
 async function todosLiberados(tx: DbExecutor, empresa: string, pedido: Extract<PedidoLembrete, { acao: "liberar" }>) {
-  const ids = [...new Set(pedido.fatos.map((f) => f.id))];
-  const r = await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM lembrete_liberacoes
-    WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND coalesce(conferencia_id, cobranca_id) = ANY ($3::uuid[])`, [empresa, pedido.parcelaId, ids]);
-  return Number(r.rows[0].n) === ids.length;
+  const r = await tx.query<{ conferencia_id: string | null; cobranca_id: string | null }>(
+    "SELECT conferencia_id::text, cobranca_id::text FROM lembrete_liberacoes WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid", [empresa, pedido.parcelaId]);
+  const feitos = new Set(r.rows.map((x) => chaveDoFato(x.conferencia_id ? { origem: "CONFERENCIA", id: x.conferencia_id } : { origem: "COBRANCA", id: x.cobranca_id! })));
+  return pedido.fatos.every((f) => feitos.has(chaveDoFato(f)));
 }
