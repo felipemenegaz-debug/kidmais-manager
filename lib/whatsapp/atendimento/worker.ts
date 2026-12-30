@@ -33,7 +33,9 @@ export type PortaWallE = { responder(entrada: { empresa: string; ambiente: strin
  */
 export type AlvoEnvio = { empresaId: string; ambiente: string; conversaId: string; saidaId: string; piloto: boolean };
 /** `avisoEquipe` (fatia 8): porta de e-mail e origem pública do painel para o aviso de passagem; ausente = sem aviso. */
-export type DependenciasWorker = { interpretar: ((empresa: string, texto: string, config: ConfiguracaoAtendimento) => Promise<Interpretacao>) | null; enviar(contato: string, conteudo: ConteudoSaida, alvo: AlvoEnvio): Promise<string>; wallE?: PortaWallE; direitoModelo?: (empresa: string, ex?: DbExecutor) => Promise<boolean>; avisoEquipe?: PortaAvisoEquipe;
+export type DependenciasWorker = { interpretar: ((empresa: string, texto: string, config: ConfiguracaoAtendimento) => Promise<Interpretacao>) | null; enviar(contato: string, conteudo: ConteudoSaida, alvo: AlvoEnvio): Promise<string>; wallE?: PortaWallE; direitoModelo?: (empresa: string, ex?: DbExecutor) => Promise<boolean>;
+  /** D-WE-2: direito do plano à nota de voz em texto (além de direitoModelo). Ausente = nenhum áudio é transcrito. */
+  direitoAudio?: (empresa: string, ex?: DbExecutor) => Promise<boolean>; avisoEquipe?: PortaAvisoEquipe;
   /** Fatia 9: relógio das frases ao cliente (horário da equipe), na composição e no despacho. Padrão: o relógio do sistema. */
   agora?: () => Date;
   /**
@@ -702,7 +704,7 @@ async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSem
  * de qualquer transação e sem trava. Depois, numa transação curta sob a trava da conversa, revalida tudo e: texto válido ⇒
  * grava texto + texto_origem e devolve a entrada para a fila (PENDENTE); senão ⇒ equipe, sem resposta
  * (AUDIO_NAO_TRANSCRITO). Só transcreve com a porta (modo modelo), a chave
- * WHATSAPP_ATENDIMENTO_AUDIO, a 144, o direito da empresa e o portão completo; o orçamento é conferido na porta.
+ * WHATSAPP_ATENDIMENTO_AUDIO, a 144, o direito da empresa (ao atendimento e ao áudio) e o portão completo; o orçamento é conferido na porta.
  */
 async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Mensagem, opera: (tx: DbExecutor) => Promise<boolean>) {
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
@@ -711,7 +713,7 @@ async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Men
     `SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3${travar ? ' FOR UPDATE' : ''}`, [mensagem.conversa_id, empresa, ambiente]);
   const linhaVigente = (ex: DbExecutor, travar = false) => ex.query<{ estado: string; vazia: boolean }>(
     `SELECT estado,texto IS NULL AS vazia FROM whatsapp_atendimento_mensagens WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4${travar ? ' FOR UPDATE' : ''}`, [mensagem.id, empresa, ambiente, mensagem.conversa_id]);
-  const direitoVigente = async (ex: DbExecutor) => !!deps.direitoModelo && await deps.direitoModelo(empresa, ex) && audioAtivo() && !entendimentoSoRegras();
+  const direitoVigente = async (ex: DbExecutor) => !!deps.direitoModelo && !!deps.direitoAudio && await deps.direitoModelo(empresa, ex) && await deps.direitoAudio(empresa, ex) && audioAtivo() && !entendimentoSoRegras();
   // Wall-e A1 r3 (Astra r2, P1): conversa vigente, contato ainda permitido e entrada ainda PROCESSANDO e sem texto.
   // Conferido ANTES do download (contato retirado da lista entre a recepção e a reserva ⇒ nenhum byte baixado) e de novo
   // antes do provedor (autorizarEnvio).

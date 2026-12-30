@@ -77,6 +77,8 @@ export const GET = rota("/api/admin/autenticacao", async function GET(request: N
                     fechamentoNegociado: fechamentoNegociadoLigado(),
                     // Menu Equipes (M02-F1b): só o estado da chave; a página e a API conferem de novo.
                     equipe: flagLigada('EQUIPE_ENABLED'),
+                    // Menu Lembretes (fatia 1a): idem.
+                    lembretes: flagLigada('LEMBRETES_ENABLED'),
                 }
                 : null;
             return response({ ok: true, data: { sessaoId: session.id, usuarioId: session.usuario_id, nome: session.nome, papel: session.papel, csrf, contexto, comercial, recursos, cadastroAberto: situacaoCadastro().ativo } });

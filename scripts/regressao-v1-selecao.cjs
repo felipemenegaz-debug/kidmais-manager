@@ -520,6 +520,8 @@ const ESTADO_POSTGRES = {
   // 166 (baixa automática do Pix das parcelas, LOCAL 16/12/2026): ciclo da migration a partir da 165 (a antecessora); comportamento na 166.
   "lib/pagamentos/pix/parcela/migration-166.postgres.test.ts": { descartavel: "165" },
   "lib/pagamentos/pix/parcela/baixa-pix.postgres.test.ts": { descartavel: "166" },
+  // Lembretes, fatia 1a (29/12/2026, LOCAL): lista de 30 dias, só leitura, sobre o Pix do Asaas da 166; roda também no modelo mais novo.
+  "lib/lembretes/lista.postgres.test.ts": { descartavel: "185", tambem: ["166"] },
   // 176 (prazo de quitação do Pix parcelado, LOCAL 22/12/2026): ciclo da migration sobre a 177 (a antecessora); o comportamento roda na 176 e,
   // na 177 (sem ela), prova que tudo segue com o limite no dia da festa.
   "lib/pagamentos/pix/migration-176.postgres.test.ts": { descartavel: "177" },
@@ -799,6 +801,7 @@ const ESTADO_POSTGRES = {
   // 22/10/2026: re-salvar pacote mantendo dia/horário com regra aberta (gatilho de vigência da 006 antes do ON CONFLICT);
   // pacote usado e não usado, manter/remover/acrescentar e casos de borda. Schema vigente (089), sem migration.
   "lib/comercial/pacotes-revigencia.postgres.test.ts": { descartavel: "089" },
+  "lib/comercial/pacote-excluir.postgres.test.ts": { descartavel: "089" },
   // 22/10/2026: pacote criado em "Novo pacote" (código P_…) na lista/agenda da empresa, na cotação e no fechamento
   // público de /b; ordem de exibição por empresa; revisão mantém o código. Schema vigente (089), sem migration.
   "lib/comercial/pacotes-livres.postgres.test.ts": { descartavel: "089" },

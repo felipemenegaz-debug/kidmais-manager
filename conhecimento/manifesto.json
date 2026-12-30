@@ -408,14 +408,14 @@
       "arquivo": "descontos-e-promocoes.md",
       "id": "descontos-e-promocoes",
       "titulo": "Descontos e promoções",
-      "versao": 1,
-      "vigenteDesde": "2026-12-26",
+      "versao": 3,
+      "vigenteDesde": "2026-12-29",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa"
+      "sha256": "dff34b9adeadb70b8dc76fc2b9e5dbe25937cd6e41c85e8a806008afb4792542"
     },
     {
       "arquivo": "prazo-do-pix-parcelado.md",

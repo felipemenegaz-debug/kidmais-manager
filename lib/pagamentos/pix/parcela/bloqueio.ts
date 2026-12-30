@@ -49,3 +49,40 @@ export async function pixAConfirmarPorParcela(tx: DbExecutor, empresaId: string)
 export async function parcelaComPixEmAndamento(tx: DbExecutor, empresaId: string, parcelaId: string) {
   return (await bloqueioPixDaParcela(tx, empresaId, parcelaId)) !== 'LIVRE';
 }
+
+export type PixSemDesfecho = 'SEM_RESPOSTA' | 'DESCONECTADO' | 'CONFERIDO_SEM_BAIXA';
+/**
+ * Lembretes (29/12/2026): Pix da parcela que ainda não virou baixa e NÃO está na lista aberta. Só leitura.
+ *  - SEM_RESPOSTA: emissão sem desfecho (CRIANDO, INCERTA: o provedor pode ter recebido o pedido) ou ATIVA cuja última
+ *    consulta não concluiu;
+ *  - DESCONECTADO: havia QR aberto quando a conta foi desligada. Vale também depois de reconectar: a releitura da cobrança
+ *    encerrada não deixa prova de que concluiu (consultado_em avança antes da consulta), então segura até uma pessoa resolver;
+ *  - CONFERIDO_SEM_BAIXA: a equipe clicou em "Já conferi" (que nunca grava dinheiro) e nenhum recebimento da parcela
+ *    foi confirmado depois (vale a hora da confirmação, não a do registro). Prevalece: já houve uma pessoa olhando.
+ * Não prova que a parcela não foi paga: quem for enviar precisa consultar o provedor e reler o saldo na hora.
+ */
+export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string): Promise<Map<string, PixSemDesfecho>> {
+  if (!await pixProvedorInstalado(tx)) return new Map();
+  await escopoPix(tx, empresaId);
+  const r = await tx.query<{ parcela_id: string; peso: number }>(
+    `SELECT parcela_id::text, max(peso)::int AS peso FROM (
+       SELECT parcela_id, 1 AS peso FROM parcela_cobrancas_pix
+        WHERE empresa_id = $1::uuid AND (estado IN ('CRIANDO', 'INCERTA') OR (estado = 'ATIVA' AND sem_conclusao_desde IS NOT NULL))
+       UNION ALL
+       SELECT parcela_id, 2 FROM parcela_cobrancas_pix
+        WHERE empresa_id = $1::uuid AND estado = 'CANCELADA' AND motivo_cancelamento = 'DESCONECTADA'
+       UNION ALL
+       SELECT l.parcela_id, 3 FROM pix_a_conferir l
+        WHERE l.empresa_id = $1::uuid AND l.estado = 'RESOLVIDO' AND l.resolucao = 'VISTO'
+          AND NOT EXISTS (SELECT 1 FROM pagamento_recebimento_alocacoes a JOIN pagamento_recebimentos rec ON rec.id = a.recebimento_id
+                           WHERE a.parcela_id = l.parcela_id AND rec.status = 'CONFIRMADO' AND coalesce(rec.confirmado_em, rec.criado_em) > l.resolvido_em)
+     ) x GROUP BY parcela_id`, [empresaId]);
+  return new Map(r.rows.map((l) => [l.parcela_id, (['SEM_RESPOSTA', 'DESCONECTADO', 'CONFERIDO_SEM_BAIXA'] as const)[Number(l.peso) - 1]] as const));
+}
+
+/** Há conta do Asaas conectada agora? A conciliação segue com ela mesmo com a emissão de novos QRs desligada. Só leitura. */
+export async function contaPixConectada(tx: DbExecutor, empresaId: string): Promise<boolean> {
+  if (!await pixProvedorInstalado(tx)) return false;
+  await escopoPix(tx, empresaId);
+  return (await tx.query(`SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA' LIMIT 1`, [empresaId])).rows.length > 0;
+}

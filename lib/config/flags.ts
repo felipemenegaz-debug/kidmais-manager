@@ -184,6 +184,7 @@ export const FLAGS = [
   { nome: "PRE_RESERVA_COMPROVANTE_AVISOS_EMBUTIDO", tipo: "liberacao-gradual", dono: "pre-reserva", convencao: '"on" liga (exige PRE_RESERVA_COMPROVANTE); ausente desliga', leitura: ON, revisarEm: GRADUAL },
   { nome: "AREA_FAMILIA_LINK_CLIENTE_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "AREA_FAMILIA_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
+  { nome: "LEMBRETES_ENABLED", tipo: "liberacao-gradual", dono: "lembretes", convencao: '"true" liga a lista de lembretes (só leitura; não envia nada); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
   { nome: "EQUIPE_ENABLED", tipo: "liberacao-gradual", dono: "equipe", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "EQUIPE_LIMPEZA_PRAZO", tipo: "trava-de-seguranca", dono: "equipe", convencao: 'modo: "contar" só conta e escreve no log; "apagar" remove (não tem volta; exige a 185); ausente ou outro valor = desligada', leitura: modo(["contar", "apagar"], null), revisarEm: LONGA },
   { nome: "EQUIPE_APP_ENABLED", tipo: "liberacao-gradual", dono: "equipe", convencao: '"true" liga (só com EQUIPE_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },

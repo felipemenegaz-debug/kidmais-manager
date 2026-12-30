@@ -52,6 +52,9 @@ function executorInstrumentado(comCapacidade: boolean, antesDeResponder?: (sql: 
     [/to_regclass\('public\.disponibilidade_config_legada'\)/, [{ ok: true }]],
     // 154 ausente: a sonda responde e nenhuma outra leitura de promoção é feita.
     [/kidmais154_promocao_sem_sobreposicao/, [{ instalada: false }]],
+    // Regras de pagamento (077 e 177): o Pix à vista do selo da agenda do cliente.
+    [/to_regclass\('public\.empresa_regras_pagamento'\)/, [{ ok: true }]],
+    [/FROM public\.empresa_regras_pagamento/, [{ pix_avista_percentual: 10, pix_parcelado_percentual: 3, cartao_rotulo: "Cielo", desconto_dia_util: true, soma_dia: true }]],
     [/FROM disponibilidade_config_legada WHERE/, [{ conteudo: { pacoteOverrides: [{ ...override, motivo: "interno" }], descontos: [desconto] } }]],
     [/SELECT codigo FROM public\.empresas/, [{ codigo: "buffet-a" }]],
     // Carga das empresas ativas do limite público (registro frio).
@@ -119,6 +122,7 @@ async function respostaAnterior(db: () => DbExecutor, codigo: string | null) {
   const { descontosPublicosDaEmpresa } = modulo("lib/comercial/descontos-dia-publico.ts") as typeof import("../comercial/descontos-dia-publico.ts");
   const { descontosPorIdV1 } = modulo("lib/comercial/descontos-dia.ts") as typeof import("../comercial/descontos-dia.ts");
   const { promocoesPublicasDaEmpresa } = modulo("lib/comercial/promocoes-pacote-db.ts") as typeof import("../comercial/promocoes-pacote-db.ts");
+  const { lerRegrasPagamento } = modulo("lib/comercial/regras-pagamento.ts") as typeof import("../comercial/regras-pagamento.ts");
   const { ofertasDoIntervalo, aplicarOferta } = modulo("lib/comercial/oferta-intervalo.ts") as typeof import("../comercial/oferta-intervalo.ts");
   const kidmais = codigo === null;
   const incluirCombinados = await combinadosPublicos(db());
@@ -131,6 +135,7 @@ async function respostaAnterior(db: () => DbExecutor, codigo: string | null) {
     kidmais ? lerConfigLegada(db()) : null,
     descontosPublicosDaEmpresa(db(), escopo.empresaId),
     promocoesPublicasDaEmpresa(db(), escopo.empresaId),
+    lerRegrasPagamento(db(), escopo.empresaId),
   ]);
   assert.ok(descontosEmpresa);
   const ofertas = await ofertasDoIntervalo(db(), escopo.empresaId, kidmais, inicio, fim, convidados, saloesLivres.size > 0);
@@ -139,17 +144,19 @@ async function respostaAnterior(db: () => DbExecutor, codigo: string | null) {
     descontos: legado?.descontos.map(({ data, horario, pacote, percentual, titulo }) => ({ data, horario, pacote, percentual, titulo })) ?? [],
     descontosEmpresa: kidmais ? descontosPorIdV1(descontosEmpresa) : descontosEmpresa,
     ...(promocoes ? { promocoes } : {}),
+    pixAvista: { percentual: 10, somaDia: true },
   } }).json();
 }
 
 for (const { codigo, comCapacidade, antes, depois } of [
   // +1 em cada lado desde a 133 (Agenda lenta F6): a sonda da função de ocupações por empresa.
   // +1 em cada lado desde a 154 (promoções de pacote): a sonda da função da 154 (sem ela, nenhuma outra leitura).
-  { codigo: null, comCapacidade: false, antes: 21, depois: 16 },
-  { codigo: "buffet-a", comCapacidade: false, antes: 21, depois: 16 },
+  { codigo: null, comCapacidade: false, antes: 23, depois: 18 },
+  { codigo: "buffet-a", comCapacidade: false, antes: 23, depois: 18 },
+  // +2 em cada lado desde o Pix à vista no selo do cliente (29/12/2026): a sonda da 077 e a linha da empresa.
   // Com configuração de capacidade e combinados. Em /b também passa por plano e assinatura instalados.
-  { codigo: null, comCapacidade: true, antes: 25, depois: 19 },
-  { codigo: "buffet-a", comCapacidade: true, antes: 33, depois: 25 },
+  { codigo: null, comCapacidade: true, antes: 27, depois: 21 },
+  { codigo: "buffet-a", comCapacidade: true, antes: 35, depois: 27 },
 ]) {
   test(`disponibilidade em 61 dias, ${codigo ?? "Kidmais"}: ${antes} → ${depois} consultas`, async t => {
     for (const [chave, valor] of Object.entries({
