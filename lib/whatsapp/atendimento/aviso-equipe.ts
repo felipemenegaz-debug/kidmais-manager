@@ -79,18 +79,20 @@ const motivosSql = (passagem: string | null) => passagem
  *  - já estava na fila e a passagem foi regravada antes do primeiro envio (marca ainda PENDENTE): só os motivos mudam;
  *  - qualquer outro caso: `base`.
  * `base` é o contexto que o UPDATE já gravaria (padrão: o atual); `novo` (estado novo) e `passagem` são expressões SQL.
+ * `causa` (F2 do Essencial, expressão SQL): por que a conversa saiu do Wall-e quando a passagem não diz. Fica em
+ * `contexto.silencio`, regravada em TODA entrada na fila (sem causa = nula): nunca sobra a de uma passagem anterior.
  * Parâmetros posicionais com padrão literal: a guarda estática de SQL (scripts/guarda-salao-estatica.cjs) resolve cada
  * chamada até os literais (um objeto de opções com propriedade ausente ela não resolve).
  */
-export function contextoNaFila(base = 'contexto', novo = "'AGUARDANDO_HUMANO'", passagem: string | null = null) {
+export function contextoNaFila(base = 'contexto', novo = "'AGUARDANDO_HUMANO'", passagem: string | null = null, causa = 'NULL') {
   const cheio = `COALESCE((${base}),'{}'::jsonb)`, motivos = motivosSql(passagem);
-  return `CASE WHEN (${novo})='AGUARDANDO_HUMANO' AND estado IS DISTINCT FROM 'AGUARDANDO_HUMANO' THEN (${cheio})||jsonb_build_object('avisoEquipe',jsonb_build_object('chave',gen_random_uuid()::text,'estado','PENDENTE','em',clock_timestamp(),'motivos',${motivos},'destinos','{}'::jsonb,'feitos','[]'::jsonb))`
+  return `CASE WHEN (${novo})='AGUARDANDO_HUMANO' AND estado IS DISTINCT FROM 'AGUARDANDO_HUMANO' THEN (${cheio})||jsonb_build_object('avisoEquipe',jsonb_build_object('chave',gen_random_uuid()::text,'estado','PENDENTE','em',clock_timestamp(),'motivos',${motivos},'destinos','{}'::jsonb,'feitos','[]'::jsonb),'silencio',jsonb_build_object('causa',(${causa})::text))`
     + (passagem ? ` WHEN (${passagem}) IS NOT NULL AND (${novo})='AGUARDANDO_HUMANO' AND contexto->'avisoEquipe'->>'estado'='PENDENTE' THEN jsonb_set(${cheio},'{avisoEquipe,motivos}',${motivos})` : '')
     + ` ELSE ${base} END`;
 }
 /** `,contexto=…` para acrescentar ao SET de um UPDATE que pode pôr a conversa na fila; vazio sem a 082. */
-export function marcaNaFila(com082: boolean, novo = "'AGUARDANDO_HUMANO'", passagem: string | null = null) {
-  return com082 ? `,contexto=${contextoNaFila('contexto', novo, passagem)}` : '';
+export function marcaNaFila(com082: boolean, novo = "'AGUARDANDO_HUMANO'", passagem: string | null = null, causa = 'NULL') {
+  return com082 ? `,contexto=${contextoNaFila('contexto', novo, passagem, causa)}` : '';
 }
 
 /** Remove a marca do aviso quando a conversa sai da fila da equipe (só com a 082: a marca vive em `contexto`). */
@@ -111,8 +113,8 @@ export async function destinatariosAutorizados(tx: DbExecutor, empresaId: string
   return r.rows.map((x) => x.email);
 }
 
-const escapar = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const resumoDe = (para: string) => createHash('sha256').update(para).digest('hex').slice(0, 16);
+export const escapar = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+export const resumoDe = (para: string) => createHash('sha256').update(para).digest('hex').slice(0, 16);
 
 /** Chave de idempotência por destinatário (sem o e-mail em claro): cabe no formato aceito pela porta de e-mail. */
 export function chaveDoAviso(empresaId: string, conversaId: string, chave: string, para: string) {
@@ -149,7 +151,7 @@ export function mensagemAvisoEquipe(dados: { para: string; empresaNome: string; 
 const validos = (lista: unknown): MotivoPassagem[] => Array.isArray(lista)
   ? [...new Set(lista.filter((m): m is MotivoPassagem => typeof m === 'string' && (MOTIVOS_PASSAGEM as readonly string[]).includes(m)))] : [];
 const ehResumo = (f: unknown): f is string => typeof f === 'string' && /^[0-9a-f]{16}$/.test(f);
-function destinosDe(valor: unknown): Record<string, DestinoAviso> {
+export function destinosDe(valor: unknown): Record<string, DestinoAviso> {
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return {};
   const saida: Record<string, DestinoAviso> = {};
   const data = (x: unknown): x is string => typeof x === 'string' && Number.isFinite(Date.parse(x));
@@ -338,7 +340,7 @@ async function gravarFeito(tx: DbExecutor, r: Reservado, para: string) {
 }
 
 /** Código curto para o log: nunca mensagem, e-mail, link ou conteúdo. */
-function codigo(erro: unknown) {
+export function codigo(erro: unknown) {
   const c = erro && typeof erro === 'object' ? (erro as { code?: unknown; codigo?: unknown }).codigo ?? (erro as { code?: unknown }).code : null;
   return typeof c === 'string' && /^[A-Z0-9_]{1,40}$/.test(c) ? c : 'FALHA';
 }
