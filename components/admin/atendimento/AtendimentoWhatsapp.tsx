@@ -11,7 +11,7 @@ import { resumoEncerramento } from '@/lib/whatsapp/atendimento/encerramento';
 import { identificar, linkWhatsapp, textoDaChegada } from '@/lib/whatsapp/atendimento/identificacao';
 import { bloqueioDoCodigo, type BloqueioAtendimento } from '@/lib/whatsapp/atendimento/acesso-tela';
 import type { ChegadaDoContato } from '@/lib/whatsapp/atendimento/origem-chegada';
-import { silencioDoWallE, type ContextoSilencio } from '@/lib/whatsapp/atendimento/silencio';
+import { paradaSoPeloLimiteDe, silencioDoWallE, type ContextoSilencio } from '@/lib/whatsapp/atendimento/silencio';
 import { diaFalado, viradaDoMes, type UsoDoMes } from '@/lib/whatsapp/atendimento/uso-mes';
 import { MedidorUso } from './MedidorUso';
 
@@ -19,13 +19,13 @@ type Dados = { usuarioId: string; conversas: ConversaLista[]; mensagens: Mensage
 type Filtro = 'TODAS' | 'AGUARDANDO_HUMANO' | 'MINHAS' | 'IA' | 'QUIETO' | 'ENCERRADA';
 const FILTROS: [Filtro, string][] = [['TODAS', 'Todas'], ['AGUARDANDO_HUMANO', 'Aguardando equipe'], ['MINHAS', 'Com você'], ['IA', 'Com Wall-e'], ['QUIETO', 'Wall-e quieto'], ['ENCERRADA', 'Encerradas']];
 /** Estados em linguagem da equipe: quem está com a conversa agora. */
-function rotuloEstado(c: ConversaLista, usuarioId: string) {
-  if (c.estado === 'IA') return 'Com Wall-e';
+function rotuloEstado(c: ConversaLista, usuarioId: string, noCelular: boolean) {
+  if (c.estado === 'IA') return noCelular ? 'Equipe no celular' : 'Com Wall-e';
   if (c.estado === 'AGUARDANDO_HUMANO') return 'Aguardando equipe';
   if (c.estado === 'ENCERRADA') return 'Encerrada';
   return c.responsavel_id === usuarioId ? 'Com você' : `Com ${c.responsavel_nome ?? 'outro atendente'}`;
 }
-const noFiltro = (c: ConversaLista, f: Filtro, usuarioId: string, quieto: boolean) => f === 'TODAS' || (f === 'QUIETO' ? quieto && c.estado !== 'ENCERRADA' : (f === 'MINHAS' ? c.estado === 'HUMANO' && c.responsavel_id === usuarioId : c.estado === f));
+const noFiltro = (c: ConversaLista, f: Filtro, usuarioId: string, quieto: boolean, noCelular: boolean) => f === 'TODAS' || (f === 'QUIETO' ? quieto && c.estado !== 'ENCERRADA' : f === 'IA' && noCelular ? false : (f === 'MINHAS' ? c.estado === 'HUMANO' && c.responsavel_id === usuarioId : c.estado === f));
 const dataBr = (iso: string | null | undefined) => iso ? iso.split('-').reverse().join('/') : null;
 const horario = (iso: string) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 // O estado da mensagem depende da direção: uma entrada "cancelada" não é uma mensagem perdida.
@@ -142,9 +142,10 @@ export default function AtendimentoWhatsapp() {
   // Por que o Wall-e está quieto: o mesmo texto no cartão, no filtro e na conversa aberta.
   const contextoSilencio: ContextoSilencio = { ligado: !!dados?.automacaoDisponivel && !!dados.ia.ia && !!dados.configuracao?.ativo, uso: dados?.uso ?? null, audioNoPlano: dados?.audioNoPlano ?? null, agora: new Date(lidoEm) };
   const quieto = (c: ConversaLista) => silencioDoWallE(c, contextoSilencio);
+  const noCelular = (c: ConversaLista) => quieto(c)?.tipo === 'CELULAR';
   const limiteAtingido = dados?.uso?.estado === 'ATINGIDO' ? dados.uso : null;
   const cartao = (c: ConversaLista) => { const id = identificar(c); const pendente = !!(rascunhos[c.id]?.texto.trim() || rascunhos[c.id]?.anexo), silencio = quieto(c); return <li key={c.id}><button className={styles.cardConversa} data-estado={c.estado} ref={el => { if (el) cartoes.current.set(c.id, el); else cartoes.current.delete(c.id); }} aria-pressed={c.id===selecionada} onClick={()=>escolher(c.id)}>
-    <strong>{id.titulo}</strong>{id.origemTitulo !== 'NUMERO' && <span>{id.telefone}</span>}{id.ambiguo && <span className={styles.fila}>Vários cadastros com este número</span>}<span className={styles.selo} data-estado={c.estado}>{rotuloEstado(c, usuarioId)}</span>{silencio && <span className={styles.motivoQuieto}>{silencio.motivo}</span>}<span>{c.atualizada_em ? horario(c.atualizada_em) : ''}{pendente ? ' · rascunho' : ''}</span>
+    <strong>{id.titulo}</strong>{id.origemTitulo !== 'NUMERO' && <span>{id.telefone}</span>}{id.ambiguo && <span className={styles.fila}>Vários cadastros com este número</span>}<span className={styles.selo} data-estado={c.estado}>{rotuloEstado(c, usuarioId, silencio?.tipo === 'CELULAR')}</span>{silencio && <span className={styles.motivoQuieto}>{silencio.motivo}</span>}<span>{c.atualizada_em ? horario(c.atualizada_em) : ''}{pendente ? ' · rascunho' : ''}</span>
   </button></li>; };
   // Horário da última leitura (atualizada a cada 10 s): a janela é conferida de novo no servidor ao enviar.
   // Só as mensagens da conversa aberta: ao trocar de conversa, o histórico anterior não aparece sob o novo contato.
@@ -155,8 +156,9 @@ export default function AtendimentoWhatsapp() {
   const janelaAberta = conversa ? lidoEm - new Date(conversa.ultima_entrada_em).getTime() < JANELA_MS : false;
   const podeResponder = !!conversa && !ocupado && !conversa.nao_contatar && conversa.estado === 'HUMANO' && conversa.responsavel_id === dados?.usuarioId && !!dados?.automacaoDisponivel && !!dados?.ia.ia && !!dados?.configuracao?.ativo && janelaAberta;
   const aguardando = dados?.conversas.filter(c => c.estado === 'AGUARDANDO_HUMANO').length ?? 0;
+  const usoAtual = dados?.uso, voltam = usoAtual && contextoSilencio.ligado ? dados.conversas.filter(c => c.estado === 'AGUARDANDO_HUMANO' && !c.nao_contatar && !c.silencio?.pausaPedida && paradaSoPeloLimiteDe(c.silencio?.motivos, c.silencio?.limite, usoAtual.mes)).length : 0;
   const termo = busca.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-  const visiveis = (dados?.conversas ?? []).filter(c => noFiltro(c, filtro, usuarioId, !!quieto(c)) && (!termo || `${identificar(c).titulo} ${c.contato}`.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(termo)));
+  const visiveis = (dados?.conversas ?? []).filter(c => noFiltro(c, filtro, usuarioId, !!quieto(c), noCelular(c)) && (!termo || `${identificar(c).titulo} ${c.contato}`.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(termo)));
   // Só quando "Devolver ao Wall-e" faria sentido (conversa com a equipe) e está bloqueado por configuração do servidor ou da empresa.
   const motivoRetomar = !conversa || !dados || conversa.nao_contatar || conversa.estado === 'IA' || conversa.estado === 'ENCERRADA' ? '' : !dados.automacaoDisponivel ? 'Devolver ao Wall-e indisponível: o envio está desligado no servidor deste ambiente.' : !dados.ia.ia ? 'Devolver ao Wall-e indisponível: a chave da IA está desligada neste ambiente.' : !dados.configuracao?.ativo ? 'Devolver ao Wall-e indisponível: o atendimento automático da empresa está desligado na configuração.' : limiteAtingido && quieto(conversa)?.tipo !== 'LIMITE_MES' ? `Devolver ao Wall-e indisponível: o limite do mês acabou. Ele volta em ${diaFalado(viradaDoMes(limiteAtingido.mes))}.` : '';
   const motivoSemResposta = !conversa || !dados ? '' : conversa.nao_contatar ? 'Este contato pediu para não receber mensagens.' : !dados.automacaoDisponivel ? 'O envio está desligado no servidor deste ambiente.' : !dados.ia.ia ? 'A chave da IA está desligada neste ambiente: a fila não envia respostas agora.' : !dados.configuracao?.ativo ? 'O atendimento da empresa está desligado na configuração: respostas pela fila não saem.' : conversa.estado !== 'HUMANO' || conversa.responsavel_id !== dados.usuarioId ? 'Assuma a conversa para responder.' : !janelaAberta ? 'A janela de 24 horas expirou. Aguarde nova mensagem do cliente.' : '';
@@ -182,7 +184,7 @@ export default function AtendimentoWhatsapp() {
           <div data-ligado={!!(dados.configuracao?.wallE?.ativo && dados.wallE?.disponivel)}><dt>Wall-e</dt><dd>{!dados.wallE?.disponivel ? 'Indisponível neste ambiente' : dados.configuracao?.wallE?.ativo ? 'Ligado' : 'Desligado'}</dd></div>
         </dl>
       </details>
-      {dados.uso && <MedidorUso uso={dados.uso} agora={new Date(lidoEm)} esperando={aguardando} verFila={() => { voltarALista(); setBusca(''); setFiltro('AGUARDANDO_HUMANO'); }} />}
+      {dados.uso && <MedidorUso uso={dados.uso} agora={new Date(lidoEm)} esperando={aguardando} voltam={voltam} verFila={() => { voltarALista(); setBusca(''); setFiltro('AGUARDANDO_HUMANO'); }} />}
       <div className={styles.layout} data-medidor={dados.uso ? dados.uso.estado : undefined} data-resumo={resumoAberto && !!conversa ? 'aberto' : 'fechado'} data-conversa={conversa ? 'aberta' : undefined}>
         <aside className={styles.colunaLista} aria-label="Lista de conversas">
           <h2>Conversas</h2>
@@ -196,9 +198,9 @@ export default function AtendimentoWhatsapp() {
             <button type="button" className={styles.voltar} onClick={voltarALista}>Voltar às conversas</button>
             {(() => { const id = identificar(conversa); return <>
               <h2 ref={tituloConversa} tabIndex={-1}>{id.titulo}</h2>
-              <p className={styles.subtitulo}><span>{id.telefone}</span><span className={styles.selo} data-estado={conversa.estado}>{rotuloEstado(conversa, dados.usuarioId)}</span></p>
+              <p className={styles.subtitulo}><span>{id.telefone}</span><span className={styles.selo} data-estado={conversa.estado}>{rotuloEstado(conversa, dados.usuarioId, noCelular(conversa))}</span></p>
             </>; })()}
-            <div className={styles.acoes}><button disabled={ocupado||conversa.nao_contatar||(conversa.estado==='HUMANO'&&conversa.responsavel_id===dados.usuarioId)} onClick={()=>void agir('assumir')}>Assumir</button><button className={styles.retomarIa} disabled={ocupado||conversa.nao_contatar||!dados.automacaoDisponivel||!dados.ia.ia||!dados.configuracao?.ativo||!!limiteAtingido||conversa.estado==='ENCERRADA'||conversa.estado==='IA'} onClick={()=>void agir('retomar')}>Devolver ao Wall-e</button><button ref={botaoEncerrar} aria-haspopup="dialog" disabled={ocupado||conversa.estado==='ENCERRADA'} onClick={abrirConfirmacaoEncerrar}>Encerrar</button><button type="button" aria-expanded={resumoAberto} aria-controls="resumo-conversa" onClick={()=>setResumoAberto(v=>!v)}>{resumoAberto ? 'Ocultar resumo' : 'Resumo'}</button>{(() => { const link = linkWhatsapp(conversa.contato); return link && <a className={styles.abrirWhatsapp} href={link} target="_blank" rel="noopener noreferrer" title="Abre esta conversa no WhatsApp do aparelho. Confira se é o WhatsApp do buffet.">Abrir no WhatsApp<span className={styles.oculto}> (abre em nova aba)</span></a>; })()}</div>
+            <div className={styles.acoes}><button disabled={ocupado||conversa.nao_contatar||(conversa.estado==='HUMANO'&&conversa.responsavel_id===dados.usuarioId)} onClick={()=>void agir('assumir')}>Assumir</button><button className={styles.retomarIa} disabled={ocupado||conversa.nao_contatar||!dados.automacaoDisponivel||!dados.ia.ia||!dados.configuracao?.ativo||!!limiteAtingido||conversa.estado==='ENCERRADA'||(conversa.estado==='IA'&&!noCelular(conversa))} onClick={()=>void agir('retomar')}>Devolver ao Wall-e</button><button ref={botaoEncerrar} aria-haspopup="dialog" disabled={ocupado||conversa.estado==='ENCERRADA'} onClick={abrirConfirmacaoEncerrar}>Encerrar</button><button type="button" aria-expanded={resumoAberto} aria-controls="resumo-conversa" onClick={()=>setResumoAberto(v=>!v)}>{resumoAberto ? 'Ocultar resumo' : 'Resumo'}</button>{(() => { const link = linkWhatsapp(conversa.contato); return link && <a className={styles.abrirWhatsapp} href={link} target="_blank" rel="noopener noreferrer" title="Abre esta conversa no WhatsApp do aparelho. Confira se é o WhatsApp do buffet.">Abrir no WhatsApp<span className={styles.oculto}> (abre em nova aba)</span></a>; })()}</div>
             {dados.chegada?.conversaId === selecionada && <p className={styles.nota}>Origem comprovada: {textoDaChegada(dados.chegada)}, em {horario(dados.chegada.recebidaEm)}.</p>}
             {(() => { const s = conversa.nao_contatar ? null : quieto(conversa); return s && <p className={styles.porqueQuieto}><strong>Por que o Wall-e está quieto:</strong> {s.motivo} {s.detalhe}{s.tipo === 'DESLIGADO' && dados.automacaoDisponivel && dados.ia.ia && !dados.configuracao?.ativo && <> {dados.podeConfigurar ? <Link href="/admin/atendimento/configuracao">Ligar o Wall-e</Link> : 'Peça à Gestão para ligar.'}</>}</p>; })()}
             {motivoRetomar && <p className={styles.nota}>{motivoRetomar}</p>}

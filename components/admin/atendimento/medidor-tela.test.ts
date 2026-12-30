@@ -31,6 +31,13 @@ test('medidor: normal, aviso em 80% e pausa em 100%', () => {
   assert.equal(elementos(medidor('MedidorUso', { uso: uso(1000), esperando: 0, verFila })).some(e => e.type === 'button'), false, 'ninguém esperando: sem o botão');
 });
 
+test('medidor: mês novo avisa que o Wall-e voltou, só na primeira semana e só se há conversas paradas pelo limite', () => {
+  const ver = (voltam: number, dia: string, usadas = 4) => texto(medidor('MedidorUso', { uso: { ...uso(usadas, null), mes: '2027-04' }, agora: new Date(`${dia}T12:00:00-03:00`), esperando: 3, voltam, verFila: () => {} }));
+  assert.match(ver(3, '2027-04-02'), /Mês novo: o Wall-e voltou\.3 conversas pararam pelo limite\. O Wall-e volta a cada uma quando a família escrever de novo\./);
+  assert.match(ver(1, '2027-04-02'), /1 conversa parou pelo limite/);
+  for (const t of [ver(0, '2027-04-02'), ver(3, '2027-04-09'), ver(3, '2027-04-02', 1000)]) assert.doesNotMatch(t, /Mês novo/);
+});
+
 test('uso do mês: divisão, apagadas e o que conta; sem divisão confiável mostra só o total', () => {
   const t = texto(medidor('UsoDoMesDetalhe', { uso: uso(300, { walle: 250, equipe: 40, apagadas: 10 }) }));
   assert.match(t, /300 de 1\.000 mensagens.*Wall-e: 250Equipe pelo painel: 40Já apagadas do histórico: 10/);
@@ -76,6 +83,13 @@ test('Atendimento: motivo no cartão, no filtro e na conversa; devolver travado 
   (parada.botao(/0303/)!.props.onClick as () => void)(); await parada.ciclo();
   assert.match(texto(parada.arvore()), /Por que o Wall-e está quieto: ?Limite de 1\.000/);
   assert.doesNotMatch(texto(parada.arvore()), /Devolver ao Wall-e indisponível/, 'o motivo já diz: não repete');
+  const celular = { em: new Date(Date.now() - 86_400_000).toISOString(), ate: new Date(Date.now() + 6 * 86_400_000).toISOString() };
+  const noCelular = await montar({ conversas: [conversa('c4', '0404', 'IA', { silencio: { motivos: [], origem: null, limite: null, causa: null, pausaPedida: false, respostaVencida: false, celular } }), conversa('c5', '0505', 'IA')] });
+  assert.match(texto(noCelular.botao(/0404/)), /Equipe no celular.*A equipe respondeu pelo celular em \d\d\/\d\d/);
+  (noCelular.botao(/0404/)!.props.onClick as () => void)(); await noCelular.ciclo();
+  assert.equal(noCelular.botao(/Devolver ao Wall-e/)!.props.disabled, false, 'pode devolver antes do prazo');
+  (noCelular.botao(/0505/)!.props.onClick as () => void)(); await noCelular.ciclo();
+  assert.equal(noCelular.botao(/Devolver ao Wall-e/)!.props.disabled, true, 'com o Wall-e atendendo não há o que devolver');
   const desligado = (podeConfigurar: boolean) => montar({ podeConfigurar, configuracao: { ativo: false, nome: 'B', perguntas: [], limites: { respostasPor24h: 20 }, wallE: { ativo: true } } });
   for (const [pode, esperado] of [[true, /Ligar o Wall-e/], [false, /Peça à Gestão para ligar/]] as const) {
     const t = await desligado(pode); (t.botao(/0101/)!.props.onClick as () => void)(); await t.ciclo();

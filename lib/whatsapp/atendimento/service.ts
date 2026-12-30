@@ -3,13 +3,14 @@ import { withTransaction, db } from '../../db/postgres.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado, type TenantLido } from '../../saas/provar-tenant.ts';
 import { atendimentoAtivo, audioAtivo, ambienteAtendimento, contatoPermitido, ecosMetaAtivos, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
-import { contaNoTeto, reservarConsumo, type ConsumoSomado } from './teto-mensal.ts';
+import { contaNoTeto, reservarConsumo, tetoDoMes, type ConsumoSomado } from './teto-mensal.ts';
 import { marcarAvisoLimite } from './aviso-limite.ts';
 import { usoDoMes, type UsoDoMes } from './uso-mes.ts';
-import { lerSinalSilencio, type CausaSilencio, type SinalSilencio } from './silencio.ts';
+import { lerSinalSilencio, paradaSoPeloLimiteDe, type CausaSilencio, type SinalSilencio } from './silencio.ts';
+import { periodoDeSilencio, silencioPeloCelular, ULTIMA_DO_CELULAR_SQL } from './silencio-celular.ts';
 import { chegadaDaConversa, registrarOrigemDaEntrada } from './origem-chegada.ts';
 import { retirarProtocolo } from '../../marketing/protocolo-whatsapp.ts';
-import { APP_META, JANELA_REENTREGA_DIAS, configuracaoSchema, comandoDireto, perguntaComDadoPessoal, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
+import { APP_META, JANELA_REENTREGA_DIAS, configuracaoSchema, comandoDireto, perguntaComDadoPessoal, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, diasDeSilencio, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
 import { ARQUIVO_DISPONIVEL_SQL, caminhoPublicoArquivo } from './arquivos.ts';
 import { contextoNaFila, destinatariosAutorizados, limparAvisoEquipe, marcaNaFila } from './aviso-equipe.ts';
 import { registroDaPausa, registroDoBloqueio } from './walle/entendimento.ts';
@@ -33,7 +34,7 @@ export type Mensagem = { id: string; conversa_id: string; empresa_id: string; am
 export type ConversaLista = Conversa & { contato_final: string; responsavel_nome: string | null; nome_perfil: string | null; cadastro: CadastroContato; funil?: boolean;
   /** F2 do Essencial: por que o Wall-e está quieto (só códigos; o texto sai de silencio.ts). Null sem a 082. */
   silencio?: SinalSilencio | null };
-type LinhaConversa = Omit<ConversaLista, 'cadastro' | 'silencio'> & { clientes: number; cliente_nome: string | null; sil_motivos?: unknown; sil_origem?: unknown; sil_limite?: unknown; sil_causa?: unknown; sil_pausa?: boolean; sil_vencida?: boolean };
+type LinhaConversa = Omit<ConversaLista, 'cadastro' | 'silencio'> & { clientes: number; cliente_nome: string | null; sil_motivos?: unknown; sil_origem?: unknown; sil_limite?: unknown; sil_causa?: unknown; sil_pausa?: boolean; sil_vencida?: boolean; sil_celular?: string | null };
 /**
  * Motivos da passagem ATUAL: a marca do aviso nasce em toda entrada na fila da equipe, então vale antes da coluna
  * `passagem`, que pode ser de uma passagem anterior. A origem e o limite só valem com o motivo a que pertencem, gravados no
@@ -41,7 +42,19 @@ type LinhaConversa = Omit<ConversaLista, 'cadastro' | 'silencio'> & { clientes: 
  */
 const SILENCIO_SQL = `,CASE WHEN jsonb_typeof(c.contexto->'avisoEquipe')='object' THEN c.contexto->'avisoEquipe'->'motivos' ELSE c.passagem->'motivos' END AS sil_motivos,
         c.passagem->'origem' AS sil_origem,c.passagem->'limite' AS sil_limite,c.contexto->'silencio'->'causa' AS sil_causa,COALESCE(jsonb_typeof(c.contexto->'semAutomatico')='object',false) AS sil_pausa,
-        COALESCE(c.contexto->>'respostaVencida'=c.versao::text,false) AS sil_vencida`;
+        COALESCE(c.contexto->>'respostaVencida'=c.versao::text,false) AS sil_vencida,${ULTIMA_DO_CELULAR_SQL} AS sil_celular`;
+/**
+ * F3 do Essencial (R7): a conversa parou só pelo limite de um mês anterior, ninguém assumiu e o mês atual tem saldo. Lê os
+ * motivos da passagem ATUAL, com a mesma precedência de SILENCIO_SQL. Sob a trava da conversa.
+ */
+async function voltaDepoisDaVirada(tx: DbExecutor, conversa: Conversa) {
+  if (conversa.estado !== 'AGUARDANDO_HUMANO' || conversa.responsavel_id) return false;
+  const marca = (conversa.contexto as { avisoEquipe?: { motivos?: unknown } } | undefined)?.avisoEquipe, passagem = conversa.passagem as { motivos?: unknown; limite?: unknown } | null | undefined;
+  const motivos = marca && typeof marca === 'object' && !Array.isArray(marca) ? marca.motivos : passagem?.motivos;
+  if (!Array.isArray(motivos) || motivos[0] !== 'LIMITE_MENSAL') return false;
+  const teto = await tetoDoMes(tx, conversa.empresa_id, conversa.ambiente);
+  return !!teto && teto.estado !== 'ATINGIDO' && paradaSoPeloLimiteDe(motivos, passagem?.limite, teto.mes);
+}
 /** Leitura complementar da tela: se falhar, a lista abre sem ela (o SAVEPOINT protege a transação). */
 async function semDerrubar<T>(tx: DbExecutor, ler: () => Promise<T>): Promise<T | null> {
   await tx.query('SAVEPOINT leitura_extra');
@@ -229,28 +242,40 @@ export async function receberEntrada(recebida: Entrada, opcoes: { automacaoGloba
     }
     // Encerrada pela equipe (sem pedido de PARAR): nova mensagem do cliente reabre como um contato novo.
     const reaberta = conversa.estado === 'ENCERRADA' && !conversa.nao_contatar;
-    const estadoAtual = reaberta ? 'IA' : conversa.estado;
     // Correção da pausa (revisão da candidata final): pedido de PAUSA reconhecido pelas regras (opt-out ambíguo) nunca
     // entra na fila automática — o limite diário, a fase B, a falha do Wall-e e o encaminhamento fixo não chegam a vê-lo.
     // A conversa vai para a equipe já com o resumo de pausa e a marca persistente (abaixo). PARAR inequívoco não é pausa.
     const pausa = !!entrada.texto && !conversa.nao_contatar && pausaPedidaNaRecepcao(entrada.texto);
     // O upsert já trava a conversa. A leitura sem trava da entrada anterior evita disputar com a reserva.
-    const audioInterrompido = !conversa.criada && conversa.estado === 'IA' && !conversa.nao_contatar && (await tx.query(`SELECT 1
+    const com082 = await tem082(tx);
+    const parar = !!entrada.texto && comandoDireto(entrada.texto)?.intencao === 'PARAR';
+    // F3 do Essencial: ligado, sem bloqueio e sem pedido de pausa ou de parar (esses têm caminho próprio, abaixo).
+    const disponivel = automacaoGlobal && atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && !pausa && !parar;
+    // A equipe respondeu pelo celular há pouco: a mensagem (texto, foto ou áudio) fica só no histórico, sem ir para a fila da
+    // equipe, e a conversa continua com o Wall-e, que volta quando o período acabar. Um eco posterior espera a trava da conversa.
+    const caladoPeloCelular = disponivel && com082 && (reaberta || conversa.estado === 'IA' || conversa.estado === 'AGUARDANDO_HUMANO') && !!(await silencioPeloCelular(tx, conversa.id, config));
+    // Virada do mês: só esta mensagem nova é respondida; as que ficaram paradas não.
+    const volta = disponivel && com082 && !caladoPeloCelular && (entrada.texto !== null || audio !== null) && await voltaDepoisDaVirada(tx, conversa);
+    const estadoAtual = reaberta || volta ? 'IA' : conversa.estado;
+    const audioInterrompido = !caladoPeloCelular && !conversa.criada && conversa.estado === 'IA' && !conversa.nao_contatar && (await tx.query(`SELECT 1
       FROM whatsapp_atendimento_mensagens m WHERE m.conversa_id=$1 AND m.empresa_id=$2 AND m.ambiente=$3
       AND m.direcao='ENTRADA' AND m.estado IN ('PENDENTE','PROCESSANDO') AND m.texto IS NULL
       AND to_jsonb(m)->>'entrada_midia_tipo'='AUDIO' LIMIT 1`, [conversa.id, empresa, ambiente])).rows.length > 0;
-    const automatico = !audioInterrompido && automacaoGlobal && atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && estadoAtual === 'IA' && (entrada.texto !== null || audio !== null) && !pausa;
+    const automatico = !audioInterrompido && !caladoPeloCelular && automacaoGlobal && atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && estadoAtual === 'IA' && (entrada.texto !== null || audio !== null) && !pausa;
     // O id da mídia só é gravado na entrada PENDENTE (o gatilho da 144 o apagaria em qualquer outro estado).
     if (audio) await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em,entrada_midia_tipo,entrada_midia_id) VALUES($1,$2,$3,$4,'ENTRADA',NULL,$5,$6,$7,'AUDIO',$8)`, [conversa.id, empresa, ambiente, entrada.id, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em, automatico ? audio.id : null]);
     else await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em) VALUES($1,$2,$3,$4,'ENTRADA',$5,$6,$7,$8)`, [conversa.id, empresa, ambiente, entrada.id, entrada.texto, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em]);
     await registrarOrigemDaEntrada(tx, { empresa, ambiente, externaId: entrada.id, em }, { referral: entrada.referral, token: protocolo.token, numeroDestino: entrada.numeroDestino });
     // F2 do Essencial: por que esta mensagem não entrou na fila do Wall-e (a chave da IA e a pausa têm a própria passagem).
-    const com082 = await tem082(tx);
     const causa: CausaSilencio | null = !atendimentoAtivo() || !config?.ativo ? 'DESLIGADO_AO_CHEGAR' : entrada.texto === null && !audio ? 'SEM_TEXTO' : null;
     if (audioInterrompido) await encaminharAudioNaoTranscrito(tx, conversa, em);
+    else if (volta) {
+      await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='IA' WHERE id=$1", [conversa.id]);
+      await limparAvisoEquipe(tx, conversa.id);
+    }
+    else if (caladoPeloCelular) { if (reaberta) await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='IA',responsavel_id=NULL WHERE id=$1", [conversa.id]); }
     else if (reaberta) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado=$2${marcaNaFila(com082, '$2::text', null, '$3::text')},responsavel_id=NULL WHERE id=$1`, com082 ? [conversa.id, automatico ? 'IA' : 'AGUARDANDO_HUMANO', causa] : [conversa.id, automatico ? 'IA' : 'AGUARDANDO_HUMANO']);
     else if (estadoAtual === 'IA' && !automatico) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, '$2::text')} WHERE id=$1`, com082 ? [conversa.id, causa] : [conversa.id]);
-    const parar = !!entrada.texto && comandoDireto(entrada.texto)?.intencao === 'PARAR';
     // Proteção final: com a automação global desligada, a equipe vê POR QUE a mensagem ficou sem resposta automática (o
     // mesmo resumo do processador). PARAR tem o próprio registro abaixo; a marca de pausa também é gravada abaixo.
     if (!audioInterrompido && !automacaoGlobal && estadoAtual === 'IA' && !conversa.nao_contatar && !parar && await tem082(tx)) {
@@ -313,6 +338,8 @@ async function cancelarSaidasPorControle(tx: DbExecutor, conversa: Conversa, soA
 export async function encaminharAudioNaoTranscrito(tx: DbExecutor, conversa: Conversa, em = new Date().toISOString()) {
   if (conversa.estado !== 'IA' || conversa.nao_contatar) return;
   if (await tem082(tx)) {
+    // F3: a equipe já está respondendo pelo celular; a conversa não entra na fila nem perde a volta do Wall-e.
+    if (await silencioPeloCelular(tx, conversa.id, await configuracao(tx, conversa.empresa_id))) return;
     const passagem = { ...passagemSemRespostaAutomatica(conversa.contexto, em, false), origem: 'AUDIO_NAO_TRANSCRITO' };
     await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb${marcaNaFila(true, "'AGUARDANDO_HUMANO'", '$2::jsonb')},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1`, [conversa.id, JSON.stringify(passagem)]);
   } else {
@@ -321,7 +348,7 @@ export async function encaminharAudioNaoTranscrito(tx: DbExecutor, conversa: Con
   await cancelarSaidasPorControle(tx, conversa, true);
 }
 
-// ——— Ecos do app WhatsApp Business (F1: só histórico) ———
+// ——— Ecos do app WhatsApp Business (F1: histórico; F3 do Essencial: silêncio do Wall-e) ———
 
 /**
  * Janela do eco: um dia MENOR que a retenção dos hashes (RETENCAO_DEDUP_DIAS = JANELA_REENTREGA_DIAS, privacidade.ts).
@@ -351,9 +378,10 @@ export type Eco = { id: string; contato: string; texto: string | null; timestamp
 export type DecisaoEco = 'MENSAGEM' | 'SO_HASH' | 'NADA';
 
 /**
- * Eco de mensagem que a equipe enviou pelo app WhatsApp Business do número conectado (F1, só histórico). Entra no histórico
+ * Eco de mensagem que a equipe enviou pelo app WhatsApp Business do número conectado. Entra no histórico
  * da conversa como saída ENTREGUE, sem autor, com fonte {"tipo":"APP_WHATSAPP","id":<wamid>}; na tela, "Equipe · Enviada
- * pelo app". NUNCA cria nem reabre conversa, nem muda estado, versão, datas, contexto, passagem ou controles. Fica fora do
+ * pelo app". NUNCA cria nem reabre conversa, nem muda estado, datas, contexto, passagem ou controles. F3 do Essencial: se o eco
+ * deixa o Wall-e quieto (silencio-celular.ts), a versão sobe e a resposta automática em preparo ou na fila não sai. Fica fora do
  * teto mensal (nunca chama reservarConsumo), do limite diário do Wall-e e do Resultado (os dois filtram APP_WHATSAPP).
  *
  * Guardas iguais às de receberEntrada (chave própria desligada, contato fora da lista, empresa suspensa ou sem o recurso:
@@ -394,7 +422,7 @@ export async function receberEco(eco: Eco, opcoes: { empresa?: string; numero?: 
     // R2-1: a colisão com uma saída da API só é marcada se o eco estiver DENTRO da janela (decidida na CTE abaixo); um eco
     // fora dela (atrasado ou adiantado) não pode bloquear o status legítimo dessa saída.
     const colide = (await saidasDoIdentificador(tx, ambiente, eco.id)).length > 0;
-    const conversa = (await tx.query<{ id: string; versao: string }>('SELECT id,versao FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND ambiente=$2 AND contato=$3 FOR UPDATE',
+    const conversa = (await tx.query<{ id: string; versao: string; estado: Conversa['estado'] }>('SELECT id,versao,estado FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND ambiente=$2 AND contato=$3 FOR UPDATE',
       [empresa, ambiente, eco.contato])).rows[0] ?? null;
     const r = (await tx.query<{ decisao: DecisaoEco | 'COLISAO'; mensagens: number; hashes: number }>(`WITH relogio AS MATERIALIZED (
         SELECT clock_timestamp() AS agora, to_timestamp($5::bigint / 1000.0) AS t),
@@ -420,8 +448,22 @@ export async function receberEco(eco: Eco, opcoes: { empresa?: string; numero?: 
       SELECT decisao.decisao, (SELECT count(*)::int FROM mensagem) AS mensagens, (SELECT count(*)::int FROM hash) AS hashes FROM decisao`,
       [empresa, ambiente, conversa?.id ?? null, eco.id, eco.timestamp, eco.texto, hashEco(eco.id), hashCorte(eco.contato), JANELA_ECO_DIAS, MARGEM_CORTE_MS, conversa?.versao ?? 0, DESVIO_FUTURO_MS, colide])).rows[0];
     if (r.decisao === 'COLISAO') { await marcarEcoComIdDeSaida(tx, ambiente, eco.id); return 'NADA'; }
+    if (r.decisao === 'MENSAGEM' && conversa) await calarPeloCelular(tx, empresa, ambiente, conversa);
     return r.decisao;
   });
+}
+
+/**
+ * F3 do Essencial: a equipe acabou de responder pelo celular. A versão nova invalida a resposta automática em preparo ou na
+ * fila (mensagemAindaValida); a que já está no provedor não volta. As entradas na fila viram só histórico. SKIP LOCKED, como
+ * no encerramento: a que o worker segura agora é tratada por ele ao revalidar. Eco antigo, fora do período: nada muda.
+ */
+async function calarPeloCelular(tx: DbExecutor, empresa: string, ambiente: string, conversa: { id: string; estado: Conversa['estado'] }) {
+  if (conversa.estado !== 'IA' && conversa.estado !== 'AGUARDANDO_HUMANO') return;
+  if (!(await silencioPeloCelular(tx, conversa.id, await configuracao(tx, empresa)))) return;
+  await tx.query('UPDATE whatsapp_atendimento_conversas SET versao=versao+1 WHERE id=$1', [conversa.id]);
+  await tx.query(`UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id IN (SELECT id FROM whatsapp_atendimento_mensagens
+    WHERE conversa_id=$1 AND empresa_id=$2 AND ambiente=$3 AND direcao='ENTRADA' AND estado='PENDENTE' FOR UPDATE SKIP LOCKED)`, [conversa.id, empresa, ambiente]);
 }
 
 /**
@@ -663,13 +705,15 @@ export async function listarAtendimento(sessao: SessaoParaTenant, conversaPedida
     const origem = conversaId ? await chegadaDaConversa(tx, empresa, ambiente, conversaId) : null;
     const chegada = origem && conversaId ? { ...origem, conversaId } : null;
     const canal: EstadoCanal = { ambiente, receptor: receptorDoNumero(), recepcao: recepcaoAtiva(), envio: atendimentoAtivo() };
-    const lista: ConversaLista[] = conversas.map(({ clientes, cliente_nome, sil_motivos, sil_origem, sil_limite, sil_causa, sil_pausa, sil_vencida, ...c }) => ({ ...c, versao: Number(c.versao), cadastro: situacaoCadastro(Number(clientes ?? 0), cliente_nome), silencio: r082 ? lerSinalSilencio({ motivos: sil_motivos, origem: sil_origem, limite: sil_limite, causa: sil_causa, pausa: sil_pausa, vencida: sil_vencida }) : null }));
+    const config = await configuracao(tx, empresa), dias = diasDeSilencio(config), agora = new Date();
+    const lista: ConversaLista[] = conversas.map(({ clientes, cliente_nome, sil_motivos, sil_origem, sil_limite, sil_causa, sil_pausa, sil_vencida, sil_celular, ...c }) => ({ ...c, versao: Number(c.versao), cadastro: situacaoCadastro(Number(clientes ?? 0), cliente_nome),
+      silencio: r082 ? { ...lerSinalSilencio({ motivos: sil_motivos, origem: sil_origem, limite: sil_limite, causa: sil_causa, pausa: sil_pausa, vencida: sil_vencida }), celular: periodoDeSilencio(sil_celular, dias, agora) } : null }));
     // F2 do Essencial: medidor do mês (null para a piloto e sem a 135) e, só se há áudio parado, se o plano lê áudio.
     const uso: UsoDoMes | null = contaNoTeto(empresa, pilotoOpcional(empresaPiloto)) ? await semDerrubar(tx, () => usoDoMes(tx, empresa, ambiente, r082)) : null;
     const audioNoPlano = lista.some(c => c.silencio?.origem === 'AUDIO_NAO_TRANSCRITO') ? await semDerrubar(tx, () => direitoAudioAtendimento(tx, empresa)) : null;
     // E-ME1: outra empresa só vê a automação disponível quando opera (MULTI + C2 + C4); leitura que falhou = indisponível.
     const opera = await empresaOperaAtendimento(tx, empresa, { piloto: pilotoOpcional(empresaPiloto), ambiente }).catch(() => false);
-    return { conversas: lista, mensagens, chegada, usuarioId: sessao.usuario_id, configuracao: await configuracao(tx, empresa), automacaoDisponivel: atendimentoAtivo() && opera, canal, uso, audioNoPlano, podeConfigurar: papel === 'REPRESENTANTE_AUTORIZADO' };
+    return { conversas: lista, mensagens, chegada, usuarioId: sessao.usuario_id, configuracao: config, automacaoDisponivel: atendimentoAtivo() && opera, canal, uso, audioNoPlano, podeConfigurar: papel === 'REPRESENTANTE_AUTORIZADO' };
   });
 }
 /**
