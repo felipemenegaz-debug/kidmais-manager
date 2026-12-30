@@ -864,9 +864,10 @@ test("6c-1: eventos [db] declarados com ms, via, tipo, consulta e resultado por 
 
 const PREFIXO_ATENDIMENTO = "[Atendimento WhatsApp]";
 const WORKER = "lib/whatsapp/atendimento/worker.ts";
-/** As 21 linhas: arquivo, prefixo, evento e nível (o do console de antes), em ordem de aparição no arquivo. */
+/** As 22 linhas (a do limite do mês entrou em 29/12/2026): arquivo, prefixo, evento e nível (o do console de antes), em ordem de aparição no arquivo. */
 const LOTE_6B2D: ReadonlyArray<readonly [string, string, string, "erro" | "aviso"]> = [
   [WORKER, PREFIXO_ATENDIMENTO, "aviso à equipe não enviado", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "aviso do limite do mês não enviado", "aviso"],
   [WORKER, PREFIXO_ATENDIMENTO, "aviso à equipe não enviado", "aviso"],
   [WORKER, PREFIXO_ATENDIMENTO, "cartão do funil não gravado", "aviso"],
   [WORKER, PREFIXO_ATENDIMENTO, "campanha do site não atribuída", "aviso"],
@@ -977,11 +978,11 @@ function errosDoModelo(): string[] {
 }
 const falhaNaLinha = (falha: unknown) => jsonDaLinha(linhaDeLog(PREFIXO_ATENDIMENTO, "áudio não transcrito", { falha })).falha;
 
-test("lote 6b-2d: as 21 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
-  assert.equal(LOTE_6B2D.length, 21);
+test("lote 6b-2d: as 22 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
+  assert.equal(LOTE_6B2D.length, 22);
   const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
   for (const [a, p, e, n] of LOTE_6B2D) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
-  assert.deepEqual([...porArquivo].map(([a, l]) => [path.posix.basename(a), l.length]), [["worker.ts", 13], ["multiempresa.ts", 3], ["erros.ts", 1], ["porta.ts", 1], ["teste.ts", 1], ["modelo.ts", 2]]);
+  assert.deepEqual([...porArquivo].map(([a, l]) => [path.posix.basename(a), l.length]), [["worker.ts", 14], ["multiempresa.ts", 3], ["erros.ts", 1], ["porta.ts", 1], ["teste.ts", 1], ["modelo.ts", 2]]);
   for (const [arquivo, esperado] of porArquivo) {
     const { chamadas, consoles } = analisar(arquivo);
     assert.equal(consoles, 0, `${arquivo}: console.* sobrou`);

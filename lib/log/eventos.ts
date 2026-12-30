@@ -373,6 +373,7 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Atendimento WhatsApp]", evento: "modelo do Wall-e falhou - seguindo pelas regras", chaves: SO_FALHA },
   { prefixo: "[Atendimento WhatsApp]", evento: "teste do Wall-e falhou", chaves: SO_FALHA },
   { prefixo: "[Atendimento WhatsApp]", evento: "aviso à equipe não enviado", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "aviso do limite do mês não enviado", chaves: SO_FALHA },
   { prefixo: "[Atendimento WhatsApp]", evento: "cartão do funil não gravado", chaves: SO_FALHA },
   { prefixo: "[Atendimento WhatsApp]", evento: "campanha do site não atribuída", chaves: ["quantidade"] },
   { prefixo: "[Atendimento WhatsApp]", evento: "notas de voz sem direito não encaminhadas", chaves: SO_FALHA },

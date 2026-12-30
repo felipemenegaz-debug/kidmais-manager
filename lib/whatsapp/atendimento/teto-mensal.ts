@@ -76,14 +76,26 @@ export async function tetoDoMes(tx: DbExecutor, empresa: string, ambiente: strin
  * nada); devolve false se não coube. Sem limite (equipe), soma sempre. Sem a 135 nada é gravado: a equipe (sem limite)
  * recebe true; o Wall-e (com limite) recebe false, porque o consumo não pode ser apurado (Termos 2026-11-25).
  * Chamar na MESMA transação que grava as saídas: rollback desfaz a reserva.
+ * `aoSomar` recebe o mês e o total que ESTA soma gravou (quem reler depois pode já estar no mês seguinte). `aoRecusar`, o
+ * mês e o total que impediram a reserva: o ON CONFLICT trava a linha mesmo quando o WHERE recusa, então ninguém soma entre
+ * a recusa e a leitura (vale até o ROLLBACK TO de quem chamou). Grupo maior que o próprio limite não chega à linha: vale
+ * o total lido na mesma instrução que recusou.
  */
-export async function reservarConsumo(tx: DbExecutor, empresa: string, ambiente: string, k: number, limite: number | null) {
+export type ConsumoSomado = { mes: string; usadas: number };
+export async function reservarConsumo(tx: DbExecutor, empresa: string, ambiente: string, k: number, limite: number | null, aoSomar?: (c: ConsumoSomado) => void, aoRecusar?: (c: ConsumoSomado) => void) {
   if (k <= 0) return true;
   if (!(await tem135(tx))) return limite === null;
-  const r = await tx.query(`INSERT INTO whatsapp_atendimento_consumo_mensal AS c (empresa_id,ambiente,mes,usadas)
-      SELECT $1::uuid,$2,${MES_SP},$3::int WHERE $4::int IS NULL OR $3::int <= $4::int
+  // O mês é calculado UMA vez (CTE) e volta também na recusa.
+  const r = await tx.query<{ mes: string; usadas: number | null; antes: number | null }>(`WITH m AS MATERIALIZED (SELECT ${MES_SP} AS mes), i AS (
+    INSERT INTO whatsapp_atendimento_consumo_mensal AS c (empresa_id,ambiente,mes,usadas)
+      SELECT $1::uuid,$2,m.mes,$3::int FROM m WHERE $4::int IS NULL OR $3::int <= $4::int
     ON CONFLICT (empresa_id,ambiente,mes) DO UPDATE SET usadas=c.usadas+EXCLUDED.usadas,atualizado_em=clock_timestamp()
       WHERE $4::int IS NULL OR c.usadas+EXCLUDED.usadas <= $4::int
-    RETURNING c.usadas`, [empresa, ambiente, k, limite]);
-  return r.rows.length === 1;
+    RETURNING c.usadas)
+    SELECT m.mes,i.usadas,(SELECT usadas FROM whatsapp_atendimento_consumo_mensal WHERE empresa_id=$1 AND ambiente=$2 AND mes=m.mes) AS antes FROM m LEFT JOIN i ON true`, [empresa, ambiente, k, limite]);
+  const { mes, usadas, antes } = r.rows[0];
+  if (usadas !== null) { aoSomar?.({ mes, usadas: Number(usadas) }); return true; }
+  if (aoRecusar && limite !== null && k > limite) aoRecusar({ mes, usadas: Number(antes ?? 0) });
+  else if (aoRecusar) aoRecusar({ mes, usadas: Number((await tx.query<{ usadas: number }>('SELECT usadas FROM whatsapp_atendimento_consumo_mensal WHERE empresa_id=$1 AND ambiente=$2 AND mes=$3', [empresa, ambiente, mes])).rows[0]?.usadas ?? 0) });
+  return false;
 }
