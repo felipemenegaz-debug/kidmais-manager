@@ -337,23 +337,25 @@ test("árvore real: a seleção passa pelo filtro e pelas partes do executor sem
 });
 
 /**
- * Linhas do primeiro nível do workflow e, dentro de `on:`, as do segundo, como estão escritas. Sem parser de YAML (o
+ * Linhas do primeiro nível do workflow e, dentro de `on:`, as do segundo e todas as de `schedule`, como estão escritas. Sem parser de YAML (o
  * js-yaml só existe como dependência transitiva do ESLint): em vez de interpretar, o teste exige a lista exata, então
  * aspas, chaves, `? chave` ou um segundo `on` reprovam.
  */
 function chavesDoWorkflow(yml: string): string[] {
   const chaves: string[] = [];
   let dentroDoOn = false;
+  let dentroDoSchedule = false;
   for (const linha of yml.split("\n")) {
     if (!linha.trim() || linha.trimStart().startsWith("#")) continue;
     const recuo = linha.length - linha.trimStart().length;
     if (recuo === 0) dentroDoOn = linha === "on:";
-    if (recuo === 0 || (dentroDoOn && recuo <= 2)) chaves.push(linha.trimEnd());
+    if (recuo <= 2) dentroDoSchedule = dentroDoOn && linha === "  schedule:";
+    if (recuo === 0 || dentroDoSchedule || (dentroDoOn && recuo <= 2)) chaves.push(linha.trimEnd());
   }
   return chaves;
 }
 const CHAVES_DO_WORKFLOW = [
-  "name: PostgreSQL descartável", "on:", "  schedule:", "  pull_request:", "  workflow_dispatch:", "permissions:", "concurrency:", "jobs:",
+  "name: PostgreSQL descartável", "on:", "  schedule:", "    - cron: '0 6 * * 1'", "  pull_request:", "  workflow_dispatch:", "permissions:", "concurrency:", "jobs:",
 ];
 
 test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manual, sem push", () => {
@@ -376,9 +378,8 @@ test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manua
     "    name: postgres-pr\n",
   ]) assert.ok(yml.includes(trecho), trecho);
   // Um agendamento só, e nenhum push: a rodada completa usa cerca de 150 min de runner (2 CPUs, medido em 30/12/2026).
-  assert.equal(yml.match(/^\s*- cron:/gm)?.length, 1);
   assert.deepEqual(chavesDoWorkflow(yml), CHAVES_DO_WORKFLOW);
-  // A volta do push, escrita de qualquer jeito que o YAML aceite, tem de mudar a lista.
+  // A volta do push ou um segundo agendamento, escritos de qualquer jeito que o YAML aceite, tem de mudar a lista.
   for (const [de, para] of [
     ["\non:\n", "\non:\n  push:\n    branches: [staging]\n"],
     ["\non:\n", "\non:\n  'push': { branches: [staging] }\n"],
@@ -386,6 +387,8 @@ test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manua
     ["\non:\n", "\non:\n  ? push\n  : { branches: [staging] }\n"],
     ["\n  workflow_dispatch:\n", "\n  push :\n  workflow_dispatch:\n"],
     ["\non:\n", "\n'on': [push]\non:\n"],
+    ["\n  pull_request:\n", "\n    - { cron: '0 6 * * *' }\n  pull_request:\n"],
+    ["\n    - cron: '0 6 * * 1'\n", "\n    - cron: '0 6 * * *'\n"],
     ["\non:\n", "\non: { push: { branches: [staging] } }\nantigo:\n"],
   ]) {
     const mutante = yml.replace(de, () => para);

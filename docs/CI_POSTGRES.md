@@ -350,7 +350,9 @@ Alternativas, sem escolha feita aqui:
 - O tempo das partes de uma lista parcial.
 
 Rollback: tirar `pull_request` do `on:` volta ao comportamento anterior (com `total=6` e `somente` vazios fora de PR,
-os jobs ficam iguais aos de antes).
+os jobs ficam iguais aos de antes). Desde 30/12/2026 isso não basta: sem o push em `staging`
+(seção 15), é preciso recolocar também o `push` com os `paths` do gate; senão a mudança no gate só é provada na rodada
+semanal ou no disparo manual.
 
 ## 15. Custo no repositório privado (30/12/2026)
 
