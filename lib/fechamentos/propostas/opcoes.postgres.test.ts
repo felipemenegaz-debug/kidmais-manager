@@ -523,14 +523,18 @@ test("preço da tabela para o editor: linha dos convidados cobrados, só da empr
   await emTx(async () => {
     const f = await montar(), outra = await montar();
     const ler = (extra: Record<string, string | null> = {}, tenant = f.gestao) =>
-      precoDaTabelaNoTenant(executor(a), T(tenant), { pacote: f.segundo, data: DATA, configuracaoId: f.nativo.turno, convidados: "30", ...extra });
+      precoDaTabelaNoTenant(executor(a), T(tenant), { pacote: f.segundo, data: DATA, configuracaoId: f.nativo.turno, convidados: "30", cobrados: "30", ...extra });
     assert.deepEqual(await ler(), { modo: "VALOR_FECHADO", centavos: 90_000 });
     assert.deepEqual(await ler({ pacote: f.porConvidado }), { modo: "POR_CONVIDADO", centavos: 4_550 });
-    assert.equal(await ler({ pacote: f.porConvidado, convidados: "19" }), null, "abaixo da primeira linha");
+    assert.equal(await ler({ pacote: f.porConvidado, convidados: "19", cobrados: "19" }), null, "abaixo da primeira linha");
+    assert.deepEqual(await ler({ pacote: f.porConvidado, convidados: "19", cobrados: "20" }), { modo: "POR_CONVIDADO", centavos: 4_550 }, "a linha é a dos cobrados");
+    await a.query("UPDATE pacotes SET convidados_maximos = 50 WHERE empresa_id = $1::uuid AND codigo = $2", [f.c.empresa, f.porConvidado]);
+    assert.deepEqual(await ler({ pacote: f.porConvidado, convidados: "50", cobrados: "51" }), { modo: "POR_CONVIDADO", centavos: 4_550 }, "o limite do pacote é dos reais");
+    assert.equal(await ler({ pacote: f.porConvidado, convidados: "51", cobrados: "51" }), null, "acima do que o pacote comporta, a prévia recusaria");
     assert.equal(await ler({ configuracaoId: randomUUID() }), null);
     await a.query("UPDATE configuracao_agenda SET empresa_id = $2::uuid WHERE id = $1::uuid", [outra.nativo.turno, outra.c.empresa]);
     assert.equal(await ler({ configuracaoId: outra.nativo.turno }), null, "período de outra empresa");
     await recusa(() => ler({ pacote: outra.segundo }), "PACOTE_INVALIDO");
-    for (const extra of [{ pacote: null }, { data: "2027-02-30" }, { configuracaoId: "x" }, { convidados: "0" }, { convidados: "40000" }, { convidados: "1e3" }] as Array<Record<string, string | null>>) await recusa(() => ler(extra), "DADOS_INVALIDOS");
+    for (const extra of [{ pacote: null }, { data: "2027-02-30" }, { configuracaoId: "x" }, { convidados: "0" }, { convidados: "40000" }, { convidados: "1e3" }, { cobrados: null }, { cobrados: "29" }] as Array<Record<string, string | null>>) await recusa(() => ler(extra), "DADOS_INVALIDOS");
   });
 });

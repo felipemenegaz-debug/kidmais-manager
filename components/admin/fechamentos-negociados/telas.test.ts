@@ -2215,7 +2215,7 @@ test('Valor da tabela: vem preenchido, muda com os convidados cobrados, respeita
   for (const v of ['4', '40']) campo(arvore, 'Mínimo faturável').onChange({ target: { value: v } });
   arvore = await comPreco(tela, PROPS_NOVO);
   assert.equal(pedidas.filter((p) => p.url.includes('preco-tabela')).length, 2, 'uma leitura por parada na digitação');
-  assert.ok(pedidas.at(-1) && pedidas.some((p) => p.url.includes('preco-tabela') && p.url.includes('convidados=40')), 'preço dos convidados cobrados');
+  assert.ok(pedidas.at(-1) && pedidas.some((p) => p.url.includes('preco-tabela') && p.url.includes('convidados=20&cobrados=40')), 'preço dos convidados cobrados');
   campo(arvore, 'Valor por convidado').onChange({ target: { value: '99,00' } });
   arvore = await assentar(tela, PROPS_NOVO);
   campo(arvore, 'Convidados reais').onChange({ target: { value: '50' } });
