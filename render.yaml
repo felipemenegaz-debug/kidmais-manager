@@ -6,9 +6,9 @@ services:
     region: virginia
     branch: staging
     autoDeployTrigger: off
-    # check:v1:static já termina com `next build` (scripts/regressao-v1-estatica.cjs); um `npm run build` a mais só
-    # repetia o mesmo build (~30 s no deploy de 23/10). docs/DEPLOY_BUILD_20261023.md.
-    buildCommand: npm ci --include=dev && npm run check:v1:static
+    # Sem testes, lint e tsc: são do CI, e o Render cobra por minuto. Antes de publicar, conferir o commit com
+    # `node scripts/ci-arvore-verde.cjs --sha <sha>`. docs/DEPLOY_ENXUTO_20261230.md.
+    buildCommand: npm ci --include=dev && npm run build:render
     # next direto, sem npm: no Web Shell (20/11) a árvore era graceful-shell-command.sh (PID 1) → npm start → sh -c
     # "next start" → next-server. O sh do npm não repassa o SIGTERM, e o handler do desligamento nunca registrou nada.
     # Com exec, o next-server é o filho direto do PID 1 e recebe o sinal (vault "Convites geracao sobrevive ao deploy 20261120").

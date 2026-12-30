@@ -1,5 +1,7 @@
 # Deploy mais rápido: medição e plano (23/10/2026)
 
+> A Opção 2 foi implementada em 30/12/2026: ver [DEPLOY_ENXUTO_20261230.md](DEPLOY_ENXUTO_20261230.md).
+
 Estado: **LOCAL**, branch `codex/deploy-build-sem-duplicado-20261023` sobre `origin/staging` `6108655`. Nada foi enviado nem alterado no Render. Mudar o `render.yaml` muda a configuração do serviço de staging: a sincronização do Blueprint aplica o arquivo inteiro. Por isso o merge exige autorização de Felipe (docs/OPERACAO_AGENTES.md).
 
 ## Medição: deploy de staging da #210 (`dep-dbde6p1srm7s73bek2e0`, 23/10, 10 min 25 s)

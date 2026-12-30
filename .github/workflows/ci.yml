@@ -14,8 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # O merge de uma PR cuja base não andou tem exatamente os arquivos que a PR testou: o job `ci` não roda de novo.
+  # Erro na consulta = roda. docs/DEPLOY_ENXUTO_20261230.md.
+  arvore:
+    name: arvore
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ja_verde: ${{ steps.conferir.outputs.ja_verde }}
+      arvore: ${{ steps.conferir.outputs.arvore }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Este conteúdo já passou no CI?
+        id: conferir
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-arvore-verde.cjs --no-ci
+
   ci:
     name: ci
+    needs: arvore
+    if: needs.arvore.outputs.ja_verde != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -324,6 +350,23 @@ jobs:
       # Roteiro local do sandbox do Asaas (Pix): só o teste, com o simulador; sem rede, chave, banco ou .env.
       - name: Roteiro do sandbox do Asaas (Pix) — teste sem rede
         run: node --experimental-strip-types --test scripts/pix-asaas-sandbox-roteiro.test.ts
+
+      - name: Build enxuto do Render e reaproveitamento do CI verde (API simulada)
+        run: node --test scripts/deploy-enxuto.test.cjs
+
+      # Sempre o último passo: só chega aqui o que passou em tudo acima.
+      - name: Registrar o conteúdo aprovado
+        run: echo "$ARVORE" > "$RUNNER_TEMP/ci-verde.txt"
+        env:
+          ARVORE: ${{ needs.arvore.outputs.arvore }}
+
+      - name: Guardar o registro do conteúdo aprovado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-verde-${{ needs.arvore.outputs.arvore }}
+          path: ${{ runner.temp }}/ci-verde.txt
+          retention-days: 30
+          overwrite: true
 
   # B-23b: reexecuta a prova funcional de cada base antiga da lista do B-14 (CODIGOS_ANTIGOS) e compara com a evidência
   # guardada em docs/evidencias/b23-bases-antigas. Precisa do histórico completo (as bases estão no ramo de production);

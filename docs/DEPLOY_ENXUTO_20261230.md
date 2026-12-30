@@ -1,0 +1,29 @@
+# Deploy enxuto: testes no CI, só o build no Render (30/12/2026)
+
+Implementa a "Opção 2" de [DEPLOY_BUILD_20261023.md](DEPLOY_BUILD_20261023.md). Motivo: o Render cobra por minuto de build, e cerca de 24 dos 32 min de cada deploy eram testes, lint e `tsc` que o CI já tinha feito.
+
+## O que muda
+
+- **Render (staging):** `npm ci --include=dev && npm run build:render`. O script `scripts/build-render.cjs` confere o worker de PDF, apaga a saída anterior, roda o `next build` (que ainda checa os tipos), lê um PDF no asset e apaga `.next/cache`.
+- **CI:** o check completo continua igual. Em máquina de até 2 CPUs roda dois arquivos de teste por vez; o padrão do Node era um.
+- **CI não se repete:** o job `ci` aprovado guarda o artefato `ci-verde-<árvore git>` por 30 dias. O job `arvore` procura esse registro; se os arquivos forem exatamente os mesmos (merge de PR cuja base não andou), o `ci` é pulado. Erro na consulta faz o CI rodar inteiro.
+
+## Regra nova do deploy
+
+O build do Render deixa de barrar código com teste quebrado. Antes de todo deploy:
+
+```
+node scripts/ci-arvore-verde.cjs --sha <sha completo>
+```
+
+Publicar só com saída 0. Vale para staging e production: em production, o que conta é o CI da PR com o mesmo conteúdo. Se a base andou depois do CI, atualizar a PR e esperar o CI de novo. Usa `GITHUB_TOKEN`, `GH_TOKEN` ou o login do `gh`.
+
+O registro só existe para CI rodado depois desta mudança. Artefato vencido (30 dias) pede CI novo.
+
+## Ordem de aplicação
+
+1. Merge desta PR em staging. O Blueprint "Kidmais Manager Staging" está com sincronização automática (lido em 30/12/2026): o merge deve trocar o comando de build de staging sozinho e pode disparar um deploy. Conferir o comando no serviço depois; se não mudou, trocar no painel.
+2. Primeiro deploy de staging com "Clear build cache & deploy", para descartar os 11 GiB acumulados. Medir minutos e tamanho enviado.
+3. Levar o código para production **antes** de trocar o comando de lá, porque `build:render` precisa existir na branch. Depois trocar no painel, com autorização de Felipe.
+
+**Volta:** recolocar `npm ci --include=dev && npm run check:v1:static` no comando de build. Nenhum dado ou schema muda.
