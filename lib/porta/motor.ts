@@ -1,5 +1,5 @@
 import { contar, DESFAZER_SEM_MOTIVO_S, idadeTravada, situacaoDaPorta, type Contagem, type Marcacao, type Regra, type SituacaoPortaria, type TipoChegada } from './domain.ts';
-import { canceladas, chaveDaCancelada, chaveDaFila, desfazerGuardado, gravarItem, idDoAparelho, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
+import { canceladas, chaveDaCancelada, chaveDaFila, desfazerGuardado, gravarItem, idDoAparelho, idDoCancelamento, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
 import type { ItemPorta } from '../convites/lista-porta.ts';
 
 /**
@@ -69,6 +69,8 @@ export function criarMotor(d: Dependencias) {
   let estado = INICIAL, usuario: string | null = null, rodando = false, deNovo = false, tentouLerEm = 0;
   /** Sobe quando a tela fecha: leitura pedida antes disso não traz os nomes de volta. */
   let fechamentos = 0;
+  /** Pendências que esta aba corrigiu: se outra aba as apagar ao mesmo tempo, a correção volta para o aparelho. */
+  const corrigidas = new Set<string>();
   // O servidor aceita o endereço com maiúsculas; a fila é uma só.
   const festaId = d.festaId.toLowerCase();
   const ouvintes = new Set<() => void>();
@@ -116,7 +118,7 @@ export function criarMotor(d: Dependencias) {
     else if ((i || (lida && !lida.desfeita)) && !desfazerNaFila(id)) {
       // Duas abas podem achar a mesma marca: a segunda usa o pedido que a primeira guardou.
       const la = usuario && desfazerGuardado(d.guarda, festaId, usuario, id);
-      if (la) mudar({ fila: [...estado.fila, la] }); else incluir(novoItem({ acao: 'desfazer', chegadaId: id, motivo: null }));
+      if (la) mudar({ fila: [...estado.fila, la] }); else incluir({ ...novoItem({ acao: 'desfazer', chegadaId: id, motivo: null }), id: idDoCancelamento(id) });
     }
   }
 
@@ -216,7 +218,8 @@ export function criarMotor(d: Dependencias) {
       do {
         deNovo = false;
         // Com fila, confirma a sessão antes de enviar: sem rede, nada chega a sair, e a marcação ainda pode ser cancelada aqui.
-        if ((usuario === null || temFila()) && !await identificar()) break;
+        // Tela fechada também: ela só reabre para quem a abriu.
+        if ((usuario === null || !estado.dados || temFila()) && !await identificar()) break;
         // A tela abre sem esperar a fila escoar, e nada sai enquanto a leitura não for aceita: recusa da festa não gasta a fila.
         if (!estado.dados && temFila()) { await reler(); if (!estado.dados) break; }
         const falha = await enviar();
@@ -281,6 +284,7 @@ export function criarMotor(d: Dependencias) {
     corrigir(id: string, chegada: Chegada) {
       conferirGuardada(id);
       if (daFila(id)?.situacao !== 'IDADE') { void atualizar(); return null; }
+      corrigidas.add(id);
       trocar(id, { comando: chegada, situacao: 'ESPERA', tentada: false, erro: null });
       void atualizar();
       return id;
@@ -304,13 +308,16 @@ export function criarMotor(d: Dependencias) {
       if (r.tipo === 'ok') return { ok: true, erro: '' };
       return { ok: false, erro: r.tipo === 'recusa' ? r.erro : r.tipo === 'sessao' ? 'Entre de novo para salvar a regra.' : 'Não foi possível salvar agora. Confira a internet e tente de novo.' };
     },
-    /** Outra aba deste aparelho mexeu na fila da mesma pessoa: `valor` nulo = enviada ou cancelada lá. */
+    /** Outra aba deste aparelho mexeu na fila da mesma pessoa. O aviso pode chegar atrasado: vale o que está guardado agora; nada = enviada ou cancelada lá. */
     outraAba(chave: string | null, valor: string | null) {
       if (!usuario || !chave) return;
       const cancelada = chaveDaCancelada(festaId, usuario, ''), item = chaveDaFila(festaId, usuario, '');
       if (chave.startsWith(cancelada) && valor !== null) { cancelarDeLa(chave.slice(cancelada.length)); void atualizar(); return; }
       if (!chave.startsWith(item)) return;
-      const id = chave.slice(item.length), aqui = daFila(id), novo = valor === null ? null : interpretarItem(valor);
+      const id = chave.slice(item.length), aqui = daFila(id), texto = d.guarda.ler(chave), novo = interpretarItem(texto);
+      if (aqui && estado.soNaMemoria.has(id) && estado.soNaMemoria.get(id) === texto) return;
+      // Tirada da lista lá enquanto era corrigida aqui. Se na verdade foi enviada, repetir o mesmo id não soma de novo. Só uma vez, para as abas não ficarem se respondendo.
+      if (!novo && aqui?.situacao === 'ESPERA' && !foiCancelada(id) && corrigidas.delete(id)) { guardar(aqui); void atualizar(); return; }
       naMemoria(id, false);
       if (!novo) { if (aqui && aqui.situacao !== 'ENVIADA') { mudar({ fila: estado.fila.filter(i => i.id !== id) }); void atualizar(); } return; }
       if (!aqui) mudar({ fila: [...estado.fila, novo] });

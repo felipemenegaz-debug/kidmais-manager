@@ -337,3 +337,46 @@ test('duas abas recuperam a mesma marca de cancelamento: um pedido só, e desist
   assert.equal(new Set([...a.estado().fila, ...b.estado().fila].map(i => i.id)).size, 1); assert.equal(c.filaGuardada().length, 1);
   a.descartar(a.estado().fila[0].id); assert.deepEqual([a.estado().fila.length, c.filaGuardada().length], [0, 0]);
 });
+
+test('outra pessoa entrou no mesmo navegador: a tela fechada não reabre com o login dela', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar(); c.s.usuario = 'u2';
+  await m.confirmarRegra(REGRA_SUGERIDA, 1); await espera(); await m.atualizar(); await espera();
+  assert.deepEqual([m.estado().dados, m.estado().rede], [null, 'sessao']);
+  c.s.usuario = 'u1'; await m.atualizar(); assert.ok(m.estado().dados, 'volta para quem a abriu');
+});
+
+test('tirada da lista no mesmo instante em que a outra aba corrige: a correção volta para o aparelho', async () => {
+  const c = cenario(), a = c.abrir(); await a.atualizar(); c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const x = a.marcar(familia()); await espera();
+  const b = c.abrir(), chave = chaveDaFila(FESTA, 'u1', x); await b.atualizar(); c.s.rede = 'caida';
+  // A corrige entre a leitura e a exclusão de B.
+  const apagar = c.guarda.apagar; c.guarda.apagar = k => { c.guarda.apagar = apagar; a.corrigir(x, familia({ criancaGratisMeses: 59, criancasGratis: 0 })); apagar(k); };
+  b.descartar(x); assert.equal(c.guardado.has(chave), false); a.outraAba(chave, null); await espera();
+  assert.equal(c.guardado.has(chave), true); assert.equal(c.ver(a).aEnviar, 1);
+  // Reaberta, a marcação continua lá e entra uma vez.
+  c.s.rede = 'ok'; const d = c.abrir(); await d.atualizar(); await a.atualizar(); await espera(); assert.equal(c.s.gravadas.length, 1);
+  // Cancelada de propósito na outra aba depois de corrigida: não volta.
+  c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const y = a.marcar(familia()); await espera(); c.s.rede = 'caida'; a.corrigir(y, familia({ criancasGratis: 0 })); await espera();
+  const e = c.abrir(); c.s.rede = 'ok'; c.s.postFora = true; await e.atualizar(); c.s.rede = 'caida';
+  c.guarda.gravar(chaveDaCancelada(FESTA, 'u1', y), String(c.agora())); c.guarda.apagar(chaveDaFila(FESTA, 'u1', y)); a.outraAba(chaveDaFila(FESTA, 'u1', y), null);
+  assert.equal(c.guardado.has(chaveDaFila(FESTA, 'u1', y)), false);
+});
+
+test('aviso atrasado da outra aba não desfaz a correção que só está na memória', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar(); c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const x = m.marcar(familia()); await espera();
+  const chave = chaveDaFila(FESTA, 'u1', x), velho = c.guardado.get(chave)!; c.s.rede = 'caida'; c.s.guardaFalha = true; m.corrigir(x, familia({ criancasGratis: 0 })); await espera();
+  m.outraAba(chave, velho); assert.deepEqual([m.estado().fila[0].situacao, perdeAoSair(m.estado())], ['ESPERA', 1]);
+  // Guardada, o aviso com a versão antiga também não vale: conta o que está no aparelho.
+  const d = cenario(), n = d.abrir(); await n.atualizar(); d.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const y = n.marcar(familia()); await espera();
+  const k = chaveDaFila(FESTA, 'u1', y), antigo = d.guardado.get(k)!; d.s.rede = 'caida'; n.corrigir(y, familia({ criancasGratis: 0 })); await espera(); n.outraAba(k, antigo); assert.equal(n.estado().fila[0].situacao, 'ESPERA');
+});
+
+test('duas abas criam o desfazer da mesma marca ao mesmo tempo: mesmo pedido, e desistir numa limpa o aparelho', async () => {
+  const c = cenario(), a = c.abrir(); await a.atualizar(); const x = a.marcar(familia()); await espera(); const b = c.abrir(); await b.atualizar();
+  c.guarda.gravar(chaveDaCancelada(FESTA, 'u1', x), String(c.agora())); for (let n = 0; n < 2; n++) c.s.recusas.push({ codigo: 'MOTIVO_OBRIGATORIO', erro: 'x' });
+  // B procura o pedido, não acha, e A grava o dela antes de B gravar.
+  const gravar = c.guarda.gravar; let vez = 0; c.guarda.gravar = (k, v) => { if (k.startsWith('kidmais-porta:') && vez++ === 0) a.outraAba(chaveDaCancelada(FESTA, 'u1', x), '1'); return gravar(k, v); };
+  await b.atualizar(); await a.atualizar(); await espera();
+  assert.deepEqual([c.filaGuardada().length, a.estado().fila[0].id, new Set([...a.estado().fila, ...b.estado().fila].map(i => i.id)).size], [1, b.estado().fila[0].id, 1]);
+  assert.match(a.estado().fila[0].id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  a.descartar(a.estado().fila[0].id); assert.equal(c.filaGuardada().length, 0); b.outraAba(chaveDaFila(FESTA, 'u1', b.estado().fila[0].id), null); assert.equal(b.estado().fila.length, 0);
+});

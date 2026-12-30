@@ -55,6 +55,9 @@ export function desfazerGuardado(guarda: Guarda, festaId: string, usuarioId: str
   return guarda.chaves().filter(c => c.startsWith(prefixo)).map(c => interpretarItem(guarda.ler(c))).find(i => i?.comando.acao === 'desfazer' && i.comando.chegadaId === chegadaId) ?? null;
 }
 
+/** Pedido de desfazer nascido da marca de cancelamento: o id sai do id da chegada, e todas as abas criam o mesmo. */
+export const idDoCancelamento = (chegadaId: string) => `${chegadaId.slice(0, 14)}8${chegadaId.slice(15)}`;
+
 export function gravarItem(guarda: Guarda, festaId: string, usuarioId: string, i: ItemDaFila) {
   const comando = 'nome' in i.comando ? { ...i.comando, nome: null } : i.comando;
   return guarda.gravar(chaveDaFila(festaId, usuarioId, i.id), JSON.stringify({ ...i, comando }));
