@@ -22,7 +22,7 @@ BEGIN
     RAISE EXCEPTION '189 rollback: a 189 não está aplicada';
   END IF;
 END $$;
-LOCK TABLE public.visita_configuracoes, public.visita_periodos, public.visita_dias_fechados, public.visitas, public.visita_links IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE public.oportunidades_acoes, public.visita_configuracoes, public.visita_periodos, public.visita_dias_fechados, public.visitas, public.visita_links IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
   IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
@@ -37,6 +37,7 @@ BEGIN
 END $$;
 DROP TABLE public.visita_links;
 DROP TABLE public.visitas;
+ALTER TABLE public.oportunidades_acoes DROP CONSTRAINT kidmais189_acoes_empresa_id_uk;
 DROP TABLE public.visita_dias_fechados;
 DROP TABLE public.visita_periodos;
 DROP TABLE public.visita_configuracoes;

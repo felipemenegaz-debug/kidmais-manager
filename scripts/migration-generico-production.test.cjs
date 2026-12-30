@@ -1342,14 +1342,16 @@ test('187: só as três tabelas novas da porta da festa, com funções e gatilho
   assert.deepEqual([...new Set([...migration.matchAll(/^CREATE TRIGGER \w+ .* ON public\.(\w+)$/gm)].map(m => m[1]))].sort(), ['festa_chegadas', 'festa_porta_regras', 'porta_regras_empresa']);
 });
 
-test('189: só as cinco tabelas novas da visita, sem função nem gatilho; nada existente muda', () => {
+test('189: cinco tabelas novas da visita e a chave por empresa em oportunidades_acoes, sem função nem gatilho', () => {
   const d = g.MIGRATIONS['189'];
-  assert.deepEqual(d.criados.map(([nome]) => nome), ['visita_configuracoes', 'visita_periodos', 'visita_dias_fechados', 'visitas', 'visita_links']);
-  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, [...d.privilegios.referenciadas], d.privilegios.criaNoSchema], [[], [], ['empresas', 'estabelecimentos', 'usuarios_administrativos', 'marketing_contatos', 'fechamentos', 'oportunidades_acoes'], true]);
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['visita_configuracoes', 'visita_periodos', 'visita_dias_fechados', 'visitas', 'visita_links', 'kidmais189_acoes_empresa_id_uk']);
+  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, [...d.privilegios.referenciadas], d.privilegios.criaNoSchema], [['oportunidades_acoes'], [], ['empresas', 'estabelecimentos', 'usuarios_administrativos', 'marketing_contatos', 'fechamentos', 'oportunidades_acoes'], true]);
   assert.match(d.escopo, /exige a 043, a 085, a 122 e a 147/); assert.match(d.escopo, /desligada por padrão/);
   assert.equal(g.lerEstado('189', linhaEstado('189', false)).situacao, 'ausente'); assert.equal(g.lerEstado('189', linhaEstado('189', true)).situacao, 'presente');
   assert.equal(g.lerEstado('189', linhaEstado('189', i => i === 0)).situacao, 'parcial');
   const {migration} = g.carregar(path.resolve(__dirname, '..'), '189');
-  const fora = migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '');
+  const alter = 'ALTER TABLE public.oportunidades_acoes ADD CONSTRAINT kidmais189_acoes_empresa_id_uk UNIQUE (empresa_id, id);';
+  assert.equal(migration.split(alter).length, 2);
+  const fora = migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '').split(alter).join('');
   assert.doesNotMatch(fora, /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK|CREATE (?:OR REPLACE )?(?:FUNCTION|TRIGGER))\b/im);
 });

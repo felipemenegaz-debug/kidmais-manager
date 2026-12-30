@@ -420,8 +420,8 @@ const approvedFiles = [
   // 187: porta da festa (chegada dos convidados), LOCAL 29/12/2026, vault "Porta da festa plano e telas 20261229". Só três tabelas
   // novas (com gatilhos próprios). Só pelo registro, com autorização de Felipe. Segue a 185. A 186 é do orçamento com opções.
   '20261229_187_porta_festa.sql',
-  // 189: visita e degustação marcadas pelo cliente, LOCAL 30/12/2026, vault "Visita marcada pelo cliente plano e telas 20261229". Só cinco
-  // tabelas novas. Só pelo registro, com autorização de Felipe. Segue a 147. A 188 é dos lembretes.
+  // 189: visita e degustação marcadas pelo cliente, LOCAL 30/12/2026, vault "Visita marcada pelo cliente plano e telas 20261229". Cinco
+  // tabelas novas e uma UNIQUE em oportunidades_acoes. Só pelo registro, com autorização de Felipe. Segue a 147. A 188 é dos lembretes.
   '20261230_189_visitas.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,

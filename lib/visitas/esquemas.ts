@@ -59,6 +59,9 @@ export const comandoVisitaSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('nao-fechou'), id, revisao, perda: perdaSchema }).strict(),
   z.object({ acao: z.literal('faltou'), id, revisao, depois: z.enum(['OUTRO_HORARIO', 'ENCERRAR']) }).strict(),
   z.object({ acao: z.literal('avisada'), id, revisao }).strict(),
+  // A próxima ação não acompanhou a visita: trocar pela "Visita" ou deixar a que está.
+  z.object({ acao: z.literal('funil-trocar'), id, revisao, ...funil }).strict(),
+  z.object({ acao: z.literal('funil-manter'), id, revisao }).strict(),
   z.object({ acao: z.literal('link'), id }).strict(),
 ]);
 export type ComandoVisita = z.infer<typeof comandoVisitaSchema>;

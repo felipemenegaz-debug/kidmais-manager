@@ -763,13 +763,14 @@ const MIGRATIONS = Object.freeze({
     // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES nas cinco tabelas citadas. Os gatilhos (SECURITY INVOKER) só leem festas, contratos,
     // fechamentos e convites com o papel de quem escreve nas tabelas novas, em execução. Nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'festas', 'convites', 'convite_familias']}}),
-  '189': congelar({escopo: 'visita e degustação marcadas pelo cliente: cinco tabelas novas vazias, visita_configuracoes (horários por unidade, um para visita e outro para degustação), visita_periodos, visita_dias_fechados, visitas (o pedido, a resposta e o resultado, sem nome nem telefone) e visita_links (só o hash de cada link), sem função nem gatilho; nenhuma tabela, coluna, função, gatilho ou linha existente muda; as FKs travam empresas, estabelecimentos, usuarios_administrativos, marketing_contatos, fechamentos e oportunidades_acoes em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 189 e fica atrás de VISITAS_ENABLED, desligada por padrão; exige a 043, a 085, a 122 e a 147; aplicação só pelo registro',
+  '189': congelar({escopo: 'visita e degustação marcadas pelo cliente: cinco tabelas novas vazias, visita_configuracoes (horários por unidade, um para visita e outro para degustação), visita_periodos, visita_dias_fechados, visitas (o pedido, a resposta e o resultado, sem nome nem telefone) e visita_links (só o hash de cada link), sem função nem gatilho; oportunidades_acoes ganha só a UNIQUE (empresa_id, id), que a trava em ACCESS EXCLUSIVE até o COMMIT; nenhuma coluna, função, gatilho ou linha existente muda; as FKs travam empresas, estabelecimentos, usuarios_administrativos, marketing_contatos e fechamentos em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 189 e fica atrás de VISITAS_ENABLED, desligada por padrão; exige a 043, a 085, a 122 e a 147; aplicação só pelo registro',
     arquivos: [['precheck', 'database/checks/20261230_189_precheck.sql', '71c563cf290a6becb421ffe69217771c1340dc49a15de3e15cbccbedb9c76828'],
-      ['migration', 'database/migrations/20261230_189_visitas.sql', '7c8961be67ce5f121827e6b2504e884a5b74c8631911bba6806e563850f2109f'],
-      ['postcheck', 'database/checks/20261230_189_postcheck.sql', '414f0396b511e5edaf0f84257eaf5141559e80f2ca872496e6e5d71af1d84cb6']],
-    criados: [tabela('visita_configuracoes'), tabela('visita_periodos'), tabela('visita_dias_fechados'), tabela('visitas'), tabela('visita_links')],
-    // CREATE TABLE no schema e REFERENCES nas seis tabelas citadas. Nenhuma tabela existente é alterada. Sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos', 'marketing_contatos', 'fechamentos', 'oportunidades_acoes']}}),
+      ['migration', 'database/migrations/20261230_189_visitas.sql', 'e3269210bce9a756d565246a886be475a4b7814927fc0f7995acbefec7491b43'],
+      ['postcheck', 'database/checks/20261230_189_postcheck.sql', '15b8b65371fece72a0a9e0f43df0488b4c926d73b073c91e57acd447e5a98bad']],
+    criados: [tabela('visita_configuracoes'), tabela('visita_periodos'), tabela('visita_dias_fechados'), tabela('visitas'), tabela('visita_links'),
+      restricaoNaTabela('oportunidades_acoes', 'kidmais189_acoes_empresa_id_uk')],
+    // CREATE TABLE no schema e REFERENCES nas seis tabelas citadas; oportunidades_acoes ganha a UNIQUE por empresa. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['oportunidades_acoes'], funcoes: [], referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos', 'marketing_contatos', 'fechamentos', 'oportunidades_acoes']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de

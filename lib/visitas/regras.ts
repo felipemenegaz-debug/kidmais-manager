@@ -8,7 +8,8 @@ export type TipoVisita = (typeof TIPOS_VISITA)[number];
 /** `epoch` em milissegundos; data e minutos do dia em Brasília. */
 export type Agora = { data: string; minutos: number; epoch: number };
 export type Horario = { data: string; inicio: string; fim: string };
-export type Intervalo = { data: string; inicio: number; fim: number };
+/** `id`: a mesma visita pode ocupar dois horários (o atual e a troca pedida) e conta uma vez onde eles se encontram. */
+export type Intervalo = { data: string; inicio: number; fim: number; id?: string };
 export type Configuracao = {
   duracaoMin: number; folgaMin: number; vagas: number; antecedenciaDias: number; janelaDias: number; festaImpede: boolean; margemFestaMin: number;
   periodos: ReadonlyArray<{ dia: number; inicio: string; fim: string }>; diasFechados: readonly string[];
@@ -47,24 +48,28 @@ export function gradeDoDia(c: Configuracao, data: string): Horario[] {
 
 export type Ocupacao = { festas: readonly Intervalo[]; bloqueios: readonly Intervalo[]; visitas: readonly Intervalo[] };
 export type Impedimento = 'FESTA' | 'BLOQUEIO' | 'LOTADO';
-const cruza = (o: Intervalo, data: string, inicio: number, fim: number, margem = 0) => o.data === data && o.inicio - margem < fim && o.fim + margem > inicio;
+/** Minutos contínuos: a festa que acaba à meia-noite ainda alcança, com a margem, a madrugada seguinte. */
+const cruza = (o: Intervalo, data: string, inicio: number, fim: number, margem = 0) => {
+  const desvio = dias(data, o.data) * 1440;
+  return o.inicio + desvio - margem < fim && o.fim + desvio + margem > inicio;
+};
 
 /** O que impede o horário; null = livre. A família nunca recebe o motivo (regra 9). */
 export function impedimento(c: Configuracao, h: Horario, o: Ocupacao): Impedimento | null {
   const inicio = minutos(h.inicio), fim = minutos(h.fim);
   if (o.bloqueios.some(b => cruza(b, h.data, inicio, fim))) return 'BLOQUEIO';
   if (c.festaImpede && o.festas.some(f => cruza(f, h.data, inicio, fim, c.margemFestaMin))) return 'FESTA';
-  return o.visitas.filter(v => cruza(v, h.data, inicio, fim, c.folgaMin)).length >= c.vagas ? 'LOTADO' : null;
+  return new Set(o.visitas.filter(v => cruza(v, h.data, inicio, fim, c.folgaMin)).map(v => v.id ?? v)).size >= c.vagas ? 'LOTADO' : null;
 }
 
 export const janela = (c: Configuracao, agora: Agora) => ({ de: adicionarDiasIso(agora.data, c.antecedenciaDias), ate: adicionarDiasIso(agora.data, c.janelaDias) });
 
-/** `equipe`: quem marca pelo painel não depende da antecedência, só de o horário ainda não ter começado. */
+/** `equipe`: quem marca pelo painel não depende da antecedência, só de o horário ainda não ter começado. A família pode pedir com 4 horas exatas. */
 export function horariosLivres(c: Configuracao, agora: Agora, o: Ocupacao, equipe = false): Horario[] {
   const { de, ate } = janela(c, agora), lista: Horario[] = [];
-  const minimo = agora.epoch + (equipe ? 0 : ANTECEDENCIA_MINIMA_H * HORA);
+  const cabe = (t: number) => equipe ? t > agora.epoch : t >= agora.epoch + ANTECEDENCIA_MINIMA_H * HORA;
   for (let data = equipe ? agora.data : de; data <= ate; data = adicionarDiasIso(data, 1))
-    for (const h of gradeDoDia(c, data)) if (instante(agora, data, minutos(h.inicio)) > minimo && !impedimento(c, h, o)) lista.push(h);
+    for (const h of gradeDoDia(c, data)) if (cabe(instante(agora, data, minutos(h.inicio))) && !impedimento(c, h, o)) lista.push(h);
   return lista;
 }
 

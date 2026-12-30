@@ -531,10 +531,10 @@ test('187 segue a 185 no registro, sem portão: só as três tabelas novas da po
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('187')));
 });
 
-test('189 segue a 147 no registro, sem portão: só as cinco tabelas novas da visita, sem mudar linha', () => {
+test('189 segue a 147 no registro, sem portão: cinco tabelas novas da visita e uma chave em oportunidades_acoes, sem mudar linha', () => {
   const p = o.ORDEM.at(-1);
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['189', 'PELO_REGISTRO', null, o.REGISTRO, ['189']]);
-  assert.match(p.escopo, /exige a 043, a 085, a 122 e a 147 e, no registro, a 147/); assert.match(p.escopo, /nenhuma tabela, coluna, função, gatilho ou linha existente muda/);
+  assert.match(p.escopo, /exige a 043, a 085, a 122 e a 147 e, no registro, a 147/); assert.match(p.escopo, /oportunidades_acoes ganha só a UNIQUE \(empresa_id, id\).*nenhuma coluna, função, gatilho ou linha existente muda/);
   assert.match(p.escopo, /VISITAS_ENABLED, desligada por padrão/); assert.match(p.escopo, /SHARE ROW EXCLUSIVE/); assert.doesNotMatch(p.escopo, /--portao/);
   assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-189-autorizado --backup "<registro-do-backup>" (o genérico recusa)'));
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('189')));

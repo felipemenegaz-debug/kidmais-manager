@@ -4,7 +4,8 @@
 --
 -- Plano: vault "Visita marcada pelo cliente plano e telas 20261229" (telas e decisões aprovadas por Felipe em 29/12/2026), fatia 1.
 -- Exige a 043 (estabelecimentos), a 085 (contatos), a 122 (próximas ações) e a 147 (UNIQUE de fechamentos por empresa). Aditiva: nenhuma
--- tabela, coluna, função ou linha existente muda.
+-- coluna, função ou linha existente muda. oportunidades_acoes ganha só a UNIQUE (empresa_id, id), para a visita não apontar para ação de outra
+-- empresa (como a 147 fez em fechamentos).
 --
 -- visita_configuracoes: horários de cada unidade, um para VISITA e outro para DEGUSTACAO. Começa desligada.
 -- visita_periodos: até três períodos por dia da semana. visita_dias_fechados: dia sem visita, que continua aberto para vender festa.
@@ -12,8 +13,9 @@
 -- visita_links: cada link enviado à família, guardado só como hash.
 --
 -- O código roda com e sem a 189 e fica atrás de VISITAS_ENABLED, desligada por padrão.
--- Trava: as FKs pegam SHARE ROW EXCLUSIVE em empresas, estabelecimentos, usuarios_administrativos, marketing_contatos, fechamentos e
--- oportunidades_acoes até o COMMIT (tabelas novas vazias, nada é varrido). lock_timeout de 5 s.
+-- Trava: as FKs pegam SHARE ROW EXCLUSIVE em empresas, estabelecimentos, usuarios_administrativos, marketing_contatos e
+-- fechamentos até o COMMIT (tabelas novas vazias, nada é varrido). A UNIQUE pega ACCESS EXCLUSIVE em oportunidades_acoes e constrói o índice
+-- até o COMMIT. lock_timeout de 5 s.
 -- Rollback: database/rollback/20261230_189_visitas_down.sql (recusa se houver qualquer linha gravada).
 -- =============================================================================
 
@@ -81,6 +83,8 @@ CREATE TABLE public.visita_dias_fechados (
 );
 COMMENT ON TABLE public.visita_dias_fechados IS '189: dias sem visita; não fecham a venda de festa.';
 
+ALTER TABLE public.oportunidades_acoes ADD CONSTRAINT kidmais189_acoes_empresa_id_uk UNIQUE (empresa_id, id);
+
 CREATE TABLE public.visitas (
   id uuid CONSTRAINT kidmais189_visita_pk PRIMARY KEY DEFAULT gen_random_uuid(),
   empresa_id uuid NOT NULL CONSTRAINT kidmais189_visita_empresa_fk REFERENCES public.empresas(id),
@@ -106,8 +110,12 @@ CREATE TABLE public.visitas (
   nova_fim time,
   nova_por text CONSTRAINT kidmais189_visita_nova_por CHECK (nova_por IN ('BUFFET', 'FAMILIA')),
   nova_vence_em timestamptz,
+  -- Próxima ação que o buffet viu ao sugerir: só ela é trocada quando a família aceita. Nula = não havia.
+  nova_acao_id uuid,
   recebida_por uuid CONSTRAINT kidmais189_visita_recebe_fk REFERENCES public.usuarios_administrativos(id),
-  acao_id uuid CONSTRAINT kidmais189_visita_acao_fk REFERENCES public.oportunidades_acoes(id),
+  acao_id uuid,
+  -- A próxima ação do cartão não acompanhou a visita: alguém da equipe decide.
+  funil_pendente boolean NOT NULL DEFAULT false,
   recado text CONSTRAINT kidmais189_visita_recado CHECK (recado = btrim(recado) AND length(recado) BETWEEN 1 AND 300),
   encerrada_por text CONSTRAINT kidmais189_visita_encerrada_por CHECK (encerrada_por IN ('BUFFET', 'FAMILIA', 'FUNIL')),
   resultado text CONSTRAINT kidmais189_visita_resultado CHECK (resultado IN ('FECHOU', 'PENSANDO', 'NAO_FECHOU', 'OUTRO_HORARIO', 'ENCERRADA')),
@@ -125,11 +133,14 @@ CREATE TABLE public.visitas (
   CONSTRAINT kidmais189_visita_unidade_fk FOREIGN KEY (empresa_id, estabelecimento_id) REFERENCES public.estabelecimentos(empresa_id, id),
   CONSTRAINT kidmais189_visita_contato_fk FOREIGN KEY (empresa_id, contato_id) REFERENCES public.marketing_contatos(empresa_id, id),
   CONSTRAINT kidmais189_visita_fechamento_fk FOREIGN KEY (empresa_id, fechamento_id) REFERENCES public.fechamentos(empresa_id, id),
+  CONSTRAINT kidmais189_visita_acao_fk FOREIGN KEY (empresa_id, acao_id) REFERENCES public.oportunidades_acoes(empresa_id, id),
+  CONSTRAINT kidmais189_visita_nova_acao_fk FOREIGN KEY (empresa_id, nova_acao_id) REFERENCES public.oportunidades_acoes(empresa_id, id),
   CONSTRAINT kidmais189_visita_cartao CHECK (num_nonnulls(contato_id, fechamento_id) = 1),
   CONSTRAINT kidmais189_visita_ordem CHECK (fim > inicio),
   CONSTRAINT kidmais189_visita_prazo CHECK ((situacao = 'PEDIDA') = (vence_em IS NOT NULL)),
   CONSTRAINT kidmais189_visita_nova CHECK (num_nonnulls(nova_data, nova_inicio, nova_fim, nova_por, nova_vence_em) IN (0, 5)
     AND (nova_por IS NULL OR (nova_fim > nova_inicio AND (situacao = 'CONFIRMADA' OR (situacao = 'PEDIDA' AND nova_por = 'BUFFET'))))),
+  CONSTRAINT kidmais189_visita_nova_acao CHECK (nova_acao_id IS NULL OR coalesce(nova_por, '') = 'BUFFET'),
   CONSTRAINT kidmais189_visita_fim CHECK ((situacao IN ('RECUSADA', 'CANCELADA')) = (encerrada_por IS NOT NULL)),
   CONSTRAINT kidmais189_visita_desfecho CHECK (CASE situacao
     WHEN 'REALIZADA' THEN resultado IS NULL OR resultado IN ('FECHOU', 'PENSANDO', 'NAO_FECHOU')

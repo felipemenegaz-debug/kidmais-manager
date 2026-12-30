@@ -1,5 +1,5 @@
 -- Somente leitura. A 189 criou só as cinco tabelas de visita, com as colunas, restrições e índices esperados (hash de cada conjunto, na ordem
--- do nome), sem gatilho, e nada mais kidmais189_* no banco.
+-- do nome), sem gatilho, a UNIQUE (empresa_id, id) em oportunidades_acoes, e nada mais kidmais189_* no banco.
 DO $$
 DECLARE
   achado text;
@@ -16,12 +16,12 @@ BEGIN
     INTO achado
     FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
    WHERE a.attrelid = ANY(tabelas) AND a.attnum > 0 AND NOT a.attisdropped;
-  IF achado IS DISTINCT FROM '6c41c87a9043623680b166fbc8d02deeac25f96f7fec10338ef49ec1dc86310c' THEN
+  IF achado IS DISTINCT FROM 'ffb90c9a6a94eb41031ba6ed1ace3a8407da4ecd4fd0f217d3ac4263f7324b3e' THEN
     RAISE EXCEPTION '189: colunas divergentes: %', achado;
   END IF;
   SELECT encode(sha256(convert_to(string_agg(conname || '|' || contype::text || '|' || pg_get_constraintdef(oid) || '|' || convalidated || '|' || condeferrable || '|' || condeferred, E'\n' ORDER BY conname COLLATE "C"), 'UTF8')), 'hex')
     INTO achado FROM pg_constraint WHERE conrelid = ANY(tabelas) AND contype <> 'n';
-  IF achado IS DISTINCT FROM '0ac099a28b933884ee7916e5c5efa761f3b128fcf32e4c3ded6c54e449ae1979' THEN
+  IF achado IS DISTINCT FROM '6e7ca7a3f3c93a8b8be5b7ac16452d4aa93fedea67a18467f392e08ad27714da' THEN
     RAISE EXCEPTION '189: restrições divergentes: %', achado;
   END IF;
   SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid) || '|' || indisvalid, E'\n' ORDER BY indexrelid::regclass::text COLLATE "C"), 'UTF8')), 'hex')
@@ -32,8 +32,12 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = ANY(tabelas) AND NOT tgisinternal) THEN
     RAISE EXCEPTION '189: gatilho inesperado';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname LIKE 'kidmais189\_%' AND conrelid <> ALL(tabelas))
-     OR EXISTS (SELECT 1 FROM pg_class c WHERE c.relname LIKE 'kidmais189\_%'
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais189_acoes_empresa_id_uk' AND conrelid = to_regclass('public.oportunidades_acoes')
+                   AND contype = 'u' AND pg_get_constraintdef(oid) = 'UNIQUE (empresa_id, id)') THEN
+    RAISE EXCEPTION '189: chave de oportunidades_acoes ausente ou divergente';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname LIKE 'kidmais189\_%' AND conrelid <> ALL(tabelas) AND conname <> 'kidmais189_acoes_empresa_id_uk')
+     OR EXISTS (SELECT 1 FROM pg_class c WHERE c.relname LIKE 'kidmais189\_%' AND c.relname <> 'kidmais189_acoes_empresa_id_uk'
                   AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = c.oid AND i.indrelid = ANY(tabelas))) THEN
     RAISE EXCEPTION '189: objeto kidmais189_* fora das tabelas de visita';
   END IF;

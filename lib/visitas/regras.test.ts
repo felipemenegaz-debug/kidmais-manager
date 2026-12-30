@@ -29,13 +29,25 @@ test('festa vale com a margem, encostar na margem é livre, e bloqueio vence a p
   assert.equal(impedimento({ ...c, festaImpede: false }, h, festa(840, 1200)), null);
   assert.equal(impedimento({ ...c, festaImpede: false }, h, { ...vazio, bloqueios: [{ data: h.data, inicio: 0, fim: 1440 }] }), 'BLOQUEIO');
   const v = { data: h.data, inicio: 840, fim: 885 };
-  assert.equal(impedimento({ ...c, vagas: 2 }, h, { ...vazio, visitas: [v] }), null); assert.equal(impedimento({ ...c, vagas: 2 }, h, { ...vazio, visitas: [v, v] }), 'LOTADO');
+  assert.equal(impedimento({ ...c, vagas: 2 }, h, { ...vazio, visitas: [v] }), null); assert.equal(impedimento({ ...c, vagas: 2 }, h, { ...vazio, visitas: [v, { ...v }] }), 'LOTADO');
+});
+
+test('a margem da festa atravessa a meia-noite, e a mesma visita em dois horários conta uma vez', () => {
+  const madrugada = { data: '2027-01-01', inicio: '00:30', fim: '01:15' }, noite = { data: '2026-12-31', inicio: '23:00', fim: '23:45' };
+  assert.equal(impedimento(c, madrugada, { ...vazio, festas: [{ data: '2026-12-31', inicio: 1200, fim: 1440 }] }), 'FESTA');
+  assert.equal(impedimento(c, { ...madrugada, inicio: '01:00' }, { ...vazio, festas: [{ data: '2026-12-31', inicio: 1200, fim: 1440 }] }), null);
+  assert.equal(impedimento(c, noite, { ...vazio, festas: [{ data: '2027-01-01', inicio: 30, fim: 300 }] }), 'FESTA');
+  const h = { data: '2026-12-31', inicio: '14:00', fim: '14:45' }, v = (id: string, inicio: number) => ({ id, data: h.data, inicio, fim: inicio + 45 });
+  assert.equal(impedimento({ ...c, vagas: 2 }, h, { ...vazio, visitas: [v('a', 840), v('a', 855)] }), null);
+  assert.equal(impedimento({ ...c, vagas: 2 }, h, { ...vazio, visitas: [v('a', 840), v('b', 855)] }), 'LOTADO');
 });
 
 test('no mesmo dia a família precisa de 4 horas; a equipe só de o horário não ter começado', () => {
   const hoje = { ...c, antecedenciaDias: 0, janelaDias: 1, periodos: c.periodos.map(p => ({ ...p, inicio: '15:00', fim: '21:00' })) };
   const deHoje = (equipe: boolean) => horariosLivres(hoje, agora, vazio, equipe).filter(h => h.data === agora.data).map(h => h.inicio);
-  assert.deepEqual(deHoje(false), ['20:00']); assert.deepEqual(deHoje(true), ['16:00', '17:00', '18:00', '19:00', '20:00']);
+  assert.deepEqual(deHoje(false), ['19:00', '20:00'], 'quatro horas exatas valem');
+  assert.deepEqual(horariosLivres(hoje, { ...agora, minutos: 901, epoch: agora.epoch + 60_000 }, vazio).filter(h => h.data === agora.data).map(h => h.inicio), ['20:00'], 'um minuto depois, não');
+  assert.deepEqual(deHoje(true), ['16:00', '17:00', '18:00', '19:00', '20:00']);
 });
 
 test('situação real: vencimento é lido, nunca aprova, e a confirmada volta ao horário antigo', () => {

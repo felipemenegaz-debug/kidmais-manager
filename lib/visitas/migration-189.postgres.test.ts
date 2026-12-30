@@ -42,7 +42,7 @@ test("189: ciclo, recusas sem efeito e down de volta à anterior exata", { skip:
   const depois = await catalogo();
   for (const k of Object.keys(antes) as Array<keyof typeof antes>) {
     assert.deepEqual(antes[k].filter((x) => !depois[k].includes(x)), [], `${k}: nada existente muda`);
-    for (const novo of depois[k].filter((x) => !antes[k].includes(x))) assert.match(novo, /^visita|public\.visita|^kidmais189_/);
+    for (const novo of depois[k].filter((x) => !antes[k].includes(x))) assert.match(novo, /^visita|public\.visita|kidmais189_/);
   }
   await recusa(PRE, /189/, "precheck repetido");
   await recusa(UP, /189: já aplicada/, "up repetido");
@@ -83,6 +83,8 @@ test("189: o postcheck acusa objeto adulterado", { skip: !opt(), timeout: 300_00
       ["ALTER TABLE visitas DROP CONSTRAINT kidmais189_visita_cartao", /restrições divergentes/],
       ["DROP INDEX kidmais189_visitas_data_idx", /índices divergentes/],
       ["CREATE TRIGGER intruso BEFORE INSERT ON visitas FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()", /gatilho inesperado/],
+      ["ALTER TABLE visitas DROP CONSTRAINT kidmais189_visita_acao_fk, DROP CONSTRAINT kidmais189_visita_nova_acao_fk", /restrições divergentes/],
+      ["ALTER TABLE oportunidades_acoes RENAME CONSTRAINT kidmais189_acoes_empresa_id_uk TO outra_uk", /chave de oportunidades_acoes/],
       ["ALTER TABLE festas ADD CONSTRAINT kidmais189_intrusa CHECK (true)", /fora das tabelas de visita/],
     ] as Array<[string, RegExp]>) {
       await a.query("BEGIN");
