@@ -334,7 +334,8 @@ jobs:
   # só lê o git local, sem dependências, rede de produto, banco ou .env.
   b23-bases:
     name: b23-bases
-    runs-on: ubuntu-latest
+    # Job leve: máquina de 1 CPU, um terço do preço por minuto (limite do GitHub: 15 min).
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       - name: Checkout com histórico

@@ -336,12 +336,11 @@ test("árvore real: a seleção passa pelo filtro e pelas partes do executor sem
   }
 });
 
-test("workflow: a PR passa pela seleção e o noturno, o push e o manual continuam como estavam", () => {
+test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manual, sem push", () => {
   // Checkout no Windows com core.autocrlf=true traz CRLF: as asserções valem sobre o texto com LF.
   const yml = readFileSync(join(RAIZ, ".github/workflows/postgres.yml"), "utf8").replace(/\r\n/g, "\n");
   for (const trecho of [
-    "cron: '0 6 * * *'",
-    "  push:\n    branches: [staging]",
+    "cron: '0 6 * * 1'",
     "  pull_request:\n    branches: [staging, main, production]",
     "  workflow_dispatch:",
     "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
@@ -356,4 +355,15 @@ test("workflow: a PR passa pela seleção e o noturno, o push e o manual continu
     "KIDMAIS_POSTGRES_SOMENTE: ${{ needs.selecao.outputs.somente }}",
     "    name: postgres-pr\n",
   ]) assert.ok(yml.includes(trecho), trecho);
+  // Um agendamento só, e nenhum push: cada rodada completa custa cerca de 150 min da cota do Actions.
+  assert.equal(yml.match(/^\s*- cron:/gm)?.length, 1);
+  assert.doesNotMatch(yml, /^  push:/m);
+  // Sem push, quem prova uma mudança no gate é a PR: cada arquivo dele tem de levar à rodada completa.
+  for (const arquivo of [
+    ".github/workflows/postgres.yml",
+    "scripts/regressao-v1-postgres.cjs",
+    "scripts/regressao-v1-postgres-receita.cjs",
+    "scripts/regressao-v1-postgres-falhas.cjs",
+    "scripts/regressao-v1-selecao.cjs",
+  ]) assert.ok(RODADA_COMPLETA.some(({ padrao }) => padrao === arquivo), arquivo);
 });

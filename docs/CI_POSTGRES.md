@@ -67,23 +67,20 @@ no código: um job que apontasse para outro servidor seria recusado do mesmo jei
 - A rodada é dividida em **6 partes paralelas** (`KIDMAIS_POSTGRES_PARTE=k/6`, matriz do workflow). As execuções são
   ordenadas pelo modelo e cortadas em blocos contíguos de tamanho quase igual, para cada parte construir poucos
   modelos. As partes são disjuntas e juntas cobrem tudo (teste em `scripts/regressao-v1-postgres-falhas.test.cjs`).
-- Cada job tem limite de 120 min. O repositório é público, então os minutos dos runners padrão não são cobrados.
+- Cada job tem limite de 120 min. O repositório é privado desde 30/12/2026: os minutos gastam a cota do Actions (seção 15).
 
 ## 6. Quando roda
 
-- **Noturno** (`schedule`, 06:00 UTC = 03:00 em Brasília), testando `staging`, e **manual** (`workflow_dispatch`, na
+- **Semanal** (`schedule`, segunda às 06:00 UTC = 03:00 em Brasília; era todo dia até 30/12/2026), testando `staging`, e **manual** (`workflow_dispatch`, na
   branch escolhida, com campo opcional `somente` para repetir suítes exatas).
-- **Push para `staging` só quando muda o próprio gate** (o workflow, o executor, a receita, o seletor ou a lista de
-  falhas): a mudança no gate se prova nele mesmo, e a primeira rodada acontece no merge em `staging`.
+- **Push para `staging`: não** (até 30/12/2026 rodava quando mudava o próprio gate). A PR que muda o gate já se prova
+  nela mesma: esses arquivos levam à rodada completa (seção 14.2).
 - **PR para `staging`, `main` e `production`** (desde 11/12/2026): só as suítes que o diff alcança, de nenhuma até a
   rodada completa (seção 14). O check de nome estável é `postgres-pr`.
-- **Push para `staging` em geral: não por enquanto.** A rodada inteira ocupa 6 runners por dezenas de minutos (seção 8); o
-  sinal noturno pega a regressão no dia seguinte. Se Felipe quiser no push, basta acrescentar
-  `push: branches: [staging]` ao `on:` — os pushes em `staging` não disparam deploy (Render com auto-deploy OFF em
-  29/09/2026), então o único custo é tempo de runner.
+- Regressão que só aparece com duas PRs juntas, ou que a seleção da PR não alcança, é pega na rodada semanal: até 7 dias.
+  Antes de publicar um lote de risco, usar o disparo manual.
 - **Atenção:** o `schedule` do GitHub só lê o workflow da **branch padrão**, que é `main` (conferido em 01/12/2026).
-  O noturno e o botão "Run workflow" só aparecem depois que este arquivo chegar a `main` pela promoção normal. Até lá,
-  a rodada acontece pelo push em `staging` que muda o gate (inclusive o merge desta mudança).
+  Vale o horário que estiver em `main`; mudar o cron só em `staging` não muda o agendamento.
 
 ## 7. Suítes que dependem de relógio ou de carga
 
@@ -353,3 +350,18 @@ Alternativas, sem escolha feita aqui:
 
 Rollback: tirar `pull_request` do `on:` volta ao comportamento anterior (com `total=6` e `somente` vazios fora de PR,
 os jobs ficam iguais aos de antes).
+
+## 15. Custo no repositório privado (30/12/2026)
+
+As seções 1 a 14 são de quando o repositório era público. Onde falam em noturno ou em push em `staging`, vale a seção 6.
+
+- Medido em dezembro, jobs arredondados para cima: a rodada completa por push gastou 9.296 min em 94 execuções; a noturna,
+  2.954 em 28. A cota grátis é de US$ 12 por mês, cerca de 2.000 min.
+- Em repositório privado a máquina padrão tem 2 CPUs (4 no público): a rodada completa passou de cerca de 117 para 150 a
+  160 min. Todo dia, seriam cerca de 4.900 min por mês; uma vez por semana, cerca de 700.
+- De 16 a 30/12, 38 dos 39 pushes que rodaram tudo vieram até 24 h depois de uma PR verde com 80 min ou mais de banco.
+- `selecao`, `postgres-pr` e `b23-bases` (no `ci.yml`) usam `ubuntu-slim`: 1 CPU, US$ 0,002 por minuto contra
+  US$ 0,006. Só se prova no GitHub. Se um deles falhar por falta de ferramenta ou memória, voltar ao `ubuntu-24.04`.
+- O job `ci` continua inteiro na PR e no push: a prova exigida antes do deploy não muda ([DEPLOY_ENXUTO_20261230.md](DEPLOY_ENXUTO_20261230.md)).
+
+Volta: reverter a mudança e, para o agendamento, também em `main`. Nenhum dado muda.
