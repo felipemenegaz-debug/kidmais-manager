@@ -34,6 +34,22 @@ Use **Editar** para mudar e **Desativar** para encerrar antes. Se a promoção j
 
 O sistema não aceita duas promoções do mesmo tipo de período nas mesmas datas e dias. Se uma promoção pela data da festa e outra pela data do fechamento valerem para o mesmo cliente, vale só a maior.
 
+Para um desconto em um único pacote e em um único dia, use o desconto de uma data.
+
+## Como dar desconto em uma única data
+
+Use quando quiser oferecer um desconto só naquele dia, sem mexer nos outros.
+
+1. Abra a [Agenda](/admin/disponibilidade) e escolha o **Pacote** e o **Horário padrão**.
+2. Toque no dia.
+3. Em **Desconto desta data**, informe o **Desconto total no pacote**, de 1 a 50.
+4. Se quiser, escreva um **Texto para o cliente**.
+5. Clique em **Aplicar desconto nesta data**.
+
+Vale só para aquele pacote, naquela data e naquele horário. Esse desconto fica no lugar do desconto do dia da semana e das promoções, sem somar. O desconto do Pix continua valendo à parte.
+
+Para mudar, toque no dia, informe o novo número e clique em **Salvar novo desconto**. Para tirar, clique em **Remover desconto desta data**. A lista completa fica em **Descontos de uma data**, na tela de descontos.
+
 ## Como os descontos se somam
 
 O desconto do dia e o da promoção se somam sobre o pacote, até 50%. Depois entra o desconto da forma de pagamento, sobre o valor que sobrou.
@@ -47,8 +63,17 @@ Com a opção ligada, dia, promoção e Pix juntos não passam de 50% do pacote.
 
 Antes de salvar, confira o exemplo da própria tela.
 
+## Como ver os descontos na Agenda
+
+O selo de cada dia mostra o maior desconto entre os pacotes à venda, já com o Pix à vista, como na agenda do cliente. Quando aparece **até**, o desconto muda conforme o pacote, o horário ou a forma de pagamento.
+
+No computador, cada dia livre mostra o desconto do dia da semana, o da promoção ou **Desta data**, o do Pix à vista e o total. No celular, toque no dia para ver os detalhes.
+
+O cliente informa quantos convidados terá. Se um pacote não atende esse número, ele pode ver um desconto menor que o seu.
+
 ## Se algo não aparece como esperado
 
 - **O cliente não vê o desconto do Pix:** veja se você clicou em **Salvar formas de pagamento**.
 - **Um pacote ficou sem o desconto do dia:** veja se ele está marcado em **Pacotes com desconto**.
+- **O desconto de um dia ficou maior do que eu queria:** toque no dia na Agenda e veja de onde vem cada parte. A promoção soma com o desconto do dia da semana.
 - **A tela diz que as regras foram montadas pela equipe do sistema:** elas continuam valendo. Para mudar, fale com o suporte em [Ajuda e suporte](/admin/ajuda).

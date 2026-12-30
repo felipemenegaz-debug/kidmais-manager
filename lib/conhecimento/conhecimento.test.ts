@@ -209,7 +209,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // 26/12/2026 (Felipe: "Aprovo os 4"): lote 2, dinheiro. O prazo do Pix parcelado fica só em staging até a migration 176 ir a production.
   "pre-reserva-e-sinal": { versao: 1, sha256: "119f6bdf2ab8182334a395d1d909a4296364fa1abec18ddc96073318c721e827", em: "2026-12-26" },
   "pix-automatico": { versao: 1, sha256: "3f32dfdf2631cf6282108f184c1889f236ea8650060bda14faf263bdfa532c89", em: "2026-12-26" },
-  "descontos-e-promocoes": { versao: 1, sha256: "74474677d6f36e0f178ceb47e44225c34a41bd35f6873ac3b3d535f620804caa", em: "2026-12-26" },
+  // 29/12/2026 (Felipe: "Aprovo e publique"): v2, com o desconto de uma única data e os descontos na Agenda.
+  "descontos-e-promocoes": { versao: 3, sha256: "dff34b9adeadb70b8dc76fc2b9e5dbe25937cd6e41c85e8a806008afb4792542", em: "2026-12-29" },
   "prazo-do-pix-parcelado": { versao: 1, sha256: "d31d86ceb9adccf94332df0876ef6e1a1c2830e350a09f89fa73fafc4f63c121", em: "2026-12-26" },
   // 27/12/2026 (Felipe: "Aprovo os 2"): lote 4, comercial e marketing.
   "oportunidades": { versao: 1, sha256: "4a050a8a450bc7c5399a4133058e6dca19476f8358b537a045ed846b963f57cd", em: "2026-12-27" },

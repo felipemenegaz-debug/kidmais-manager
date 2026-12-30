@@ -204,7 +204,7 @@ test("composição cruzando empresas é recusada antes de gravar", async () => {
 
 const FK_169 = { tabela: "equipe_regras", coluna: "empresa_id", composto: true, nome: "kidmais169_regras_pacote_fk" };
 
-test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclusão", async () => {
+test("pacote arquivado sem uso é apagado; com preço publicado some das telas e o preço fica; preço de festa bloqueia", async () => {
   const apagados: string[] = [];
   const livre: DbExecutor = { async query<Row extends object>(text: string): Promise<DbQueryResult<Row>> {
     if (text.includes("AS utilizado")) return { rows: [{ ...linha(false), arquivado_em: "2026-09-27", vigente: false, ativo: false } as Row], rowCount: 1 };
@@ -212,7 +212,7 @@ test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclu
     if (text.includes("to_regclass('public.equipe_regras')")) return { rows: [{ tabelas: 4, protecao: true } as Row], rowCount: 1 };
     if (text.includes("pg_constraint")) return { rows: [{ tabela: "fechamentos", coluna: "pacote_id", composto: false, nome: "fechamentos_pacote_id_fkey" } as Row, { tabela: "pacote_adicionais", coluna: "pacote_id", composto: false, nome: "pacote_adicionais_pacote_id_fkey" } as Row, FK_169 as Row], rowCount: 3 };
     if (text.includes("count(*)")) return { rows: [{ n: 0 } as Row], rowCount: 1 };
-    if (text.includes("publicada_em IS NOT NULL")) return { rows: [], rowCount: 0 };
+    if (text.includes("publicada_em IS NOT NULL") || text.includes("f.preco_pacote_id = pp.id")) return { rows: [], rowCount: 0 };
     // 151 (propostas) ausente neste banco falso: a guarda de proposta não se aplica.
     if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
     if (text.startsWith("DELETE")) { apagados.push(text); return { rows: [], rowCount: 1 }; }
@@ -231,10 +231,27 @@ test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclu
   const protegido: DbExecutor = { async query<Row extends object>(text: string): Promise<DbQueryResult<Row>> {
     if (text.includes("AS utilizado")) return { rows: [{ ...linha(false), arquivado_em: "2026-09-27" } as Row], rowCount: 1 };
     if (text.includes("pg_constraint")) return { rows: [], rowCount: 0 };
-    if (text.includes("FROM precos_pacote")) return { rows: [{ ok: 1 } as Row], rowCount: 1 };
+    if (text.includes("f.preco_pacote_id = pp.id")) return { rows: [{ ok: 1 } as Row], rowCount: 1 };
     throw new Error(text);
   } };
-  await assert.rejects(() => excluirPacoteArquivadoAdmin(protegido, linha(false).id, ctx), /preço protegido/);
+  await assert.rejects(() => excluirPacoteArquivadoAdmin(protegido, linha(false).id, ctx), /já foi usado em uma festa ou contrato/);
+
+  // D-EX-1: preço publicado sem uso. A linha sai de vista; nada é apagado de tabela publicada nem de pacotes.
+  const escritas: string[] = [];
+  const publicado: DbExecutor = { async query<Row extends object>(text: string): Promise<DbQueryResult<Row>> {
+    if (text.includes("AS utilizado")) return { rows: [{ ...linha(false), arquivado_em: "2026-09-27", vigente: false, ativo: false } as Row], rowCount: 1 };
+    if (text.includes("pg_constraint")) return { rows: [], rowCount: 0 };
+    if (text.includes("f.preco_pacote_id = pp.id")) return { rows: [], rowCount: 0 };
+    if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
+    if (text.includes("publicada_em IS NOT NULL")) return { rows: [{ ok: 1 } as Row], rowCount: 1 };
+    if (/^(DELETE|UPDATE|INSERT)/.test(text)) { escritas.push(text); return { rows: [], rowCount: 1 }; }
+    throw new Error(text);
+  } };
+  assert.deepEqual(await excluirPacoteArquivadoAdmin(publicado, linha(false).id, ctx), { id: linha(false).id });
+  assert.match(escritas.at(-1) ?? "", /^UPDATE pacotes SET ativo = false, vigente = false, arquivado_em = NULL/);
+  assert.equal(escritas.some((sql) => sql.startsWith("DELETE FROM pacotes")), false);
+  assert.equal(escritas.filter((sql) => /^DELETE FROM (precos_pacote|tabela_preco_escopo)/.test(sql)).every((sql) => /publicada_em IS NULL/.test(sql)), true);
+  assert.equal(escritas.filter((sql) => sql.startsWith("INSERT INTO auditoria")).length, 1);
   const vigente: DbExecutor = { async query<Row extends object>(): Promise<DbQueryResult<Row>> {
     return { rows: [{ ...linha(false), arquivado_em: null } as Row], rowCount: 1 };
   } };
@@ -250,7 +267,7 @@ function bancoDaExclusao(vinculos: object[], presentes: number, protecao = prese
     if (text.includes("to_regclass('public.equipe_regras')")) return { rows: [{ tabelas: presentes, protecao } as Row], rowCount: 1 };
     if (text.includes("pg_constraint")) return { rows: vinculos as Row[], rowCount: vinculos.length };
     if (text.includes("count(*)")) return { rows: [{ n: 0 } as Row], rowCount: 1 };
-    if (text.includes("publicada_em IS NOT NULL")) return { rows: [], rowCount: 0 };
+    if (text.includes("publicada_em IS NOT NULL") || text.includes("f.preco_pacote_id = pp.id")) return { rows: [], rowCount: 0 };
     if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
     if (text.startsWith("DELETE") || text.startsWith("INSERT INTO auditoria")) { escritas.push(text); return { rows: [], rowCount: 1 }; }
     throw new Error(text);

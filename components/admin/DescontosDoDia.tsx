@@ -1,12 +1,11 @@
 import type { VendaDoDia } from "@/lib/comercial/oferta-intervalo";
-import { descontoDoPacote, vendeNoPeriodo, type DescontoDoDia, type PartesDoDesconto } from "@/components/disponibilidade/desconto-tela";
+import { descontoDoPacote, vendeNoPeriodo, type DescontoDoDia, type PartesDoDesconto, type PixAvista } from "@/components/disponibilidade/desconto-tela";
 import { descontoTotalComPix } from "@/lib/comercial/condicao-pagamento";
 import { textoPercentual, type DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
 import { promocaoDoDia, type PromocoesPublicas } from "@/lib/comercial/promocoes-pacote";
 import styles from "./AdminDisponibilidade.module.css";
 
-/** Desconto do Pix à vista da empresa; `somaDia` = soma com os outros descontos em vez de entrar depois deles. */
-export type PixAvista = { percentual: number; somaDia: boolean };
+export type { PixAvista };
 export type LinhaDesconto = { rotulo: string; valor: string; total?: true };
 
 const pct = (pontos: number) => `${textoPercentual(pontos)}%`;
@@ -23,9 +22,9 @@ function linhas(partes: PartesDoDesconto | null, pontos: number, pix: PixAvista 
   return [...itens, { rotulo: nomes.total, valor: `${ate ? "até " : ""}${pct(descontoTotalComPix(pontos, percentualPix, pix?.somaDia === true))}`, total: true }];
 }
 
-/** O que aparece dentro de cada dia do calendário: a composição do maior desconto, o mesmo do selo. */
+/** O que aparece dentro de cada dia do calendário: a composição do selo. Com o Pix, "até" como nele: depende de como a pessoa paga. */
 export function linhasDoDia(desconto: DescontoDoDia | null, pix: PixAvista | null): LinhaDesconto[] {
-  return linhas(desconto?.partes ?? null, desconto?.pontos ?? 0, pix, desconto?.ate ?? false, { promocao: "Promoção", total: "Total" });
+  return linhas(desconto?.partes ?? null, desconto?.pontos ?? 0, pix, desconto?.ate === true || (pix?.percentual ?? 0) > 0, { promocao: "Promoção", total: "Total" });
 }
 
 type Props = {

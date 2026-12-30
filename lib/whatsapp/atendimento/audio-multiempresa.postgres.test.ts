@@ -68,6 +68,7 @@ test("Wall-e A1 r3: áudio de empresa não piloto sem direito (MULTI) vai para a
       enviar: async (_c, _conteudo, alvo) => { envios.push(alvo); return cod("wamid."); },
       direitoModelo: async () => true,
       baixarAudio: async (_e: string, id: string) => { chamadas.baixar++; baixados.push(id); return { bytes: new Uint8Array([79, 103, 103, 83]), mime: "audio/ogg" } as never; },
+      direitoAudio: async () => true,
       transcrever: async (e: string) => { chamadas.transcrever++; transcritas.push(e); return { ok: true, texto: "não deveria transcrever" }; },
     };
     const audio = (e: string, contato: string, midiaId: string, timestamp = Date.now()) => meta.receberEventosMeta({ entradas: [{ phoneNumberId: f.numero(e), wabaId: f.waba(e), id: cod("wamid.in."), contato, texto: null, timestamp, nomePerfil: "Cliente Sintético", midia: { tipo: "AUDIO", id: midiaId, mime: "audio/ogg; codecs=opus" } }] as never, status: [] }, { automacaoGlobal: true });
