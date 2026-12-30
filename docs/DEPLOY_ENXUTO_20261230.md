@@ -16,7 +16,7 @@ O build do Render deixa de barrar código com teste quebrado. Antes de todo depl
 node scripts/ci-verde.cjs --sha <sha completo>
 ```
 
-Publicar só com saída 0: a última execução do CI de push para aquele commit terminou com sucesso. Sem execução, em andamento, com falha ou sem resposta do GitHub, recusa. O CI da PR não conta, porque testa a PR com a base daquela hora, e não o commit que vai ao ar. Usa `GITHUB_TOKEN`, `GH_TOKEN` ou o login do `gh`.
+Publicar só com saída 0: a última execução do CI de push para aquele commit terminou com sucesso. Sem execução, em andamento, com falha, cancelada ou sem resposta do GitHub, recusa. Um push mais novo cancela o CI do anterior: publicar a ponta da branch, que é a que tem o CI completo. O CI da PR não conta, porque testa a PR com a base daquela hora, e não o commit que vai ao ar. Usa `GITHUB_TOKEN`, `GH_TOKEN` ou o login do `gh`.
 
 Em production, vale depois que esta mudança chegar à branch `production`. Até lá não há CI de push e o portão recusa; segue o procedimento atual, com o check completo no build.
 

@@ -48,7 +48,7 @@ async function principal(argumentos, { env = process.env, api, registrar = conso
   }
   try {
     const verde = await execucaoVerde(api ?? criarApi(tokenLocal(env)), sha);
-    registrar(verde ? `PASS: o CI aprovou ${sha} (${verde.html_url})` : `FAIL: nenhum CI de push verde para ${sha}. Não publicar.`);
+    registrar(verde ? `PASS: o CI aprovou ${sha} (${verde.html_url})` : `FAIL: a última execução de push para ${sha} não terminou com sucesso, ou não existe. Não publicar.`);
     return verde ? 0 : 1;
   } catch (erro) {
     registrar(`FAIL: não foi possível conferir (${erro.message}). Não publicar.`);
