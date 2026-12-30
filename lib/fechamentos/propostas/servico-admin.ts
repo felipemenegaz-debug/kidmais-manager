@@ -470,12 +470,13 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
 type Parte = { nome: string | null; recomendada: boolean; entrada: EntradaProposta; r: Resolvido };
 
 /**
- * Assinatura das condições do conjunto: uma por opção, em sequência (64 caracteres cada), com a da proposta de um pacote, o nome
- * e a recomendada. Ficam separadas para a publicação dizer qual opção mudou.
+ * Assinatura das condições do conjunto: uma por opção, em sequência (64 caracteres cada), com o nome, a recomendada e TODO o
+ * conteúdo que será congelado e mostrado à família, inclusive os inclusos e o cardápio do pacote. Ficam separadas para a
+ * publicação dizer qual opção mudou. A de um pacote só continua a de sempre.
  */
 function assinaturaDasPartes(partes: Parte[]): string {
   if (partes.length === 1) return assinaturaCondicoes(partes[0].r.conteudo);
-  return partes.map((p) => sha256Hex(serializacaoEstavel({ nome: p.nome, recomendada: p.recomendada, assinatura: assinaturaCondicoes(p.r.conteudo) }))).join("");
+  return partes.map((p) => sha256Hex(serializacaoEstavel({ nome: p.nome, recomendada: p.recomendada, conteudo: p.r.conteudo }))).join("");
 }
 
 /** Publicação do conjunto presa à prévia: diferença = 409 com a prévia nova e as opções que mudaram, antes de gravar (regra 9). */
@@ -531,7 +532,7 @@ async function resolverConjunto(tx: DbExecutor, empresaId: string, entrada: Entr
   const { escopo } = await escopoEUnidadesDaEmpresa(tx, empresaId, comum.unidadeId, { exigirUnidade: true });
   const dona = await ehDonaDaConfigLegada(tx, empresaId);
   const entradas: EntradaProposta[] = [];
-  let comuns: Array<{ id: string }> | null = null;
+  let comuns: Array<{ id: string }> | null = null, semComum = -1;
   for (const [i, o] of opcoes.entries()) {
     await naOpcao(i, o.nome, async () => {
       const codigo = codigoDoPacoteDoPainel(o.pacote, dona);
@@ -544,6 +545,7 @@ async function resolverConjunto(tx: DbExecutor, empresaId: string, entrada: Entr
         empresaId, estabelecimentoId: escopo.estabelecimentoId, convidados: comum.convidados }, null);
       // Lista vazia: a recusa da própria opção (sem salão para os convidados) sai do resolverProposta, abaixo.
       if (servem?.length) comuns = comuns === null ? servem : comuns.filter((s) => servem.some((x) => x.id === s.id));
+      if (comuns?.length === 0 && semComum < 0) semComum = i;
     });
   }
   const salaoComum = (comuns as Array<{ id: string }> | null)?.[0]?.id ?? null;
@@ -554,8 +556,10 @@ async function resolverConjunto(tx: DbExecutor, empresaId: string, entrada: Entr
     // O rascunho guarda o que a equipe escolheu; o salão automático não vira escolha dela.
     partes.push({ nome: o.nome, recomendada: i === recomendada, entrada: entradas[i], r });
   }
-  if (comuns !== null && salaoComum === null) {
-    recusar("SEM_SALAO_COMUM", "Nenhum salão livre neste horário serve a todas as opções. Troque o pacote de uma delas ou o horário.", 409);
+  // A opção apontada é a que eliminou o último salão comum às anteriores.
+  if (semComum >= 0) {
+    await naOpcao(semComum, opcoes[semComum].nome, async () =>
+      recusar("SEM_SALAO_COMUM", "Nenhum salão livre neste horário serve a ela e às opções anteriores. Troque o pacote dela ou o horário.", 409));
   }
   return partes;
 }
@@ -861,11 +865,12 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
     conferirAssinaturaCondicoes(r.conteudo, conferida, r.avisoPrazoPix);
   }
   // Tudo ou nada: as versões, as opções e a vigente mudam na mesma transação. A recomendada leva a chave da publicação (a
-  // repetição a encontra) e as outras uma derivada dela; a vigente é a recomendada até a família escolher.
+  // repetição a encontra) e as outras uma derivada dela, com `|`, que o esquema da chave não aceita: nenhuma chave enviada pela
+  // tela cai nela. A vigente é a recomendada até a família escolher.
   const versoes = await versoesEmPreparacao(tx, tenant, propostaId, proposta.versao_vigente_id, partes);
   const hashes: string[] = [];
   for (const [i, p] of partes.entries()) {
-    const chave = p === principal ? chaveHash : sha256Hex(`${chaveHash}:opcao:${i + 1}`);
+    const chave = p === principal ? chaveHash : sha256Hex(`${chaveHash}|opcao|${i + 1}`);
     hashes.push((await gravarVersaoPublicada(tx, tenant, propostaId, proposta.versao_vigente_id, p.r, chave, resumo, versoes[i])).conteudoHash);
   }
   const versao = versoes[partes.indexOf(principal)];
