@@ -520,6 +520,8 @@ const ESTADO_POSTGRES = {
   // 166 (baixa automática do Pix das parcelas, LOCAL 16/12/2026): ciclo da migration a partir da 165 (a antecessora); comportamento na 166.
   "lib/pagamentos/pix/parcela/migration-166.postgres.test.ts": { descartavel: "165" },
   "lib/pagamentos/pix/parcela/baixa-pix.postgres.test.ts": { descartavel: "166" },
+  // Lembretes, fatia 1a (29/12/2026, LOCAL): lista de 30 dias, só leitura, sobre o Pix do Asaas da 166; roda também no modelo mais novo.
+  "lib/lembretes/lista.postgres.test.ts": { descartavel: "185", tambem: ["166"] },
   // 176 (prazo de quitação do Pix parcelado, LOCAL 22/12/2026): ciclo da migration sobre a 177 (a antecessora); o comportamento roda na 176 e,
   // na 177 (sem ela), prova que tudo segue com o limite no dia da festa.
   "lib/pagamentos/pix/migration-176.postgres.test.ts": { descartavel: "177" },
