@@ -220,6 +220,33 @@ test("F2: uso do mês, motivo do silêncio e e-mails de 80% e 100%, uma vez por 
       if (!assumiu && vence && parada !== "PROVEDOR") assert.deepEqual([r.aviso, r.n, r.sairam], ["PENDENTE", 2, []], `${caso}: a última tentativa volta`);
       assert.deepEqual(await terminar(r.inicio), ["AVISO", "LIMITE"], `${caso}: um de cada, o de 80% antes`);
     }
+    // Duas pessoas reservadas por workers diferentes: quem encontra a trava ocupada devolve a vez e termina, sem esperar.
+    await pendente({});
+    const antesDuas = doLimite().length;
+    let liberarEnvio = () => {}, naRede = () => {}, reservou = () => {};
+    const enviando = new Promise<void>((ok) => { naRede = ok; }), rede = new Promise<void>((ok) => { liberarEnvio = ok; }), reservada = new Promise<void>((ok) => { reservou = ok; });
+    let primeiro: Promise<unknown> | null = null, voltas = 0;
+    const segundo = avisarLimitesPendentes(async (f) => {
+      const r = await withTransaction(f as never);
+      if (++voltas === 1) {
+        // O 2º já reservou uma pessoa; só agora o 1º reserva a outra, pega a trava e para dentro do provedor.
+        reservou();
+        primeiro = avisarLimitesPendentes(withTransaction, "staging", async (m) => { naRede(); await rede; return enviarEmail(m); }, "https://x.test", { ...opcoes, maximo: 1 });
+        await enviando;
+      }
+      return r as never;
+    }, "staging", enviarEmail, "https://x.test", opcoes);
+    await reservada;
+    let prazoTeste: NodeJS.Timeout | undefined;
+    const fimSegundo = await Promise.race([segundo, new Promise<"ESPEROU">((ok) => { prazoTeste = setTimeout(() => ok("ESPEROU"), 8000); })]);
+    clearTimeout(prazoTeste);
+    const durante = (await conversa(c2)).contexto.avisoLimite.AVISO;
+    liberarEnvio(); await primeiro; await segundo;
+    assert.deepEqual(fimSegundo, { enviados: 0, falhas: [] }, "U12: com a trava ocupada, o 2º worker termina sem esperar");
+    assert.deepEqual([durante.estado, Object.values(durante.destinos).map((d) => (d as { n: number }).n)], ["PENDENTE", [1]], "U12: a vez dele foi devolvida sem gastar tentativa");
+    assert.equal(doLimite().length, antesDuas + 1);
+    await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes);
+    assert.deepEqual(doLimite().slice(antesDuas).map((m) => m.para).sort(), [rep.email, adm.email].sort(), "U12: o lote seguinte atende a pessoa que faltou");
     // Primeira tentativa (n=0): a reserva recente de um worker também segura o outro.
     await pendente({ feitos: [resumoDe(adm.email)], destinos: { [resumoDe(rep.email)]: { n: 0, em: ha(1) } } });
     assert.equal((await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes)).enviados, 0, "U12: primeira reserva recente espera");

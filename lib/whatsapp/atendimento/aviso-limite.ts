@@ -102,7 +102,8 @@ const trocarDestino = async (tx: DbExecutor, v: Vez, novo: DestinoAviso | null) 
  *     gastar tentativa. Parada aqui, a vez fica livre em 10 minutos e o aviso de 100% continua esperando.
  *  2. DESPACHO e envio, sob a trava da empresa: só passa se a vez ainda é desta volta e a marca segue pendente; é aqui que a
  *     tentativa conta. A trava fica até o provedor responder (10 s no máximo, em email.ts), sem travar a conversa, e quem
- *     reserva precisa dela: ninguém encerra o de 80% nem libera o de 100% com um envio em curso, por mais que ele demore.
+ *     reserva precisa dela: ninguém encerra o de 80% nem libera o de 100% com um envio em curso, por mais que ele demore. Ninguém espera a trava:
+ *     ocupada, a vez é devolvida e o próximo lote continua.
  * O prazo é lido de novo antes do provedor; vencido, a vez é devolvida. Falha: até 3 tentativas por pessoa, com 10 minutos entre elas (planoDoAviso). Mês virado: a marca é encerrada sem envio. Um aviso de 80% que ainda
  * não saiu sai mesmo depois dos 1.000: o texto diz que CHEGOU a 80%. O de 100% espera o de 80% da empresa terminar (aceito
  * ou esgotado, no máximo cerca de 30 minutos com o provedor falhando), em qualquer conversa e com mais de um worker.
@@ -164,17 +165,14 @@ export async function avisarLimitesPendentes(transacao: Transacao, ambiente: str
     if (vez === null) break;
     if (vez === 'OUTRA') continue;
     const feita = vez, { conversaId, empresaId, marca, para } = feita;
-    // Astra r1 da F2 (P2): as transações e a espera pela trava também gastam o prazo do lote. Vencido, nada sai.
-    const vencido = async () => {
-      if (relogio() < prazo) return false;
-      await transacao((tx) => trocarDestino(tx, feita, feita.antes ?? null));
-      return true;
-    };
-    let fim: 'ENVIADO' | 'PERDEU_A_VEZ' | 'PRAZO';
+    const devolver = () => transacao((tx) => trocarDestino(tx, feita, feita.antes ?? null));
+    // Astra r1 da F2 (P2): as transações também gastam o prazo do lote. Vencido, nada sai.
+    const vencido = async () => { if (relogio() < prazo) return false; await devolver(); return true; };
+    let fim: 'ENVIADO' | 'PERDEU_A_VEZ' | 'OCUPADA' | 'PRAZO';
     try {
       // A trava fica nesta transação; o que precisa sobreviver a uma queda (tentativa e aceite) é gravado em outra.
       fim = await transacao(async (trava) => {
-        await trava.query(`SELECT pg_advisory_xact_lock(${TRAVA})`, [empresaId, ambiente]);
+        if (!(await trava.query<{ ok: boolean }>(`SELECT pg_try_advisory_xact_lock(${TRAVA}) AS ok`, [empresaId, ambiente])).rows[0]?.ok) { await devolver(); return 'OCUPADA' as const; }
         if (await vencido()) return 'PRAZO' as const;
         const em = agora().toISOString(), despacho: DestinoAviso = { n: feita.atual.n + 1, em, primeira: feita.atual.primeira ?? em };
         if (!(await transacao((tx) => trocarDestino(tx, feita, despacho)))) return 'PERDEU_A_VEZ' as const;
@@ -188,6 +186,7 @@ export async function avisarLimitesPendentes(transacao: Transacao, ambiente: str
       });
     } catch (erro) { saida.falhas.push(codigo(erro)); continue; }
     if (fim === 'PRAZO') break;
+    if (fim === 'OCUPADA') vistas.push(conversaId + marca.nivel);
   }
   return saida;
 }
