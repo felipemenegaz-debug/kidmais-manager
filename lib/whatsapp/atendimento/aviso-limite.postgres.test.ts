@@ -191,37 +191,35 @@ test("F2: uso do mês, motivo do silêncio e e-mails de 80% e 100%, uma vez por 
       await q("UPDATE whatsapp_atendimento_conversas SET contexto = contexto || jsonb_build_object('avisoLimite', $2::jsonb) WHERE id = $1", [cv2.id, JSON.stringify({
         AVISO: { ...base, nivel: "AVISO", destinos: { [resumoDe(rep.email)]: { n: 2, em: ha(11), primeira: ha(60) } } }, LIMITE: { ...base, nivel: "LIMITE", destinos: {} } })]);
     };
-    // O 1º worker para logo depois da transação `parada` (1 reserva, 2 despacho); o 2º roda inteiro `atraso` minutos à frente;
-    // o 1º volta com o prazo vencido (ou não, em `semPrazo`).
-    const corrida = async (parada: number, atraso: number, semPrazo = false) => {
+    // O 1º worker para num ponto; o 2º roda inteiro `atraso` minutos à frente; o 1º volta com o prazo vencido ou não.
+    // RESERVA: logo depois dela. DESPACHO: gravado, antes de ler o prazo. PROVEDOR: depois da última leitura do prazo.
+    const corrida = async (parada: "RESERVA" | "DESPACHO" | "PROVEDOR", atraso: number, vence: boolean) => {
       await duas();
       const inicio = doLimite().length;
-      let feitas = 0, voltou = false, noMeio = "";
-      await avisarLimitesPendentes(async (f) => {
-        const r = await withTransaction(f as never);
-        if (++feitas === parada) {
-          await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", { ...opcoes, agora: () => new Date(Date.now() + atraso * 60_000) });
-          noMeio = (await conversa(c2)).contexto.avisoLimite.AVISO.estado; voltou = true;
-        }
-        return r as never;
-      }, "staging", enviarEmail, "https://x.test", { ...opcoes, prazo: 1, relogio: () => (voltou && !semPrazo ? 1 : 0) });
-      const m = (await conversa(c2)).contexto.avisoLimite;
-      return { noMeio, sairam: niveis(inicio), aviso: m.AVISO.estado, n: m.AVISO.destinos[resumoDe(rep.email)].n, inicio };
+      let noMeio: unknown[] = [];
+      const outro = async () => {
+        const r = await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", { ...opcoes, agora: () => new Date(Date.now() + atraso * 60_000) });
+        assert.deepEqual(r.falhas, []);
+        noMeio = [(await conversa(c2)).contexto.avisoLimite.AVISO.estado, niveis(inicio)];
+      };
+      const n = async () => (await conversa(c2)).contexto.avisoLimite.AVISO.destinos[resumoDe(rep.email)].n;
+      const r = await avisarLimitesPendentes(async (f) => {
+        const v = await withTransaction(f as never);
+        if (!noMeio.length && (parada === "RESERVA" || (parada === "DESPACHO" && await n() === 3))) await outro();
+        return v as never;
+      }, "staging", async (m) => { if (!noMeio.length) await outro(); return enviarEmail(m); }, "https://x.test", { ...opcoes, prazo: 1, relogio: () => (noMeio.length && vence ? 1 : 0) });
+      assert.deepEqual(r.falhas, []);
+      return { noMeio, aviso: (await conversa(c2)).contexto.avisoLimite.AVISO.estado, n: await n(), sairam: niveis(inicio), inicio };
     };
     const terminar = async (inicio: number) => { await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes); return niveis(inicio); };
-    for (const parada of [1, 2]) {
-      const r = await corrida(parada, 0);
-      assert.deepEqual([r.noMeio, r.sairam, r.aviso, r.n], ["PENDENTE", [], "PENDENTE", 2], `U12: na hora, o outro espera e a tentativa volta (parada ${parada})`);
-      assert.deepEqual(await terminar(r.inicio), ["AVISO", "LIMITE"], `U12: a última tentativa sai, e antes do de 100% (parada ${parada})`);
+    for (const parada of ["RESERVA", "DESPACHO", "PROVEDOR"] as const) for (const atraso of [0, 11]) for (const vence of [true, false]) {
+      const r = await corrida(parada, atraso, vence), caso = `U12: ${parada}, ${atraso} min, prazo ${vence ? "vencido" : "em dia"}`;
+      // Só a reserva abandonada passa ao outro worker, que envia os dois; com a trava, ele não encerra nem envia nada.
+      const assumiu = parada === "RESERVA" && atraso === 11;
+      assert.deepEqual(r.noMeio, assumiu ? ["FEITO", ["AVISO", "LIMITE"]] : ["PENDENTE", []], caso);
+      if (!assumiu && vence && parada !== "PROVEDOR") assert.deepEqual([r.aviso, r.n, r.sairam], ["PENDENTE", 2, []], `${caso}: a última tentativa volta`);
+      assert.deepEqual(await terminar(r.inicio), ["AVISO", "LIMITE"], `${caso}: um de cada, o de 80% antes`);
     }
-    for (const semPrazo of [false, true]) {
-      const r = await corrida(1, 11, semPrazo);
-      assert.deepEqual([r.noMeio, r.sairam, r.aviso, r.n], ["FEITO", ["AVISO", "LIMITE"], "FEITO", 3], "U12: reserva parada há 11 minutos: o outro envia os dois, na ordem");
-      assert.deepEqual(await terminar(r.inicio), ["AVISO", "LIMITE"], "U12: quem voltou não envia nem reabre");
-    }
-    const parado = await corrida(2, 11);
-    assert.deepEqual([parado.noMeio, parado.sairam, parado.aviso, parado.n], ["FEITO", ["LIMITE"], "FEITO", 3], "U12: parado depois do despacho, a tentativa conta como usada");
-    assert.deepEqual(await terminar(parado.inicio), ["LIMITE"], "U12: o de 80% nunca sai depois do de 100%");
     // Primeira tentativa (n=0): a reserva recente de um worker também segura o outro.
     await pendente({ feitos: [resumoDe(adm.email)], destinos: { [resumoDe(rep.email)]: { n: 0, em: ha(1) } } });
     assert.equal((await avisarLimitesPendentes(withTransaction, "staging", enviarEmail, "https://x.test", opcoes)).enviados, 0, "U12: primeira reserva recente espera");
