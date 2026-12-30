@@ -5,12 +5,12 @@ import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado, ty
 import { atendimentoAtivo, audioAtivo, ambienteAtendimento, contatoPermitido, ecosMetaAtivos, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
 import { contaNoTeto, reservarConsumo, tetoDoMes, type ConsumoSomado } from './teto-mensal.ts';
 import { marcarAvisoLimite } from './aviso-limite.ts';
-import { usoDoMes, type UsoDoMes } from './uso-mes.ts';
+import { mesDoInstante, usoDoMes, type UsoDoMes } from './uso-mes.ts';
 import { lerSinalSilencio, paradaSoPeloLimiteDe, type CausaSilencio, type SinalSilencio } from './silencio.ts';
-import { periodoDeSilencio, silencioPeloCelular, ULTIMA_DO_CELULAR_SQL } from './silencio-celular.ts';
+import { EM_SILENCIO_SQL, periodoDeSilencio, silencioPeloCelular, ULTIMA_DO_CELULAR_SQL } from './silencio-celular.ts';
 import { chegadaDaConversa, registrarOrigemDaEntrada } from './origem-chegada.ts';
 import { retirarProtocolo } from '../../marketing/protocolo-whatsapp.ts';
-import { APP_META, JANELA_REENTREGA_DIAS, configuracaoSchema, comandoDireto, perguntaComDadoPessoal, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, diasDeSilencio, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
+import { APP_META, JANELA_REENTREGA_DIAS, configuracaoSchema, comandoDireto, perguntaComDadoPessoal, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, DIAS_SILENCIO_PADRAO, diasDeSilencio, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
 import { ARQUIVO_DISPONIVEL_SQL, caminhoPublicoArquivo } from './arquivos.ts';
 import { contextoNaFila, destinatariosAutorizados, limparAvisoEquipe, marcaNaFila } from './aviso-equipe.ts';
 import { registroDaPausa, registroDoBloqueio } from './walle/entendimento.ts';
@@ -45,15 +45,16 @@ const SILENCIO_SQL = `,CASE WHEN jsonb_typeof(c.contexto->'avisoEquipe')='object
         COALESCE(c.contexto->>'respostaVencida'=c.versao::text,false) AS sil_vencida,${ULTIMA_DO_CELULAR_SQL} AS sil_celular`;
 /**
  * F3 do Essencial (R7): a conversa parou só pelo limite de um mês anterior, ninguém assumiu e o mês atual tem saldo. Lê os
- * motivos da passagem ATUAL, com a mesma precedência de SILENCIO_SQL. Sob a trava da conversa.
+ * motivos da passagem ATUAL, com a mesma precedência de SILENCIO_SQL. A mensagem (`em`, hora do WhatsApp) tem de ser do mês
+ * atual: a que foi escrita antes da virada e chegou depois não traz o Wall-e de volta. Sob a trava da conversa.
  */
-async function voltaDepoisDaVirada(tx: DbExecutor, conversa: Conversa) {
+async function voltaDepoisDaVirada(tx: DbExecutor, conversa: Conversa, em: string) {
   if (conversa.estado !== 'AGUARDANDO_HUMANO' || conversa.responsavel_id) return false;
   const marca = (conversa.contexto as { avisoEquipe?: { motivos?: unknown } } | undefined)?.avisoEquipe, passagem = conversa.passagem as { motivos?: unknown; limite?: unknown } | null | undefined;
   const motivos = marca && typeof marca === 'object' && !Array.isArray(marca) ? marca.motivos : passagem?.motivos;
   if (!Array.isArray(motivos) || motivos[0] !== 'LIMITE_MENSAL') return false;
   const teto = await tetoDoMes(tx, conversa.empresa_id, conversa.ambiente);
-  return !!teto && teto.estado !== 'ATINGIDO' && paradaSoPeloLimiteDe(motivos, passagem?.limite, teto.mes);
+  return !!teto && teto.estado !== 'ATINGIDO' && mesDoInstante(em) === teto.mes && paradaSoPeloLimiteDe(motivos, passagem?.limite, teto.mes);
 }
 /** Leitura complementar da tela: se falhar, a lista abre sem ela (o SAVEPOINT protege a transação). */
 async function semDerrubar<T>(tx: DbExecutor, ler: () => Promise<T>): Promise<T | null> {
@@ -255,7 +256,7 @@ export async function receberEntrada(recebida: Entrada, opcoes: { automacaoGloba
     // equipe, e a conversa continua com o Wall-e, que volta quando o período acabar. Um eco posterior espera a trava da conversa.
     const caladoPeloCelular = disponivel && com082 && (reaberta || conversa.estado === 'IA' || conversa.estado === 'AGUARDANDO_HUMANO') && !!(await silencioPeloCelular(tx, conversa.id, config));
     // Virada do mês: só esta mensagem nova é respondida; as que ficaram paradas não.
-    const volta = disponivel && com082 && !caladoPeloCelular && (entrada.texto !== null || audio !== null) && await voltaDepoisDaVirada(tx, conversa);
+    const volta = disponivel && com082 && !caladoPeloCelular && (entrada.texto !== null || audio !== null) && await voltaDepoisDaVirada(tx, conversa, em);
     const estadoAtual = reaberta || volta ? 'IA' : conversa.estado;
     const audioInterrompido = !caladoPeloCelular && !conversa.criada && conversa.estado === 'IA' && !conversa.nao_contatar && (await tx.query(`SELECT 1
       FROM whatsapp_atendimento_mensagens m WHERE m.conversa_id=$1 AND m.empresa_id=$2 AND m.ambiente=$3
@@ -783,6 +784,8 @@ export async function salvarConfiguracao(sessao: SessaoParaTenant, valor: unknow
     // C2 + C4. Configurar desligado antes de conectar continua possível no MULTI.
     await exigirEscritaAtendimento(tx, tenant.empresaComprovada);
     const config = configuracaoSchema.parse(valor);
+    // F3 do Essencial: o padrão nunca é gravado (o código anterior recusaria a chave se a versão voltasse).
+    if (config.silencioCelularDias === DIAS_SILENCIO_PADRAO) delete config.silencioCelularDias;
     // Fatia 7 (Onda 2): pergunta nova ou alterada é o texto que será publicado (e vai ao modelo): sem marcador de dado
     // omitido nem dado pessoal que a máscara pegaria. Só a MESMA pergunta já salva (mesmo id e mesmo texto) continua
     // valendo como estava, e cada uma vale uma vez: copiar o texto antigo para outro id ou repetir o id não escapa.
@@ -818,6 +821,9 @@ export async function limparStatusExpirados() {
 export async function recuperarTrabalhosInterrompidos() {
   // Estado incerto nunca é reenviado automaticamente após reinício.
   // Fatia 8 (Astra r2, P2): a conversa que vai para a equipe aqui também recebe a marca do aviso e a hora da transição.
+  // F3 do Essencial: com a equipe respondendo pelo celular, a tarefa que o worker largou só termina; a conversa segue em
+  // silêncio, fora da fila. O envio INCERTO continua indo para a equipe.
   const com082 = await tem082(db());
-  await db().query(`WITH interrompidas AS (UPDATE whatsapp_atendimento_mensagens SET estado=CASE WHEN estado='ENVIANDO' THEN 'INCERTO' ELSE 'FALHOU' END WHERE ambiente=$1 AND estado IN ('PROCESSANDO','ENVIANDO') AND iniciada_em < clock_timestamp()-interval '10 minutes' RETURNING conversa_id,estado) UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, "CASE WHEN EXISTS(SELECT 1 FROM interrompidas i WHERE i.conversa_id=whatsapp_atendimento_conversas.id AND i.estado='INCERTO') THEN 'ENVIO_INCERTO' ELSE 'FALHA_AO_RESPONDER' END")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id IN(SELECT conversa_id FROM interrompidas) AND estado='IA'`, [ambienteAtendimento()]);
+  const emSilencio = com082 ? ` AND NOT (NOT EXISTS(SELECT 1 FROM interrompidas i WHERE i.conversa_id=whatsapp_atendimento_conversas.id AND i.estado='INCERTO') AND EXISTS(SELECT 1 FROM whatsapp_atendimento_conversas c WHERE c.id=whatsapp_atendimento_conversas.id AND ${EM_SILENCIO_SQL}))` : '';
+  await db().query(`WITH interrompidas AS (UPDATE whatsapp_atendimento_mensagens SET estado=CASE WHEN estado='ENVIANDO' THEN 'INCERTO' ELSE 'FALHOU' END WHERE ambiente=$1 AND estado IN ('PROCESSANDO','ENVIANDO') AND iniciada_em < clock_timestamp()-interval '10 minutes' RETURNING conversa_id,estado) UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, "CASE WHEN EXISTS(SELECT 1 FROM interrompidas i WHERE i.conversa_id=whatsapp_atendimento_conversas.id AND i.estado='INCERTO') THEN 'ENVIO_INCERTO' ELSE 'FALHA_AO_RESPONDER' END")},versao=versao+1,atualizada_em=clock_timestamp() WHERE id IN(SELECT conversa_id FROM interrompidas) AND estado='IA'${emSilencio}`, [ambienteAtendimento()]);
 }

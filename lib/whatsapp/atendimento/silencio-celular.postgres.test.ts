@@ -17,6 +17,7 @@ import type { PortaWallE } from "./worker.ts";
  *  S2 borda do prazo com 7, 1 e 15 dias, e a volta sozinha; o prazo conta da ÚLTIMA resposta;
  *  S3 "Devolver ao Wall-e" encerra; eco anterior à devolução que chega depois não cala; eco novo cala de novo;
  *  S4 corridas: entrada na fila, resposta pronta na fila, eco durante o modelo, durante a transcrição e durante o envio;
+ *     tarefa largada pelo worker antes do eco; prazo aumentado com a entrada ou a resposta na fila, e no meio do modelo;
  *  S5 encerrada que reabre, foto, áudio, PARAR e pausa durante o silêncio; assumida e aguardando equipe não mudam;
  *  S6 isolamento: o mesmo contato em outra empresa e a outra conversa da mesma empresa seguem com o Wall-e;
  *  S7 virada: volta só com limite de mês anterior, sem ninguém assumir, com saldo, sem silêncio e sem pausa;
@@ -153,6 +154,27 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     await noPrazo(eco(A, s4e), 15_000, "S4: o eco não espera o provedor"); solta.liberar(); await emVoo; noEnvio = async () => {};
     assert.equal(respostas(s4e), 1, "S4: o que já estava no provedor sai"); assert.equal(await responde(A, s4e), false, "S4: e depois cala");
 
+    const s4f = contato(); await receber(A, s4f);
+    const k4f = await conversa(A, s4f);
+    await q("UPDATE whatsapp_atendimento_mensagens SET estado = 'PROCESSANDO', iniciada_em = clock_timestamp() - interval '11 minutes' WHERE conversa_id = $1", [k4f.id]);
+    await eco(A, s4f); await A.servico.recuperarTrabalhosInterrompidos();
+    assert.equal((await conversa(A, s4f)).estado, "IA", "S4: tarefa largada pelo worker não leva a conversa calada para a fila"); assert.deepEqual(await estados(A, s4f, "ENTRADA"), ["FALHOU"]);
+    const s4g = contato(); await receber(A, s4g);
+    await q("UPDATE whatsapp_atendimento_mensagens SET estado = 'PROCESSANDO', iniciada_em = clock_timestamp() - interval '11 minutes' WHERE conversa_id = $1", [(await conversa(A, s4g)).id]);
+    await A.servico.recuperarTrabalhosInterrompidos();
+    assert.equal((await conversa(A, s4g)).estado, "AGUARDANDO_HUMANO", "S4: sem resposta pelo celular, vai para a equipe como antes");
+    // Prazo de 1 dia e eco de 2 dias: não cala. Salvar 7 dias com a tarefa no meio do caminho passa a calar.
+    for (const [caso, passos] of [["entrada na fila", 0], ["resposta na fila", 1]] as const) {
+      await A.configurar({ silencioCelularDias: 1 });
+      const x = await atendida(A); await eco(A, x, 2 * DIA); await receber(A, x, "E o preço?");
+      if (passos) await A.worker.processarLote(deps as never, { maxTarefas: passos });
+      await A.configurar(); await processar(A);
+      assert.equal(respostas(x), 1, `S4: prazo aumentado com ${caso}`); assert.equal((await conversa(A, x)).estado, "IA", `S4: ${caso}: fora da fila da equipe`);
+    }
+    await A.configurar({ silencioCelularDias: 1 });
+    const s4h = await atendida(A); await eco(A, s4h, 2 * DIA); noModelo = async () => { await A.configurar(); }; await receber(A, s4h, "E o preço?"); await processar(A); noModelo = async () => {};
+    assert.equal(respostas(s4h), 1, "S4: prazo aumentado enquanto o modelo escrevia"); await A.configurar();
+
     // S5
     const s5 = await atendida(A); await eco(A, s5); await agir(A, s5, "encerrar");
     assert.equal(await responde(A, s5), false); assert.equal((await conversa(A, s5)).estado, "IA", "S5: reabre em silêncio");
@@ -186,6 +208,12 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     assert.equal(respostas(s7), 0, "S7: a mensagem antiga não é respondida");
     assert.equal(await responde(A, s7), true, "S7: a família escreveu de novo: volta"); assert.equal(respostas(s7), 1, "S7: só a nova");
     const k7 = await conversa(A, s7); assert.equal(k7.estado, "IA"); assert.equal(k7.contexto?.avisoEquipe, undefined, "S7: saiu da fila");
+    const s7h = await parada("2020-01"), inicioDoMes = (await q(`SELECT (date_trunc('month', clock_timestamp() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo') AS i`)).rows[0].i as Date;
+    if (Date.now() - inicioDoMes.getTime() < 30 * DIA - 10 * MIN) {
+      await receber(A, s7h, "Escrita antes da virada", { timestamp: inicioDoMes.getTime() - MIN }); await processar(A);
+      assert.equal((await conversa(A, s7h)).estado, "AGUARDANDO_HUMANO", "S7: escrita antes da virada e entregue depois: segue com a equipe"); assert.equal(respostas(s7h), 0);
+      assert.deepEqual((await conversa(A, s7h)).passagem.motivos, ["LIMITE_MENSAL"], "S7: nem passou pelo Wall-e");
+    }
     assert.equal(await responde(A, await parada(null)), false, "S7: no mesmo mês, segue com a equipe");
     const s7b = await parada(); await agir(A, s7b, "assumir"); assert.equal(await responde(A, s7b), false, "S7: assumida, segue com a equipe");
     const s7c = await parada(); await fixar(1000); assert.equal(await responde(A, s7c), false, "S7: mês novo também sem saldo"); await fixar(10);
@@ -200,6 +228,7 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     const guardada = async () => (await q("SELECT configuracao FROM whatsapp_atendimento_config WHERE empresa_id = $1", [A.e])).rows[0].configuracao;
     assert.equal("silencioCelularDias" in (await guardada()), false);
     await A.configurar({ silencioCelularDias: 15 }); assert.equal((await guardada()).silencioCelularDias, 15);
+    await A.configurar({ silencioCelularDias: 7 }); assert.equal("silencioCelularDias" in (await guardada()), false, "S8: 7 explícito também não é gravado");
     await assert.rejects(A.configurar({ silencioCelularDias: 3 }));
   } finally {
     definir(antes);

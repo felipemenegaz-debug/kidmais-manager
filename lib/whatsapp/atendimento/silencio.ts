@@ -75,17 +75,23 @@ export function lerSinalSilencio(l: { motivos: unknown; origem: unknown; limite:
 }
 
 /** Conversa que foi para a equipe pelo limite do mês: o que a parou é o da passagem; o que fazer agora depende de hoje. */
-function paradaPeloMes(l: LimitePassagem | null, ctx: ContextoSilencio): MotivoSilencio {
+function paradaPeloMes({ limite: l, motivos, celular }: SinalSilencio, ctx: ContextoSilencio): MotivoSilencio {
   if (l?.causa === 'SEM_CONTAGEM') return SEM_CONTAGEM;
   // Passagem anterior à F2: não guardou o mês nem o tipo, e por isso não volta sozinha (paradaSoPeloLimiteDe).
   if (!l?.mes) return { motivo: 'Parou pelo limite de mensagens do mês.', detalhe: `${NADA} ${FICA}` };
   const antigo = mesDoInstante(ctx.agora) > l.mes, semVaga = l.causa === 'SEM_VAGA';
   const motivo = semVaga ? 'A resposta não cabia nas mensagens que restavam no mês.' : antigo ? `Parou pelo limite de mensagens de ${nomeDoMes(l.mes)}.` : l.total === null ? 'Limite de mensagens do mês atingido.' : `Limite de ${l.total.toLocaleString('pt-BR')} mensagens do mês atingido.`;
   if (!ctx.ligado) return { motivo, detalhe: 'O Wall-e está desligado agora.', tipo: 'DESLIGADO' };
-  const voltaEm = (mes: string) => `O Wall-e volta em ${diaFalado(viradaDoMes(mes))}, quando a família escrever de novo.`;
+  // Outro motivo junto: não volta sozinha (paradaSoPeloLimiteDe).
+  if (motivos.length > 1) return { motivo, detalhe: FICA };
+  // A equipe também respondeu pelo celular: vale o que acabar depois, a virada ou o silêncio.
+  const calada = celular && Date.parse(celular.ate) > ctx.agora.getTime() ? celular : null;
+  const depoisDoCelular = (c: SilencioCelular) => `A equipe também respondeu pelo celular em ${partes(c.em).dia}. O Wall-e volta em ${partes(c.ate).dia}, às ${partes(c.ate).hora}, quando a família escrever de novo.`;
+  const voltaEm = (mes: string) => calada && mesDoInstante(calada.ate) > mes ? depoisDoCelular(calada) : `O Wall-e volta em ${diaFalado(viradaDoMes(mes))}, quando a família escrever de novo.`;
   if (ctx.uso?.estado === 'ATINGIDO') return { motivo, detalhe: `${antigo ? 'O limite deste mês também acabou.' : NADA} ${voltaEm(ctx.uso.mes)}`, tipo: 'LIMITE_MES' };
   // Sem o uso de hoje não dá para dizer que ele voltou.
   if (!ctx.uso) return { motivo, detalhe: `${NADA} ${antigo ? 'Se quiser o Wall-e aqui, devolva a conversa.' : voltaEm(l.mes)}` };
+  if (antigo && calada) return { motivo, detalhe: `${depoisDoCelular(calada)} Para voltar antes, devolva a conversa.` };
   return { motivo, detalhe: antigo ? 'O Wall-e já voltou. Ele responde aqui quando a família escrever de novo.' : `${voltaEm(l.mes)} Para voltar antes, devolva a conversa.` };
 }
 
@@ -124,7 +130,7 @@ export function silencioDoWallE(c: { estado: string; nao_contatar: boolean; sile
     : { motivo: `Limite de ${ctx.uso.limite.toLocaleString('pt-BR')} mensagens do mês atingido.`, detalhe: `O Wall-e volta em ${diaFalado(viradaDoMes(ctx.uso.mes))}.`, tipo: 'LIMITE_MES' };
   const motivo = s?.motivos[0];
   if (!motivo) return s?.causa ? CAUSA[s.causa] : ctx.ligado ? { motivo: 'O Wall-e passou esta conversa para a equipe.', detalhe: FICA } : DESLIGADO;
-  if (motivo === 'LIMITE_MENSAL') return paradaPeloMes(s.limite, ctx);
+  if (motivo === 'LIMITE_MENSAL') return paradaPeloMes(s, ctx);
   if (motivo === 'LIMITE_DIARIO') return { motivo: s.limite?.total ? `Chegou ao limite de ${s.limite.total} respostas automáticas em 24 horas.` : 'Chegou ao limite de respostas automáticas em 24 horas.', detalhe: FICA };
   if (motivo === 'SEM_RESPOSTA_AUTOMATICA') return semResposta(s.origem, ctx.audioNoPlano);
   return TEXTO[motivo];

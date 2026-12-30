@@ -13,7 +13,7 @@ import { bloqueioDoCodigo, type BloqueioAtendimento } from '@/lib/whatsapp/atend
 import type { ChegadaDoContato } from '@/lib/whatsapp/atendimento/origem-chegada';
 import { paradaSoPeloLimiteDe, silencioDoWallE, type ContextoSilencio } from '@/lib/whatsapp/atendimento/silencio';
 import { diaFalado, viradaDoMes, type UsoDoMes } from '@/lib/whatsapp/atendimento/uso-mes';
-import { MedidorUso } from './MedidorUso';
+import { MedidorUso, mostraVolta } from './MedidorUso';
 
 type Dados = { usuarioId: string; conversas: ConversaLista[]; mensagens: MensagemLista[]; chegada?: ChegadaDoContato & { conversaId: string } | null; configuracao: ConfiguracaoAtendimento | null; automacaoDisponivel: boolean; canal: EstadoCanal; uso?: UsoDoMes | null; audioNoPlano?: boolean | null; ia: { ia: boolean; orcamento: boolean }; podeConfigurar: boolean; wallE?: { disponivel: boolean; conversaId?: string | null; resumo: ResumoConversa | null } };
 type Filtro = 'TODAS' | 'AGUARDANDO_HUMANO' | 'MINHAS' | 'IA' | 'QUIETO' | 'ENCERRADA';
@@ -156,7 +156,7 @@ export default function AtendimentoWhatsapp() {
   const janelaAberta = conversa ? lidoEm - new Date(conversa.ultima_entrada_em).getTime() < JANELA_MS : false;
   const podeResponder = !!conversa && !ocupado && !conversa.nao_contatar && conversa.estado === 'HUMANO' && conversa.responsavel_id === dados?.usuarioId && !!dados?.automacaoDisponivel && !!dados?.ia.ia && !!dados?.configuracao?.ativo && janelaAberta;
   const aguardando = dados?.conversas.filter(c => c.estado === 'AGUARDANDO_HUMANO').length ?? 0;
-  const usoAtual = dados?.uso, voltam = usoAtual && contextoSilencio.ligado ? dados.conversas.filter(c => c.estado === 'AGUARDANDO_HUMANO' && !c.nao_contatar && !c.silencio?.pausaPedida && paradaSoPeloLimiteDe(c.silencio?.motivos, c.silencio?.limite, usoAtual.mes)).length : 0;
+  const usoAtual = dados?.uso, voltam = usoAtual && contextoSilencio.ligado ? dados.conversas.filter(c => c.estado === 'AGUARDANDO_HUMANO' && !c.nao_contatar && !c.silencio?.pausaPedida && !c.silencio?.celular && paradaSoPeloLimiteDe(c.silencio?.motivos, c.silencio?.limite, usoAtual.mes)).length : 0;
   const termo = busca.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
   const visiveis = (dados?.conversas ?? []).filter(c => noFiltro(c, filtro, usuarioId, !!quieto(c), noCelular(c)) && (!termo || `${identificar(c).titulo} ${c.contato}`.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().includes(termo)));
   // Só quando "Devolver ao Wall-e" faria sentido (conversa com a equipe) e está bloqueado por configuração do servidor ou da empresa.
@@ -185,7 +185,7 @@ export default function AtendimentoWhatsapp() {
         </dl>
       </details>
       {dados.uso && <MedidorUso uso={dados.uso} agora={new Date(lidoEm)} esperando={aguardando} voltam={voltam} verFila={() => { voltarALista(); setBusca(''); setFiltro('AGUARDANDO_HUMANO'); }} />}
-      <div className={styles.layout} data-medidor={dados.uso ? dados.uso.estado : undefined} data-resumo={resumoAberto && !!conversa ? 'aberto' : 'fechado'} data-conversa={conversa ? 'aberta' : undefined}>
+      <div className={styles.layout} data-medidor={!dados.uso ? undefined : mostraVolta(dados.uso, voltam, new Date(lidoEm)) ? 'VOLTOU' : dados.uso.estado} data-resumo={resumoAberto && !!conversa ? 'aberto' : 'fechado'} data-conversa={conversa ? 'aberta' : undefined}>
         <aside className={styles.colunaLista} aria-label="Lista de conversas">
           <h2>Conversas</h2>
           {aguardando > 0 && <p className={styles.fila}>{aguardando === 1 ? '1 aguardando equipe' : `${aguardando} aguardando equipe`}</p>}
