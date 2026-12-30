@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chaveDoLimite, marcarAvisoLimite, mensagemAvisoLimite, nivelCruzado } from './aviso-limite.ts';
-import { lerSinalSilencio, paradaSoPeloLimiteDe, silencioDoWallE, type CausaSilencio, type ContextoSilencio, type SinalSilencio } from './silencio.ts';
+import { lerSinalSilencio, paradaSoPeloLimiteDe, silencioDoWallE, voltaNaVirada, type CausaSilencio, type ContextoSilencio, type SinalSilencio } from './silencio.ts';
 import { periodoDeSilencio } from './silencio-celular.ts';
 import { diaFalado, mesDoInstante, preverMes, viradaDoMes } from './uso-mes.ts';
 import { MOTIVOS_PASSAGEM } from './walle/tipos.ts';
@@ -144,6 +144,10 @@ test('virada: só volta quem parou apenas pelo limite de um mês anterior (F3)',
   assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], l, '2027-04'), true);
   assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], { ...l, causa: 'SEM_VAGA' }, '2027-04'), true);
   assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], l, '2027-03'), false);
+  // Escrita às 23h59 de 31/03 e entregue em abril não traz o Wall-e; a de 00h01 traz (São Paulo).
+  assert.equal(voltaNaVirada(['LIMITE_MENSAL'], l, '2027-04', '2027-04-01T02:59:00Z'), false);
+  assert.equal(voltaNaVirada(['LIMITE_MENSAL'], l, '2027-04', '2027-04-01T03:01:00Z'), true);
+  assert.equal(voltaNaVirada(['LIMITE_MENSAL', 'NEGOCIACAO'], l, '2027-04', '2027-04-01T03:01:00Z'), false);
   assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL', 'NEGOCIACAO'], l, '2027-04'), false);
   assert.equal(paradaSoPeloLimiteDe(['LIMITE_DIARIO'], { causa: 'DIARIO', total: 20, mes: null }, '2027-04'), false);
   for (const x of [null, { causa: 'SEM_CONTAGEM', total: null, mes: null }]) assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], x, '2027-04'), false);

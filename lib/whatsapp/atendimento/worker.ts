@@ -404,6 +404,17 @@ async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Co
     if (!valido && !calada) await marcarRespostaVencida(tx, mensagem, conversa);
     return valido ? { mensagem, conversa, config } : 'CANCELADA' as const;
 }
+/**
+ * F3 do Essencial: o buffet aumentou os dias de silêncio enquanto a tarefa corria. O resultado automático não é aplicado (nem
+ * saída, nem passagem, nem consumo): a entrada termina como histórico e a conversa segue com o Wall-e, quieta. Sob a trava da
+ * conversa, ANTES de gravar qualquer coisa. Pedido de parar ou de pausa não passa por aqui: vale também no silêncio.
+ */
+async function calouNoMeio(tx: DbExecutor, mensagem: Mensagem, conversaId: string, config: ConfiguracaoAtendimento | null) {
+  if (!(await automaticaCalada(tx, mensagem, conversaId, config, await tem082(tx)))) return false;
+  await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
+  return true;
+}
+const pedePausa = (passagem: Passagem | null | undefined) => !!passagem?.motivos.includes('PARAR_A_CONFIRMAR');
 async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, config }: { mensagem: Mensagem; conversa: Conversa; config: ConfiguracaoAtendimento }) {
   // Daqui em diante tudo é da empresa DONA da tarefa (nunca da piloto por padrão).
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
@@ -495,6 +506,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
         if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem,atual) || !atendimentoAtivo() || !vigente?.ativo || !(await opera(tx))) {
           await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1", [mensagem.id]); return;
         }
+        if (plano.intencao !== 'PARAR' && await calouNoMeio(tx, mensagem, atual.id, vigente)) return;
         const resposta = responder(vigente, plano, interesse, hoje, agoraFrase());
         // 3b: a resposta só fica gravada se couber no teto mensal (reserva do que o INSERT gravou, gravarNoTeto); senão o
         // savepoint desfaz tudo desta transação e a equipe recebe em silêncio (LIMITE_MENSAL).
@@ -719,6 +731,7 @@ async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSem
     if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !(await configuracaoPortao(tx, empresa))?.ativo || (opera && !(await opera(tx)))) {
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return;
     }
+    if (await calouNoMeio(tx, mensagem, atual.id, await configuracao(tx, empresa))) return;
     await encaminharSemResposta(tx, atual, mensagem, origem, limite);
   });
   return 'ENCAMINHADA' as const;
@@ -849,6 +862,7 @@ async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem, origem: 
   await withTransaction(async tx => {
     const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
     if (!atual || !mensagemAindaValida(mensagem, atual)) { await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return; }
+    if (!pedePausa(passagem) && await calouNoMeio(tx, mensagem, atual.id, await configuracao(tx, empresa))) return;
     // Rodada 22: pedido de parar sem bloqueio definitivo marca a conversa: nenhum envio automático depois (só a equipe).
     // B5: a marca sempre registra a origem (FILA = barreira do worker; WALLE = silêncio do Wall-e).
     const marca = passagem.motivos.includes('PARAR_A_CONFIRMAR') ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em: passagem.em, origem } } : {};
@@ -874,6 +888,7 @@ async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' |
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
       registrar('[Atendimento WhatsApp]', 'entrada cancelada pelo portão', { motivo: 'PORTAO_ENCAMINHAMENTO' }); return;
     }
+    if (await calouNoMeio(tx, mensagem, atual.id, vigente)) return;
     // 3b: o texto fixo de encaminhamento também conta para a Meta; sem vaga no teto, a equipe recebe em silêncio. O estado
     // final da entrada fica DENTRO do savepoint (Astra r2, P3): sem vaga, ele é desfeito e encaminharSemResposta acha a
     // entrada em PROCESSANDO e a deixa PROCESSADA (LIMITE_MENSAL), em vez de FALHOU.
@@ -988,6 +1003,7 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !vigente?.ativo || !vigente.wallE?.ativo || !(await opera(tx))) {
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1", [mensagem.id]); return;
     }
+    if (!pedePausa(resultado?.passagem) && await calouNoMeio(tx, mensagem, atual.id, vigente)) return;
     // 3b (Astra r1, P1 + r3, P2): o grupo INTEIRO gravado nesta tentativa (texto + anexos) é reservado de uma vez, pelo que o
     // INSERT gravou (retry com saída já existente reserva 0); não coube ⇒ o savepoint desfaz tudo, nenhuma saída, e a equipe
     // recebe em silêncio (LIMITE_MENSAL). Duas conversas ao mesmo tempo serializam na linha do consumo: nenhuma passa do teto.
