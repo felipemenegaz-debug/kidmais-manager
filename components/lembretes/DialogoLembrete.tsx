@@ -15,6 +15,8 @@ export function DialogoLembrete({ acao, detalhe, gravando, desatualizada, aoFech
   const caixa = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [alcance, setAlcance] = useState<'MENSAGEM' | 'FAMILIA'>('MENSAGEM');
+  /** Uma por abertura da janela: o mesmo pedido repetido pela rede é reconhecido pelo servidor. */
+  const [operacao] = useState(() => crypto.randomUUID());
   const [conferi, setConferi] = useState(false);
   useEffect(() => {
     // Fechado pela tecla Esc ou por Voltar, o foco volta ao botão que abriu.
@@ -28,7 +30,7 @@ export function DialogoLembrete({ acao, detalhe, gravando, desatualizada, aoFech
     <form onSubmit={(e) => {
       e.preventDefault();
       if (gravando || desatualizada) return;
-      if (pausar) aoConfirmar(alcance === 'FAMILIA' ? { acao: 'pausar', alcance, clienteId: linha.clienteId } : { acao: 'pausar', alcance, chaves: linha.chaves });
+      if (pausar) aoConfirmar(alcance === 'FAMILIA' ? { acao: 'pausar', operacao, alcance, clienteId: linha.clienteId } : { acao: 'pausar', operacao, alcance, chaves: linha.chaves });
       else if (conferi && linha.liberar) aoConfirmar({ acao: 'liberar', ...linha.liberar });
     }}>
       <h2 id={`${id}-t`}>{pausar ? 'Não enviar' : 'Liberar lembrete'}</h2>

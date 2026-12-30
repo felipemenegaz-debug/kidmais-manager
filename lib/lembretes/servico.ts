@@ -141,7 +141,10 @@ export async function listarLembretes(tx: DbExecutor, empresaId: string, agora =
   const lista = montarLista({ inicio, familias, parcelas, festas, pausas: decisoes });
   const liberar = (l: Lembrete) => {
     const presa = l.motivo === "PIX_CONFERIDO_SEM_BAIXA" || l.motivo === "PIX_DESCONECTADO" ? l.parcelas[0] : null;
-    return podePausar && presa ? { parcelaId: presa.parcelaId, fatos: semDesfecho.get(presa.parcelaId)?.fatos ?? [] } : null;
+    if (!podePausar || !presa) return null;
+    // "Já paguei" ou um Pix sem resposta ao mesmo tempo: o motivo mostrado é o outro, mas o dinheiro ainda pode ter entrado.
+    const pix = semDesfecho.get(presa.parcelaId);
+    return pix && !pix.semResposta && !detalhes.get(presa.parcelaId)?.avisou ? { parcelaId: presa.parcelaId, fatos: pix.fatos } : null;
   };
   const vencidas = recebiveis.filter((r: Recebivel) => r.status === "Vencido" && r.saldoCentavos > 0);
   return {

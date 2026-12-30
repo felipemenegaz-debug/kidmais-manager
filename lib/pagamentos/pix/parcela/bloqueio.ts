@@ -66,9 +66,10 @@ export const chaveDoFato = (f: FatoPix) => `${f.origem}:${f.id}`;
  *    foi confirmado depois (vale a hora da confirmação, não a do registro). Prevalece: já houve uma pessoa olhando.
  * `liberados` (188): os fatos (chaveDoFato) que uma pessoa já conferiu e liberou; um fato novo, de id novo, volta a segurar.
  * `fatos`: os que ainda seguram e que uma pessoa pode liberar. SEM_RESPOSTA não é liberável: o sistema ainda está tentando.
+ * `semResposta`: há uma dessas na parcela, mesmo que a situação seja outra.
  * Não prova que a parcela não foi paga: quem for enviar precisa consultar o provedor e reler o saldo na hora.
  */
-export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string, liberados: ReadonlySet<string> = new Set()): Promise<Map<string, { situacao: PixSemDesfecho; fatos: FatoPix[] }>> {
+export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string, liberados: ReadonlySet<string> = new Set()): Promise<Map<string, { situacao: PixSemDesfecho; fatos: FatoPix[]; semResposta: boolean }>> {
   if (!await pixProvedorInstalado(tx)) return new Map();
   await escopoPix(tx, empresaId);
   const r = await tx.query<{ parcela_id: string; id: string; peso: number }>(
@@ -84,12 +85,13 @@ export async function pixSemDesfechoPorParcela(tx: DbExecutor, empresaId: string
           AND NOT EXISTS (SELECT 1 FROM pagamento_recebimento_alocacoes a JOIN pagamento_recebimentos rec ON rec.id = a.recebimento_id
                            WHERE a.parcela_id = l.parcela_id AND rec.status = 'CONFIRMADO' AND coalesce(rec.confirmado_em, rec.criado_em) > l.resolvido_em)
      ) x ORDER BY parcela_id, peso, id`, [empresaId]);
-  const mapa = new Map<string, { situacao: PixSemDesfecho; fatos: FatoPix[] }>();
+  const mapa = new Map<string, { situacao: PixSemDesfecho; fatos: FatoPix[]; semResposta: boolean }>();
   // Em ordem de peso: a última linha de cada parcela decide a situação.
   for (const l of r.rows) {
     const peso = Number(l.peso);
     if (peso > 1 && liberados.has(chaveDoFato({ origem: origemDoFato(peso), id: l.id }))) continue;
-    const p = mapa.get(l.parcela_id) ?? { situacao: 'SEM_RESPOSTA' as PixSemDesfecho, fatos: [] };
+    const p = mapa.get(l.parcela_id) ?? { situacao: 'SEM_RESPOSTA' as PixSemDesfecho, fatos: [], semResposta: false };
+    if (peso === 1) p.semResposta = true;
     p.situacao = (['SEM_RESPOSTA', 'DESCONECTADO', 'CONFERIDO_SEM_BAIXA'] as const)[peso - 1];
     if (peso > 1) p.fatos.push({ origem: origemDoFato(peso), id: l.id });
     mapa.set(l.parcela_id, p);

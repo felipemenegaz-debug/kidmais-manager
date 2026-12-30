@@ -18,11 +18,13 @@ import { listarLembretes, type LembreteDaTela, type ListaLembretes } from "./ser
  * A lista é refeita na própria transação e a ação só vale para o que está nela agora: tela velha recebe 409 e se atualiza. A
  * empresa fica travada (withTenantTransaction), então duas pessoas da mesma empresa não decidem ao mesmo tempo.
  */
+// `operacao`: criada quando a janela abre e guardada como id da pausa. Repetir o mesmo pedido nunca pausa de novo, nem depois que
+// alguém voltou a mensagem para a lista.
 // Sem teto nas listas: o pedido repete o que a tela recebeu, qualquer que seja a quantidade.
 const varios = <T extends z.ZodType>(item: T) => z.array(item).min(1);
 export const pedidoLembrete = z.union([
-  z.strictObject({ acao: z.literal("pausar"), alcance: z.literal("MENSAGEM"), chaves: varios(z.string().min(1).max(120)) }),
-  z.strictObject({ acao: z.literal("pausar"), alcance: z.literal("FAMILIA"), clienteId: z.uuid() }),
+  z.strictObject({ acao: z.literal("pausar"), operacao: z.uuid(), alcance: z.literal("MENSAGEM"), chaves: varios(z.string().min(1).max(120)) }),
+  z.strictObject({ acao: z.literal("pausar"), operacao: z.uuid(), alcance: z.literal("FAMILIA"), clienteId: z.uuid() }),
   z.strictObject({ acao: z.literal("voltar"), pausas: varios(z.uuid()) }),
   z.strictObject({ acao: z.literal("liberar"), parcelaId: z.uuid(), fatos: varios(z.strictObject({ origem: z.enum(["CONFERENCIA", "COBRANCA"]), id: z.uuid() })) }),
 ]);
@@ -62,6 +64,10 @@ function auditar(tx: DbExecutor, usuario: string, ctx: ContextoLembrete, acao: s
 const iguais = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
 
 async function pausar(tx: DbExecutor, empresa: string, usuario: string, lista: ListaLembretes, pedido: Extract<PedidoLembrete, { acao: "pausar" }>, ctx: ContextoLembrete) {
+  const ja = (await tx.query<{ confere: boolean }>(`SELECT (empresa_id = $2::uuid AND alcance = $3 AND CASE WHEN alcance = 'FAMILIA' THEN cliente_id::text = ANY ($4::text[])
+      ELSE tipo || ':' || coalesce(parcela_id, festa_id)::text || ':' || to_char(referencia, 'YYYY-MM-DD') = ANY ($4::text[]) END) AS confere FROM lembrete_pausas WHERE id = $1::uuid`,
+    [pedido.operacao, empresa, pedido.alcance, pedido.alcance === "FAMILIA" ? [pedido.clienteId] : pedido.chaves])).rows[0];
+  if (ja) { if (ja.confere) return; throw mudou(); }
   // A mensagem precisa juntar as mesmas parcelas que a pessoa viu: uma parcela nova no grupo pede outra decisão.
   const l = lista.livres.find((x) => (pedido.alcance === "FAMILIA" ? x.clienteId === pedido.clienteId : iguais(x.chaves, pedido.chaves)));
   if (!l) {
@@ -71,11 +77,12 @@ async function pausar(tx: DbExecutor, empresa: string, usuario: string, lista: L
     throw mudou();
   }
   if (pedido.alcance === "FAMILIA") {
-    await tx.query("INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, criada_por) VALUES ($1::uuid, $2::uuid, 'FAMILIA', $3::uuid)", [empresa, l.clienteId, usuario]);
+    await tx.query("INSERT INTO lembrete_pausas (id, empresa_id, cliente_id, alcance, criada_por) VALUES ($4::uuid, $1::uuid, $2::uuid, 'FAMILIA', $3::uuid)", [empresa, l.clienteId, usuario, pedido.operacao]);
   } else {
-    for (const a of alvos(l)) {
-      await tx.query(`INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, parcela_id, festa_id, referencia, criada_por)
-        VALUES ($1::uuid, $2::uuid, 'MENSAGEM', $3, $4::uuid, $5::uuid, $6::date, $7::uuid)`, [empresa, l.clienteId, l.tipo, a.parcelaId, a.festaId, a.referencia, usuario]);
+    // Uma pausa por parcela; a primeira leva o id da operação.
+    for (const [i, a] of alvos(l).entries()) {
+      await tx.query(`INSERT INTO lembrete_pausas (id, empresa_id, cliente_id, alcance, tipo, parcela_id, festa_id, referencia, criada_por)
+        VALUES (coalesce($8::uuid, gen_random_uuid()), $1::uuid, $2::uuid, 'MENSAGEM', $3, $4::uuid, $5::uuid, $6::date, $7::uuid)`, [empresa, l.clienteId, l.tipo, a.parcelaId, a.festaId, a.referencia, usuario, i === 0 ? pedido.operacao : null]);
     }
   }
   await auditar(tx, usuario, ctx, "LEMBRETE_PAUSADO", l, { alcance: pedido.alcance, ...(pedido.alcance === "MENSAGEM" ? { mensagens: l.chaves } : {}) });
@@ -98,7 +105,8 @@ async function liberar(tx: DbExecutor, empresa: string, usuario: string, lista: 
   const l = lista.impedidas.find((x) => x.liberar?.parcelaId === pedido.parcelaId);
   // Só os fatos que a pessoa viu: se entrou outro Pix desde então, ela precisa conferir de novo.
   if (!l?.liberar || !iguais(l.liberar.fatos.map(chaveDoFato), pedido.fatos.map(chaveDoFato))) {
-    if (!l && await todosLiberados(tx, empresa, pedido)) return;
+    // Resposta perdida: tudo o que foi pedido já está liberado, mesmo que outro Pix tenha segurado a parcela depois.
+    if (await todosLiberados(tx, empresa, pedido)) return;
     throw mudou();
   }
   for (const f of l.liberar.fatos) {
