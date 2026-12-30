@@ -7,7 +7,7 @@ services:
     branch: staging
     autoDeployTrigger: off
     # Sem testes, lint e tsc: são do CI, e o Render cobra por minuto. Antes de publicar, conferir o commit com
-    # `node scripts/ci-arvore-verde.cjs --sha <sha>`. docs/DEPLOY_ENXUTO_20261230.md.
+    # `node scripts/ci-verde.cjs --sha <sha>`. docs/DEPLOY_ENXUTO_20261230.md.
     buildCommand: npm ci --include=dev && npm run build:render
     # next direto, sem npm: no Web Shell (20/11) a árvore era graceful-shell-command.sh (PID 1) → npm start → sh -c
     # "next start" → next-server. O sh do npm não repassa o SIGTERM, e o handler do desligamento nunca registrou nada.

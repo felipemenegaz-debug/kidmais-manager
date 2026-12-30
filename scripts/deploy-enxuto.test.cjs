@@ -1,77 +1,85 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-// Build enxuto do Render e reaproveitamento do CI verde (docs/DEPLOY_ENXUTO_20261230.md). Sem rede: API simulada.
+// Build enxuto do Render e portão do deploy (docs/DEPLOY_ENXUTO_20261230.md). Sem rede: API simulada.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { execucaoVerde, nomeDoArtefato, principal, REPOSITORIO, WORKFLOW } = require("./ci-arvore-verde.cjs");
+const { execucaoVerde, principal, REPOSITORIO, WORKFLOW } = require("./ci-verde.cjs");
 const render = require("./build-render.cjs");
 const { etapasDoCheck, concorrenciaDosTestes } = require("./regressao-v1-estatica.cjs");
 
 const raiz = path.resolve(__dirname, "..");
 const ler = (relativo) => fs.readFileSync(path.join(raiz, relativo), "utf8");
-const SHA = "a".repeat(40);
-const ARVORE = "b".repeat(40);
-const artefato = (mais = {}) => ({ name: nomeDoArtefato(ARVORE), expired: false, workflow_run: { id: 7 }, ...mais });
-const execucao = (mais = {}) => ({ path: WORKFLOW, status: "completed", conclusion: "success", head_repository: { full_name: REPOSITORIO }, html_url: "https://exemplo/7", ...mais });
-function apiFalsa({ artefatos = [artefato()], run = execucao(), commit = { sha: SHA, tree: { sha: ARVORE } } } = {}) {
+const [SHA, ARVORE, BASE, PONTA, TESTADO, OUTRA] = ["a", "b", "c", "d", "e", "f"].map((letra) => letra.repeat(40));
+const commit = (sha, arvore, pais) => ({ sha, tree: { sha: arvore }, parents: pais.map((pai) => ({ sha: pai })) });
+const execucao = (evento, mais = {}) => ({
+  id: 7, run_number: 7, event: evento, path: WORKFLOW, status: "completed", conclusion: "success", html_url: "https://exemplo/7",
+  head_sha: evento === "push" ? SHA : PONTA, head_branch: evento === "push" ? "staging" : "claude/x",
+  display_title: evento === "push" ? `${SHA} staging` : `${TESTADO} Título da PR`, head_repository: { full_name: REPOSITORIO }, ...mais,
+});
+function apiFalsa({ push = [], pr = [], jobs = [{ name: "ci", conclusion: "success" }], alvo = commit(SHA, ARVORE, [BASE, PONTA]), testado = commit(TESTADO, ARVORE, [BASE, PONTA]) } = {}) {
   return async (caminho) => {
-    if (caminho.startsWith("actions/artifacts?")) return { artifacts: artefatos };
-    if (caminho === "actions/runs/7") return run;
-    if (caminho === `git/commits/${SHA}`) return commit;
+    if (caminho === `git/commits/${SHA}`) return alvo;
+    if (caminho === `git/commits/${TESTADO}`) return testado;
+    if (caminho.startsWith("actions/workflows/ci.yml/runs?")) return { workflow_runs: caminho.includes("event=push") ? push : pr };
+    if (/^actions\/runs\/\d+\/jobs\?/.test(caminho)) return { jobs };
     throw new Error(`chamada inesperada: ${caminho}`);
   };
 }
+const recusar = async (casos) => {
+  for (const [nome, caso] of Object.entries(casos)) assert.equal(await execucaoVerde(apiFalsa(caso), SHA), null, nome);
+};
 
-test("árvore verde: só com artefato vigente do ci.yml deste repositório e execução inteira aprovada", async () => {
-  assert.equal((await execucaoVerde(apiFalsa(), ARVORE)).html_url, "https://exemplo/7");
-  const recusas = {
-    "sem artefato": { artefatos: [] },
-    "artefato vencido": { artefatos: [artefato({ expired: true })] },
-    "outra árvore": { artefatos: [artefato({ name: nomeDoArtefato("c".repeat(40)) })] },
-    "sem execução": { artefatos: [artefato({ workflow_run: null })] },
-    "execução falhou": { run: execucao({ conclusion: "failure" }) },
-    "execução cancelada": { run: execucao({ conclusion: "cancelled" }) },
-    "execução em andamento": { run: execucao({ status: "in_progress", conclusion: null }) },
-    "outro workflow": { run: execucao({ path: ".github/workflows/postgres.yml" }) },
-    "outro repositório": { run: execucao({ head_repository: { full_name: "x/y" } }) },
-  };
-  for (const [nome, caso] of Object.entries(recusas)) assert.equal(await execucaoVerde(apiFalsa(caso), ARVORE), null, nome);
+test("push em staging: vale só a última execução deste SHA, inteira e com o job ci aprovado", async () => {
+  assert.equal((await execucaoVerde(apiFalsa({ push: [execucao("push")] }), SHA)).id, 7);
+  await recusar({
+    "sem execução": {},
+    "falhou": { push: [execucao("push", { conclusion: "failure" })] },
+    "cancelada": { push: [execucao("push", { conclusion: "cancelled" })] },
+    "em andamento": { push: [execucao("push", { status: "in_progress", conclusion: null })] },
+    "verde antiga, última com falha": { push: [execucao("push"), execucao("push", { id: 8, run_number: 8, conclusion: "failure" })] },
+    "outro SHA": { push: [execucao("push", { head_sha: OUTRA })] },
+    "outra branch": { push: [execucao("push", { head_branch: "claude/x" })] },
+    "outro workflow": { push: [execucao("push", { path: ".github/workflows/postgres.yml" })] },
+    "outro repositório": { push: [execucao("push", { head_repository: { full_name: "x/y" } })] },
+    "job ci pulado": { push: [execucao("push")], jobs: [{ name: "ci", conclusion: "skipped" }] },
+    "sem job ci": { push: [execucao("push")], jobs: [{ name: "b23-bases", conclusion: "success" }] },
+  });
 });
 
-test("portão do deploy: sai 0 só com CI verde; dúvida ou erro sai 1", async () => {
+test("merge de PR: vale só se o merge que o CI testou tem os mesmos arquivos do commit", async () => {
+  const pr = [execucao("pull_request")];
+  assert.equal((await execucaoVerde(apiFalsa({ pr }), SHA)).id, 7);
+  await recusar({
+    "a base andou: arquivos diferentes": { pr, testado: commit(TESTADO, OUTRA, [BASE, PONTA]) },
+    "o SHA do título é de outra PR": { pr, testado: commit(TESTADO, ARVORE, [BASE, OUTRA]) },
+    "o SHA do título não é um merge": { pr, testado: commit(TESTADO, ARVORE, [PONTA]) },
+    "título sem SHA": { pr: [execucao("pull_request", { display_title: "Título da PR" })] },
+    "título ausente": { pr: [execucao("pull_request", { display_title: undefined })] },
+    "PR com falha": { pr: [execucao("pull_request", { conclusion: "failure" })] },
+    "PR de fork": { pr: [execucao("pull_request", { head_repository: { full_name: "x/y" } })] },
+    "commit direto, sem merge": { pr, alvo: commit(SHA, ARVORE, [BASE]) },
+  });
+});
+
+test("portão do deploy: sai 0 só com prova; dúvida ou erro sai 1", async () => {
   const rodar = (argumentos, api) => principal(argumentos, { api, registrar: () => {} });
-  assert.equal(await rodar(["--sha", SHA], apiFalsa()), 0);
-  assert.equal(await rodar(["--sha", SHA], apiFalsa({ artefatos: [] })), 1);
-  assert.equal(await rodar(["--sha", SHA.slice(0, 8)], apiFalsa()), 1, "SHA curto");
-  assert.equal(await rodar(["--sha", SHA], apiFalsa({ commit: { sha: "d".repeat(40), tree: { sha: ARVORE } } })), 1, "commit trocado");
+  const verde = apiFalsa({ push: [execucao("push")] });
+  assert.equal(await rodar(["--sha", SHA], verde), 0);
+  assert.equal(await rodar(["--sha", SHA], apiFalsa()), 1);
+  assert.equal(await rodar(["--sha", SHA.slice(0, 8)], verde), 1, "SHA curto");
+  assert.equal(await rodar(["--sha", SHA], apiFalsa({ push: [execucao("push")], alvo: commit(OUTRA, ARVORE, [BASE, PONTA]) })), 1, "commit trocado");
+  assert.equal(await rodar(["--sha", SHA], async () => ({})), 1, "resposta vazia");
   assert.equal(await rodar(["--sha", SHA], async () => { throw new Error("rede"); }), 1, "erro de rede");
-  assert.equal(await rodar([], apiFalsa()), 2);
+  assert.equal(await rodar([], verde), 2);
 });
 
-test("no workflow: em dúvida o CI roda inteiro", async () => {
-  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "kidmais-ci-verde-"));
-  try {
-    const casos = [[apiFalsa(), "true"], [apiFalsa({ artefatos: [] }), "false"], [async () => { throw new Error("rede"); }, "false"]];
-    for (const [i, [api, esperado]] of casos.entries()) {
-      const saida = path.join(pasta, String(i));
-      assert.equal(await principal(["--no-ci"], { env: { GITHUB_OUTPUT: saida }, api, registrar: () => {}, arvoreAtual: ARVORE }), 0);
-      assert.equal(fs.readFileSync(saida, "utf8"), `ja_verde=${esperado}\narvore=${ARVORE}\n`);
-    }
-  } finally {
-    fs.rmSync(pasta, { recursive: true, force: true });
-  }
-});
-
-test("ci.yml: o artefato só é guardado no fim do job ci, depois de todas as verificações", () => {
+test("ci.yml: o título da execução começa pelo SHA testado e o job ci nunca é pulado", () => {
   const yaml = ler(".github/workflows/ci.yml").replace(/\r\n/g, "\n");
+  assert.match(yaml, /\nrun-name: \$\{\{ github\.sha \}\} \S/);
   const job = yaml.slice(yaml.indexOf("\n  ci:\n"), yaml.indexOf("\n  b23-bases:\n"));
-  assert.match(job, /\n    needs: arvore\n/);
-  assert.match(job, /\n    if: needs\.arvore\.outputs\.ja_verde != 'true'\n/);
-  assert.match(job, /name: ci-verde-\$\{\{ needs\.arvore\.outputs\.arvore \}\}/);
-  assert.ok(job.lastIndexOf("run: node") < job.indexOf("actions/upload-artifact@"), "nenhum teste depois do artefato");
-  assert.doesNotMatch(job, /continue-on-error|if: always\(\)/);
+  assert.match(job, /\n    name: ci\n/);
+  assert.doesNotMatch(job, /\n    (if|needs|continue-on-error):|\n        continue-on-error:/);
   assert.match(job, /run: npm run check:v1:static\n/);
 });
 

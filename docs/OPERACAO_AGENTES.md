@@ -31,7 +31,7 @@ Leitura somente de metadados pelo Render MCP (`list_services`/`list_deploys`, wo
 
 ### Antes de todo deploy (30/12/2026)
 
-- O Render com `npm run build:render` só monta o sistema: não roda testes, lint nem `tsc`. Quem barra código quebrado é o CI. Rodar `node scripts/ci-arvore-verde.cjs --sha <sha completo>` e publicar só com saída 0. Production usa o mesmo portão depois que o comando de build de lá for trocado no painel; até lá, segue com o check completo.
+- O Render com `npm run build:render` só monta o sistema: não roda testes, lint nem `tsc`. Quem barra código quebrado é o CI. Rodar `node scripts/ci-verde.cjs --sha <sha completo>` e publicar só com saída 0. Production usa o mesmo portão depois que o comando de build de lá for trocado no painel; até lá, segue com o check completo.
 - O deploy é do lote de PRs prontas, não de cada PR: skill `juntar-deploys` do workspace (Claude e Codex). Ninguém fica parado esperando lote.
 - Mudança só de variável não pede build novo, salvo `NEXT_PUBLIC_*`.
 - O Blueprint de staging tem sincronização automática: merge que altera o `render.yaml` pode aplicar o arquivo inteiro ao serviço.

@@ -2,7 +2,7 @@
 // Build enxuto do Render (`npm run build:render`, docs/DEPLOY_ENXUTO_20261230.md). Testes, lint e `tsc` ficam no CI do
 // GitHub: em 30/12/2026 eles ocupavam cerca de 24 dos 32 min de cada build do Render, pagos por minuto. Aqui só o que
 // produz ou confere o que vai ao ar. O `next build` continua checando os tipos.
-// Só publicar commit aprovado por `node scripts/ci-arvore-verde.cjs --sha <sha>`: este script não sabe se o CI passou.
+// Só publicar commit aprovado por `node scripts/ci-verde.cjs --sha <sha>`: este script não sabe se o CI passou.
 //
 // O Render guarda a pasta inteira do build como cache e a devolve no build seguinte; ela tinha chegado a 11 GiB em staging
 // (o Render cancela o build acima de 16 GiB de disco). Por isso a saída anterior sai antes e o cache do Next sai depois.

@@ -6,19 +6,19 @@ Implementa a "Opção 2" de [DEPLOY_BUILD_20261023.md](DEPLOY_BUILD_20261023.md)
 
 - **Render (staging):** `npm ci --include=dev && npm run build:render`. O script `scripts/build-render.cjs` confere o worker de PDF, apaga a saída anterior, roda o `next build` (que ainda checa os tipos), lê um PDF no asset e apaga `.next/cache`.
 - **CI:** o check completo continua igual. Em máquina de até 2 CPUs roda dois arquivos de teste por vez; o padrão do Node era um.
-- **CI não se repete:** o job `ci` aprovado guarda o artefato `ci-verde-<árvore git>` por 30 dias. O job `arvore` procura esse registro; se os arquivos forem exatamente os mesmos (merge de PR cuja base não andou), o `ci` é pulado. Erro na consulta faz o CI rodar inteiro.
+- **Título das execuções do CI:** começa pelo SHA que foi testado. Na PR, é o merge dela com a base. O portão do deploy lê esse SHA.
 
 ## Regra nova do deploy
 
 O build do Render deixa de barrar código com teste quebrado. Antes de todo deploy:
 
 ```
-node scripts/ci-arvore-verde.cjs --sha <sha completo>
+node scripts/ci-verde.cjs --sha <sha completo>
 ```
 
-Publicar só com saída 0. Vale para staging e production: em production, o que conta é o CI da PR com o mesmo conteúdo. Se a base andou depois do CI, atualizar a PR e esperar o CI de novo. Usa `GITHUB_TOKEN`, `GH_TOKEN` ou o login do `gh`.
+Publicar só com saída 0. Em staging, conta a última execução do CI no push daquele commit. Em production, que não tem CI de push, conta o CI da PR, desde que o merge testado tenha os mesmos arquivos do que será publicado. Se a base andou depois do CI, o portão recusa: atualizar a branch da PR com a base e esperar o CI **antes** do merge. Usa `GITHUB_TOKEN`, `GH_TOKEN` ou o login do `gh`.
 
-O registro só existe para CI rodado depois desta mudança. Artefato vencido (30 dias) pede CI novo.
+Limites: PR testada antes desta mudança não tem o SHA no título e não serve de prova. O portão é um comando; o Render não o exige sozinho. Reaproveitar o CI da PR no push de staging foi tentado e retirado na revisão: dava para pular os testes mudando o próprio verificador.
 
 ## Ordem de aplicação
 
