@@ -78,6 +78,7 @@ const EXCLUSOES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     marketing_dominios: { token_verificacao: TECNICO },
     marketing_automacao_execucoes: { posse_token: 'trava interna do processamento' },
     convite_respostas: { chave: 'identificador do convidado no link público (permite alterar a resposta)' },
+    festa_chegadas: { pedido_hash: 'identificador técnico de repetição do envio' },
     // Dados de segurança da sessão de quem operou (não são prova do contrato; a prova do aceite do cliente fica em
     // contrato_assinaturas, com IP e navegador, por ser a evidência do contrato da própria empresa).
     aceites_documentos_legais: { ip: 'dado de segurança da sessão', user_agent: 'dado de segurança da sessão' },
@@ -303,6 +304,10 @@ const BASE: readonly Entidade[] = [
       semChavesJson: { rascunho: ['logoOrdem', 'logoGeracoes', 'logoSemNome'], publicado: ['logoOrdem', 'logoGeracoes', 'logoSemNome'] } },
     { arquivo: 'convites/familias', tabela: 'convite_familias', grupo: 'Convites', descricao: 'Famílias convidadas (sem o código do link).', onde: EMP },
     { arquivo: 'convites/respostas', tabela: 'convite_respostas', grupo: 'Convites', descricao: 'Respostas (confirmação de presença).', onde: em(CONVITES, 'convite_id') },
+    // Porta da festa (187): só quantidades; o único nome é o de um adulto que chegou sem convite.
+    { arquivo: 'festas/chegadas', tabela: 'festa_chegadas', grupo: 'Festas', descricao: 'Chegadas marcadas na porta, com as desfeitas.', onde: EMP, migracao: '187' },
+    { arquivo: 'festas/porta_regra', tabela: 'festa_porta_regras', grupo: 'Festas', descricao: 'Quem não paga em cada festa (regra que valeu na porta).', onde: EMP, migracao: '187' },
+    { arquivo: 'catalogo/porta_regra', tabela: 'porta_regras_empresa', grupo: 'Catálogo', descricao: 'Regra do buffet sobre quem não paga na contagem de convidados, uma linha por versão.', onde: EMP, migracao: '187' },
     { arquivo: 'convites/eventos', tabela: 'convite_eventos', grupo: 'Convites', descricao: 'Eventos do convite.', onde: em(CONVITES, 'convite_id') },
     { arquivo: 'convites/artes', tabela: 'convite_artes', grupo: 'Convites', descricao: 'Artes do convite (imagem: tamanho e SHA-256).', onde: EMP },
     { arquivo: 'convites/geracoes', tabela: 'convite_geracoes', grupo: 'Convites', descricao: 'Gerações com IA (resultado: tamanho e SHA-256).', onde: EMP },
