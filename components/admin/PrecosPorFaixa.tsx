@@ -2,7 +2,8 @@
 
 import { useId, useState } from 'react';
 import { MAXIMO_FAIXAS, type CategoriaPreco } from '@/lib/comercial/modelo-preco';
-import { blocosDaTela, centavosDigitados, gradesMudaram, NOME_HORARIO, precoAnterior, precoInvalido, reajustarGrades, textoPreco, valorDoReajuste, type Arredondamento, type FaixaForm, type GradeForm } from '@/lib/comercial/precos-faixa-tela';
+import { blocosDaTela, centavosDigitados, gradesMudaram, NOME_HORARIO, precoAnterior, precoInvalido, preencherFaixas, reajustarGrades, sugestaoPorFaixa, textoPreco, valorDoReajuste, type Arredondamento, type FaixaForm, type GradeForm } from '@/lib/comercial/precos-faixa-tela';
+import { PreencherPrecos } from './PreencherPrecos';
 import styles from './precos-faixa.module.css';
 import ws from './workspace.module.css';
 
@@ -26,6 +27,18 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
   const [mensagem, setMensagem] = useState('');
   const [conferirValor, setConferirValor] = useState(false);
   const idErro = useId();
+  const [coluna, setColuna] = useState<CategoriaPreco | null>(null);
+  /** null = ninguém mexeu: vale a sugestão pelo ritmo dos preços da coluna. */
+  const [somar, setSomar] = useState<string | null>(null);
+  const [preenchido, setPreenchido] = useState<{ antes: GradeForm[]; depois: GradeForm[] } | null>(null);
+  const alvo = grades.find((g) => g.categoria === coluna) ?? grades[0];
+  const sugestao = alvo ? sugestaoPorFaixa(alvo.faixas) : null;
+  const somarTexto = somar ?? (sugestao != null ? textoPreco(sugestao) : '');
+  const somarCentavos = centavosDigitados(somarTexto);
+  const contas = [false, true].map((todos) => somarCentavos == null || !alvo ? grades : preencherFaixas(grades, { horario: alvo.categoria, somar: somarCentavos, todos }));
+  const [vazios, aRecalcular] = contas.map((novas) => (novas?.find((g) => g.categoria === alvo?.categoria)?.faixas ?? [])
+    .filter((f, i) => centavosDigitados(f.valor) !== centavosDigitados(alvo.faixas[i].valor)).length);
+  const alto = contas.some((novas) => !novas);
   const mudou = gradesMudaram(grades, originais);
   const quanto = valorDoReajuste(valor, tipo);
   const valorRuim = conferirValor && Boolean(valor.trim()) && quanto == null;
@@ -41,6 +54,13 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
       const ultimo = Number(g.faixas[g.faixas.length - 1]?.max) || 0;
       return { ...g, faixas: [...g.faixas, { min: ultimo ? String(ultimo + 1) : '', max: maximo > ultimo ? String(maximo) : '', valor: '' }] };
     }));
+  }
+
+  function preencher(novas: GradeForm[] | null) {
+    if (!novas) return;
+    setMensagem('');
+    setPreenchido({ antes: grades, depois: novas });
+    onChange(novas);
   }
 
   function excluir(indices: number[], linha: number) {
@@ -61,6 +81,15 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
 
   return <div data-precos-faixa>
     <p className={ws.intro}>Clique no preço para mudar. Os preços novos valem para orçamentos novos; festas já fechadas não mudam.</p>
+    {alvo && <PreencherPrecos somar={somarTexto} onSomar={setSomar} cada="a cada faixa de convidados" vazios={vazios} aRecalcular={aRecalcular}
+      escolha={grades.length > 1 && <select aria-label="Horário a preencher" value={alvo.categoria} onChange={(e) => { setColuna(e.target.value as CategoriaPreco); setSomar(null); }}>
+        {grades.map((g) => <option key={g.categoria} value={g.categoria}>{NOME_HORARIO[g.categoria]}</option>)}
+      </select>}
+      recalcular={grades.length > 1 ? 'Recalcular este horário' : 'Recalcular todos'}
+      dica={somarCentavos == null ? 'Informe quanto somar.' : alto ? 'Com este valor algum preço ficaria alto demais.' : vazios + aRecalcular > 0 ? null
+        : alvo.faixas.every((f) => centavosDigitados(f.valor)) ? 'Os preços já seguem esta conta.' : 'Digite o preço da primeira faixa na tabela para começar.'}
+      onPreencher={() => preencher(contas[0])} onRecalcular={() => preencher(contas[1])}
+      onDesfazer={preenchido?.depois === grades ? () => onChange(preenchido.antes) : null} />}
     {blocosDaTela(grades).map((indices) => {
       const colunas = indices.map((i) => grades[i]);
       const linhas = colunas[0]?.faixas ?? [];

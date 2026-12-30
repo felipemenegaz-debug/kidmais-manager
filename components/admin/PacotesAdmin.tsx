@@ -541,7 +541,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
               {/* Parecer do Astra (25/10/2026, P3): o salão é escolhido aqui, antes da confirmação (que esconde o formulário). */}
               <AdminPrimaryButton type="button" onClick={() => { const erroDuracao = erroDuracaoObrigatoria(form.horas, form.minutos); if (erroDuracao) { setErro(erroDuracao); return; } if (salaoFaltando) { setErro(AVISO_SALAO_DO_PACOTE); return; } setErro(''); setConfirmando(true); }}>Revisar e confirmar</AdminPrimaryButton>
             </div>}
-            {!grades && faixasEditaveis && !conversao && <PrecosPorQuantidade pontos={pontos} onChange={setPontos} limites={{ minimo: form.minimo, maximo: form.maximo }} onLimites={(limites) => setForm((antes) => ({ ...antes, ...limites }))} />}
+            {!grades && faixasEditaveis && !conversao && <PrecosPorQuantidade key={selecionado} pontos={pontos} onChange={setPontos} limites={{ minimo: form.minimo, maximo: form.maximo }} onLimites={(limites) => setForm((antes) => ({ ...antes, ...limites }))} />}
           </section>
           <section className={styles.card}>
             <div className={styles.actions}>
