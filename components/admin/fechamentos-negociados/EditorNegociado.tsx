@@ -454,7 +454,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
   function usarPrecoDaTabela() {
     aplicarForm(comMudanca(formRef.current, { valorAuto: true, valor: '' }));
     focar.current = 'valor';
-    setAvisoOpcoes('Valor de volta ao preço da tabela.');
+    setAvisoOpcoes(`${formRef.current.opcoes.length ? `Opção ${LETRAS[formRef.current.aberta]}: valor` : 'Valor'} de volta ao preço da tabela.`);
   }
 
   function lerPrecoDeNovo() {
@@ -988,7 +988,6 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
 
         <fieldset className={styles.card} disabled={bloqueado}>
           <legend>{emOpcoes ? 'Opções da proposta' : 'Pacote e valores'}</legend>
-          {opcoesLigadas && <p className={opcoesCss.soLeitor} role="status" data-aviso-opcoes="">{avisoOpcoes}</p>}
           {emOpcoes && <>
             <p className={styles.intro}>Toque numa opção para editar. A família vê as opções lado a lado e escolhe uma.</p>
             <div className={opcoesCss.opcoes} role="group" aria-label="Opções da proposta">
@@ -1047,6 +1046,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial, opcoes
           {!emOpcoes && opcoesLigadas && !modoConcluida && <div className={styles.actions}>
             <button type="button" data-oferecer-opcoes="" disabled={agenda === null} onClick={() => acrescentarOpcao(pacotes)}>Oferecer 2 ou {MAXIMO_DE_OPCOES} opções</button>
           </div>}
+          {opcoesLigadas && <p className={opcoesCss.soLeitor} role="status" data-aviso-opcoes="">{avisoOpcoes}</p>}
         </fieldset>
 
         {!emOpcoes && <fieldset className={styles.card} disabled={bloqueado}>
