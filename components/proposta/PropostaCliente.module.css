@@ -53,8 +53,43 @@
 .erro { margin: 0; background: #fdecec; border: 1px solid #f0a3a3; color: #8a1f1f; border-radius: 12px; padding: 10px 12px; }
 .ok { margin: 0; color: #0f7a68; font-weight: 600; }
 
+/* Orçamento com 2 ou 3 opções: cartões empilhados no celular e lado a lado a partir de 900px; a escolha fica na barra de baixo. */
+.larga { padding-bottom: 130px; }
+/* A barra fixa não cobre o que recebe o foco pelo teclado. */
+.larga :is(input, button, summary) { scroll-margin-bottom: 140px; }
+.larga label { scroll-margin-bottom: 140px; }
+.escolhas { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 12px; }
+.cartaoOpcao {
+  position: relative; display: grid; gap: 8px; align-content: start; min-width: 0; padding: 16px; border-radius: 16px;
+  border: 2px solid #e6e1f5; background: #fff; cursor: pointer; box-shadow: 0 6px 24px rgba(60, 40, 120, 0.06);
+}
+.cartaoOpcao:has(input:checked) { border-color: #6b4fd8; background: #fbfaff; }
+.cartaoOpcao:has(input:focus-visible) { outline: 2px solid #6b4fd8; outline-offset: 3px; }
+.cabecaOpcao { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cabecaOpcao input { width: 22px; height: 22px; margin: 0; accent-color: #6b4fd8; flex: none; }
+.nomeOpcao { font-size: 18px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.selo { margin-left: auto; flex: none; padding: 3px 10px; border-radius: 999px; background: #e3f6f1; color: #0f7a68; font-size: 12px; font-weight: 600; }
+.preco { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.linhaOpcao { display: block; overflow-wrap: anywhere; }
+.aMais { font-size: 14px; line-height: 1.5; color: #3b3550; overflow-wrap: anywhere; }
+.resumoComparar { cursor: pointer; font-weight: 600; color: #4b3aa3; min-height: 28px; }
+.comparacao { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+.comparacao th, .comparacao td { padding: 8px 4px; border-bottom: 1px solid #f0edf8; text-align: center; overflow-wrap: anywhere; }
+.comparacao th:first-child { text-align: left; color: #3b3550; font-weight: 400; }
+.comparacao thead th { font-weight: 600; color: #1f1b2e; }
+.sim { color: #0f7a68; font-weight: 700; }
+.nao { color: #6a6480; }
+.colunaMarcada { background: #f6f3ff; }
+.barra { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: #fff; border-top: 1px solid #e6e1f5; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+.barra > div { max-width: 560px; margin: 0 auto; display: grid; gap: 6px; }
+.escolhaAtual { color: #1f1b2e; }
+
 @media (min-width: 900px) {
   .pagina { padding-top: 48px; }
+  .larga .coluna { max-width: 980px; }
+  .escolhas { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+  .barra > div { max-width: 980px; grid-template-columns: 1fr auto; align-items: center; }
+  .barra .primario { min-width: 300px; }
   .cartao { padding: 28px 28px; }
   .titulo { font-size: 26px; }
 }
