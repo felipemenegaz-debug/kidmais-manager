@@ -8,6 +8,8 @@ type Ponto = { convidados: string; valor: string };
 type Modulo = {
   acrescimoSugerido(p: Ponto[], intervalo: number): number | null;
   completarPrecos(p: Ponto[], acrescimo: number, intervalo: number): Ponto[];
+  juntarFaltantes(p: Ponto[], minimo: number, maximo: number, intervalo: number): Ponto[] | null;
+  intervaloDaLista(p: Ponto[]): number;
 };
 const Quadro = () => null;
 const carregar = () => carregarComponente('components/admin/PrecosPorQuantidade.tsx', {
@@ -58,7 +60,7 @@ test('parecer do Astra (23/10): texto inválido nunca é sobrescrito; o arredond
     ['100', '105,01', '120', '130,01']);
 });
 
-type Quadro = { somar: string; vazios: number; aRecalcular: number; dica: string | null; onSomar(t: string): void; onPreencher(): void; onRecalcular(): void; onDesfazer: (() => void) | null };
+type Quadro = { somar: string; vazios: number; criar: number; pendente: string | null; aRecalcular: number; dica: string | null; onSomar(t: string): void; onPreencher(): void; onRecalcular(): void; onDesfazer: (() => void) | null };
 
 /** A tela com o estado do pai: o que o quadro preenche volta como `pontos`. */
 function comPai(inicial: Ponto[]) {
@@ -105,6 +107,49 @@ test('Felipe, 30/12: com tudo preenchido o quadro continua; recalcular refaz a p
   assert.match(ilegivel.quadro().dica!, /Digite o preço de 20 convidados/, 'primeiro preço ilegível não é conta certa');
 });
 
+const lista = (...linhas: [string, string][]) => linhas.map(([convidados, valor]) => ({ convidados, valor }));
+
+test('Felipe, 30/12: preencher e recalcular criam as quantidades que faltam, conforme mínimo, máximo e intervalo', () => {
+  // Só três linhas criadas à mão, de 20 a 100: as outras seis nascem já com preço.
+  const t = comPai(lista(['20', '3000'], ['30', '3500'], ['40', '4000']));
+  assert.deepEqual([t.quadro().criar, t.quadro().vazios], [6, 6]);
+  assert.match(t.quadro().dica!, /Para ir de 20 a 100, de 10 em 10, entram mais 6 quantidades/);
+  t.quadro().onPreencher();
+  assert.deepEqual(t.pontos(), lista(['20', '3000'], ['30', '3500'], ['40', '4000'], ['50', '4500,00'], ['60', '5000,00'], ['70', '5500,00'], ['80', '6000,00'], ['90', '6500,00'], ['100', '7000,00']));
+  assert.match(texto(t.render()), /Cobre 20 a 100 convidados/);
+  assert.equal(t.quadro().criar, 0);
+  t.quadro().onDesfazer!();
+  assert.equal(t.pontos().length, 3, 'desfazer tira as criadas');
+  t.quadro().onSomar('200');
+  t.quadro().onRecalcular();
+  assert.deepEqual(t.valores(), ['3000', '3200,00', '3400,00', '3600,00', '3800,00', '4000,00', '4200,00', '4400,00', '4600,00']);
+  // Um preço só já basta.
+  const um = comPai(lista(['20', '3000']));
+  um.quadro().onSomar('500');
+  um.quadro().onPreencher();
+  assert.equal(um.valores().join(), '3000,3500,00,4000,00,4500,00,5000,00,5500,00,6000,00,6500,00,7000,00');
+  // Falta a primeira: ela é criada vazia e o quadro pede o preço dela.
+  const semMinimo = comPai(lista(['30', '3500'], ['40', '4000']));
+  semMinimo.quadro().onPreencher();
+  assert.deepEqual(semMinimo.pontos()[0], { convidados: '20', valor: '' });
+  assert.match(semMinimo.quadro().pendente!, /Digite o preço de 20 convidados/);
+});
+
+test('criar as que faltam nunca tira nem muda linha digitada, respeita o limite e o intervalo do pacote salvo', () => {
+  const digitada = lista(['20', '3000'], ['55', '4800'], ['', '']);
+  assert.deepEqual(m.juntarFaltantes(digitada, 20, 60, 20)!.map((p) => p.convidados), ['20', '40', '55', '60', '']);
+  assert.equal(m.juntarFaltantes(digitada, 20, 10000, 1), null, 'passaria de 40 linhas');
+  assert.equal(m.juntarFaltantes(lista(['20', '1'], ['59', '2']), 20, 59, 1)!.length, 40, 'o limite exato cabe');
+  assert.equal(m.juntarFaltantes(lista(['20', '1'], ['', ''], ['59', '2']), 20, 59, 1)!.length, 41, 'linha em branco não conta no limite: o servidor a ignora');
+  const completa = tela(['3000']);
+  assert.equal(m.juntarFaltantes(completa, 20, 100, 10), completa, 'nada falta: a mesma lista');
+  const q = (...n: number[]) => n.map((c) => ({ convidados: String(c), valor: '1' }));
+  assert.equal(m.intervaloDaLista(q(20, 40, 60, 80, 90)), 20, 'a última diferença pode ser menor');
+  assert.deepEqual([q(), q(50, 100), q(20, 30, 50, 100)].map(m.intervaloDaLista), [10, 10, 10]);
+  // Pacote salvo de 20 em 20: abrir a tela não pede para criar as de 10 em 10.
+  assert.equal(comPai(q(20, 40, 60, 80, 100)).quadro().criar, 0);
+});
+
 test('quadro: botões dizem quantos preços mudam, travam sem o que fazer e o Desfazer só aparece depois', () => {
   const quadro = carregarComponente('components/admin/PreencherPrecos.tsx', { './precos-quantidade.module.css': cssFalso });
   const props = { somar: '500,00', onSomar: () => {}, cada: 'a cada faixa', vazios: 1, aRecalcular: 0, recalcular: 'Recalcular todos', dica: null, onPreencher: () => {}, onRecalcular: () => {}, onDesfazer: null };
@@ -117,6 +162,14 @@ test('quadro: botões dizem quantos preços mudam, travam sem o que fazer e o De
   (achar(um, 'input', 'Valor a somar').props.onKeyDown as (e: unknown) => void)({ key: 'Enter', preventDefault: () => { impediu = true; } });
   assert.ok(impediu, 'Enter não salva o pacote');
   assert.match(texto(quadro.render('PreencherPrecos', { ...props, onDesfazer: () => {} })), /Desfazer.*salve o pacote para valer/);
+});
+
+test('quadro: o botão diz quantas quantidades cria', () => {
+  const quadro = carregarComponente('components/admin/PreencherPrecos.tsx', { './precos-quantidade.module.css': cssFalso });
+  const props = { somar: '500,00', onSomar: () => {}, cada: '', vazios: 6, criar: 6, aRecalcular: 0, recalcular: 'Recalcular todos', dica: null, onPreencher: () => {}, onRecalcular: () => {}, onDesfazer: null };
+  assert.equal(achar(quadro.render('PreencherPrecos', props), 'button', /Criar 6 quantidades e preencher/).props.disabled, false);
+  assert.equal(achar(quadro.render('PreencherPrecos', { ...props, vazios: 0, criar: 1 }), 'button', /Criar 1 quantidade$/).props.disabled, false);
+  assert.match(texto(quadro.render('PreencherPrecos', { ...props, pendente: 'Digite o preço de 20', onDesfazer: () => {} })), /Digite o preço de 20/);
 });
 
 test('Felipe, 29/12: mínimo e máximo são digitados ao lado de Criar quantidades, e o botão diz o que falta', () => {
