@@ -9,7 +9,7 @@
 .completar p + p { line-height:1.5; margin:2px 0 10px; }
 .completar select { display:inline-block !important; width:auto !important; margin:6px 10px 6px 0 !important; padding:6px 10px !important; }
 .completar .acoesCompletar + p { line-height:1.5; margin:8px 0 0; }
-.completar .acoesCompletar + p:empty { display:none; }
+.completar .acoesCompletar + p:empty { margin:0; }
 .acoesCompletar { display:flex; flex-wrap:wrap; gap:10px; }
 .completar strong { color:var(--emerald-accent); font-size:12px; font-weight:800; }
 /* A lista é um contêiner: a grade das linhas se ajusta à largura REAL do bloco (no formulário de pacote ela divide a

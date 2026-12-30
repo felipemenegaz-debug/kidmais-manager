@@ -148,6 +148,8 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
   /** null = o pacote não cobra por faixas. */
   const [grades, setGrades] = useState<GradeForm[] | null>(gradesDoPainel(edicao));
   const [faixasEditaveis, setFaixasEditaveis] = useState(edicao?.faixas.editavel ?? true);
+  /** Muda a cada pacote novo, para o valor a somar de um rascunho não passar para o seguinte. */
+  const [rascunho, setRascunho] = useState(0);
   const [pontos, setPontos] = useState<PontoForm[]>(pontosDoPainel(edicao?.faixas.pontos));
   const [conversao, setConversao] = useState<{ faixas: Painel['faixas']['faixas']; proposta: PontoPreco[]; porConvidado?: { valor: string } } | null>(
     edicao?.faixas.aConfirmar ? { faixas: edicao.faixas.faixas, proposta: edicao.faixas.proposta ?? [], porConvidado: edicao.faixas.porConvidado } : null,
@@ -224,6 +226,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
     setPainelOriginal(null);
     setForm(vazio);
     setPares([]);
+    setRascunho((n) => n + 1);
     setGrades(null);
     setGradesLeitura([]);
     setPontos([]);
@@ -541,7 +544,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
               {/* Parecer do Astra (25/10/2026, P3): o salão é escolhido aqui, antes da confirmação (que esconde o formulário). */}
               <AdminPrimaryButton type="button" onClick={() => { const erroDuracao = erroDuracaoObrigatoria(form.horas, form.minutos); if (erroDuracao) { setErro(erroDuracao); return; } if (salaoFaltando) { setErro(AVISO_SALAO_DO_PACOTE); return; } setErro(''); setConfirmando(true); }}>Revisar e confirmar</AdminPrimaryButton>
             </div>}
-            {!grades && faixasEditaveis && !conversao && <PrecosPorQuantidade key={selecionado} pontos={pontos} onChange={setPontos} limites={{ minimo: form.minimo, maximo: form.maximo }} onLimites={(limites) => setForm((antes) => ({ ...antes, ...limites }))} />}
+            {!grades && faixasEditaveis && !conversao && <PrecosPorQuantidade key={selecionado ?? `novo-${rascunho}`} pontos={pontos} onChange={setPontos} limites={{ minimo: form.minimo, maximo: form.maximo }} onLimites={(limites) => setForm((antes) => ({ ...antes, ...limites }))} />}
           </section>
           <section className={styles.card}>
             <div className={styles.actions}>

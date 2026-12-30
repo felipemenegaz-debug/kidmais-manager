@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import styles from './precos-quantidade.module.css';
 
 /**
@@ -22,17 +22,19 @@ export function PreencherPrecos({ somar, onSomar, cada, vazios, aRecalcular, rec
   onRecalcular: () => void;
   onDesfazer: (() => void) | null;
 }) {
+  const campo = useRef<HTMLInputElement>(null);
+  // O Desfazer some ao ser usado: o foco volta para o valor a somar, não para o começo da página.
   return <div className={styles.completar} data-completar-precos>
     <strong>Preencher preços automaticamente</strong>
     <p>{escolha}Somar R$
-      <input className={styles.inline} inputMode="decimal" aria-label="Valor a somar" placeholder="0,00" value={somar}
+      <input ref={campo} className={styles.inline} inputMode="decimal" aria-label="Valor a somar" placeholder="0,00" value={somar}
         onChange={(e) => onSomar(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
       {cada}.</p>
     <p className={styles.fraco}>“Preencher” completa só os preços vazios. “{recalcular}” refaz os outros a partir do primeiro preço.</p>
     <div className={styles.acoesCompletar}>
       <button type="button" onClick={onPreencher} disabled={vazios === 0}>{vazios > 0 ? `Preencher ${vazios} ${vazios === 1 ? 'preço vazio' : 'preços vazios'}` : 'Preencher vazios'}</button>
       <button type="button" onClick={onRecalcular} disabled={aRecalcular === 0}>{recalcular}</button>
-      {onDesfazer && <button type="button" onClick={onDesfazer}>Desfazer</button>}
+      {onDesfazer && <button type="button" onClick={() => { onDesfazer(); campo.current?.focus(); }}>Desfazer</button>}
     </div>
     <p className={styles.fraco} role="status">{onDesfazer ? 'Preços preenchidos. Confira e salve o pacote para valer.' : dica}</p>
   </div>;

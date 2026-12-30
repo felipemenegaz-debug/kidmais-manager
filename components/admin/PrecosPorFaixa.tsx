@@ -38,7 +38,7 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
   const contas = [false, true].map((todos) => somarCentavos == null || !alvo ? grades : preencherFaixas(grades, { horario: alvo.categoria, somar: somarCentavos, todos }));
   const [vazios, aRecalcular] = contas.map((novas) => (novas?.find((g) => g.categoria === alvo?.categoria)?.faixas ?? [])
     .filter((f, i) => centavosDigitados(f.valor) !== centavosDigitados(alvo.faixas[i].valor)).length);
-  const alto = contas.some((novas) => !novas);
+  const [altoPreencher, altoRecalcular] = contas.map((novas) => !novas);
   const mudou = gradesMudaram(grades, originais);
   const quanto = valorDoReajuste(valor, tipo);
   const valorRuim = conferirValor && Boolean(valor.trim()) && quanto == null;
@@ -86,7 +86,7 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
         {grades.map((g) => <option key={g.categoria} value={g.categoria}>{NOME_HORARIO[g.categoria]}</option>)}
       </select>}
       recalcular={grades.length > 1 ? 'Recalcular este horário' : 'Recalcular todos'}
-      dica={somarCentavos == null ? 'Informe quanto somar.' : alto ? 'Com este valor algum preço ficaria alto demais.' : vazios + aRecalcular > 0 ? null
+      dica={somarCentavos == null ? 'Informe quanto somar.' : altoPreencher ? 'Com este valor algum preço ficaria alto demais.' : altoRecalcular ? 'Recalcular com este valor deixaria algum preço alto demais.' : vazios + aRecalcular > 0 ? null
         : alvo.faixas.every((f) => centavosDigitados(f.valor)) ? 'Os preços já seguem esta conta.' : 'Digite o preço da primeira faixa na tabela para começar.'}
       onPreencher={() => preencher(contas[0])} onRecalcular={() => preencher(contas[1])}
       onDesfazer={preenchido?.depois === grades ? () => onChange(preenchido.antes) : null} />}

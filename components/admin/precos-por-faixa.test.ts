@@ -118,4 +118,8 @@ test('Felipe, 30/12: preencher automaticamente na tabela por horário muda só o
   quadro().onSomar('9.999.999.999,00');
   assert.match(quadro().dica!, /alto demais/);
   assert.deepEqual([quadro().vazios, quadro().aRecalcular], [0, 0]);
+  // Só o Recalcular passaria do limite: o aviso não contradiz o Preencher, que continua ligado.
+  quadro().onSomar('5.000.000.000,00');
+  assert.match(quadro().dica!, /^Recalcular/);
+  assert.deepEqual([quadro().vazios, quadro().aRecalcular], [1, 0]);
 });

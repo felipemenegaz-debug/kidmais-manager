@@ -174,7 +174,7 @@ export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
     {pontos.length > 0 && <PreencherPrecos somar={acrescimoTexto} onSomar={setAcrescimo} cada={<>a cada <b>{intervaloTela}</b> convidados</>}
       vazios={aCompletar} aRecalcular={aRecalcular} recalcular="Recalcular todos"
       dica={!somarOk ? 'Informe quanto somar.' : aCompletar + aRecalcular > 0 ? null
-        : vazios > 0 || !prontos.length ? `Digite o preço de ${ordem[0].ponto.convidados || minimo} convidados na lista para começar.` : 'Os preços já seguem esta conta.'}
+        : centavos(ordem[0].ponto.valor) ? 'Os preços já seguem esta conta.' : `Digite o preço de ${ordem[0].ponto.convidados || minimo} convidados na lista para começar.`}
       onPreencher={() => preencher(completados)} onRecalcular={() => preencher(recalculados)}
       onDesfazer={preenchido?.depois === pontos ? () => onChange(preenchido.antes) : null} />}
     {pontos.length > 0 && <div className={styles.lista} role="table" aria-label="Preço por quantidade de convidados">

@@ -101,6 +101,8 @@ test('Felipe, 30/12: com tudo preenchido o quadro continua; recalcular refaz a p
   const semPrimeiro = comPai(tela(['', '3500', '4000', '4500', '5000', '5500', '6000', '6500', '7000']));
   assert.deepEqual([semPrimeiro.quadro().aRecalcular, semPrimeiro.quadro().vazios], [0, 0]);
   assert.match(semPrimeiro.quadro().dica!, /Digite o preço de 20 convidados/);
+  const ilegivel = comPai(tela(['abc', '3500', '4000', '4500', '5000', '5500', '6000', '6500', '7000']));
+  assert.match(ilegivel.quadro().dica!, /Digite o preço de 20 convidados/, 'primeiro preço ilegível não é conta certa');
 });
 
 test('quadro: botões dizem quantos preços mudam, travam sem o que fazer e o Desfazer só aparece depois', () => {
