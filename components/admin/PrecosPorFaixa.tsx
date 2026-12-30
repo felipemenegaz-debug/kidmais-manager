@@ -53,7 +53,7 @@ export function PrecosPorFaixa({ grades, originais, onChange, maximo }: {
     const invalido = precoInvalido(grades, horario);
     if (invalido) { setMensagem(`${invalido} Nada mudou.`); return; }
     const novas = reajustarGrades(grades, { tipo, valor: quanto, horario, arredondamento });
-    if (!novas) { setMensagem('Com este reajuste algum preço ficaria zerado. Nada mudou.'); return; }
+    if (!novas) { setMensagem('Com este reajuste algum preço ficaria zerado ou alto demais. Nada mudou.'); return; }
     onChange(novas);
     setValor('');
     setMensagem('Reajuste aplicado na tabela. Confira e salve o pacote para valer.');
