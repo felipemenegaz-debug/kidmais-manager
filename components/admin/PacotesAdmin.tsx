@@ -416,7 +416,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
   }
 
   async function excluir(id: string, gatilho: HTMLButtonElement) {
-    if (!await dialogo.confirmar("Excluir pacote", 'Excluir definitivamente este pacote?\n\nEsta ação não poderá ser desfeita.', undefined, gatilho)) return;
+    if (!await dialogo.confirmar("Excluir pacote", 'Excluir definitivamente este pacote?\n\nEle some de todas as telas. Só dá para excluir pacote que nunca foi usado em festa, contrato ou proposta.\n\nEsta ação não poderá ser desfeita.', undefined, gatilho)) return;
     setCarregando(true);
     setErro('');
     try {

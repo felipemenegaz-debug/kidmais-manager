@@ -3,6 +3,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
 import { faixasContiguas, gradesIguais, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarGrades, validarPontos, type CategoriaPreco, type FaixaFixa, type GradePreco, type PontoPreco } from "./modelo-preco.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
+import { sqlPacoteExcluido } from "../db/pacote-excluido.ts";
 
 type Contexto = { empresaId: string; usuarioId: string; requestId: string; motivo?: string };
 
@@ -245,6 +246,7 @@ export async function pacotesComPrecoAConfirmar(tx: DbExecutor, empresaId: strin
        JOIN pacotes p ON p.id = pp.pacote_id
       WHERE pp.tabela_preco_id = $1::uuid
         AND pp.ativo
+        AND NOT ${sqlPacoteExcluido("p")}
       GROUP BY pp.pacote_id, p.convidados_minimos, p.convidados_maximos
      HAVING bool_and(pp.tipo_calculo = 'POR_CONVIDADO')`,
     [tabela.id],
@@ -301,6 +303,7 @@ async function criarNaoPublicada(tx: DbExecutor, empresaId: string, origemId: st
   return criada.rows[0]?.id ?? recusar("DADOS_INVALIDOS", PRECO_NAO_SALVO, 500);
 }
 
+/** Copia a tabela inteira, menos o pacote excluído: ele não é mais vendido e ninguém conseguiria corrigir o preço dele. */
 async function copiarAgregado(tx: DbExecutor, empresaId: string, origemId: string, destinoId: string) {
   await tx.query(
     `INSERT INTO precos_pacote (
@@ -311,7 +314,8 @@ async function copiarAgregado(tx: DbExecutor, empresaId: string, origemId: strin
        JOIN pacotes p ON p.id = pp.pacote_id
       WHERE pp.tabela_preco_id = $2::uuid
         AND pp.ativo
-        AND p.empresa_id = $3::uuid`,
+        AND p.empresa_id = $3::uuid
+        AND NOT ${sqlPacoteExcluido("p")}`,
     [destinoId, origemId, empresaId],
   );
   await tx.query(
@@ -330,10 +334,12 @@ async function copiarAgregado(tx: DbExecutor, empresaId: string, origemId: strin
          tabela_preco_id, pacote_id, categoria_horario, cobertura_continua,
          limite_convidados_min, limite_convidados_max
        )
-       SELECT $1::uuid, pacote_id, categoria_horario, cobertura_continua,
-              limite_convidados_min, limite_convidados_max
-         FROM tabela_preco_escopos
-        WHERE tabela_preco_id = $2::uuid
+       SELECT $1::uuid, o.pacote_id, o.categoria_horario, o.cobertura_continua,
+              o.limite_convidados_min, o.limite_convidados_max
+         FROM tabela_preco_escopos o
+         JOIN pacotes p ON p.id = o.pacote_id
+        WHERE o.tabela_preco_id = $2::uuid
+          AND NOT ${sqlPacoteExcluido("p")}
        RETURNING id, pacote_id, categoria_horario
      )
      INSERT INTO tabela_preco_escopo_faixas (escopo_id, convidados_min, convidados_max)
@@ -775,6 +781,8 @@ export async function lerPrecosAdicionais(tx: DbExecutor, empresaId: string) {
   return { tabelaCorrente: true, precos };
 }
 
+const PRECO_DE_PACOTE_ANTES = "Publique a tabela de preços dos pacotes antes de definir o valor do adicional.";
+
 /**
  * Preço único do adicional (qualquer número de convidados) pela mesma sucessão das faixas de pacote: nova tabela
  * copiada da corrente, troca só as linhas deste adicional, publica e substitui a anterior. `null` tira o preço (o
@@ -793,7 +801,7 @@ export async function gravarPrecoAdicional(
   await travarEmpresa(tx, empresaId);
   const origemId = await travarCorrente(tx, empresaId);
   if (!origemId) {
-    recusar("TABELA_NAO_PUBLICADA", "Publique a tabela de preços dos pacotes antes de definir o valor do adicional.", 409);
+    recusar("TABELA_NAO_PUBLICADA", PRECO_DE_PACOTE_ANTES, 409);
   }
   const atuais = await tx.query<{ convidados_min: number; convidados_max: number | null; valor: string }>(
     `SELECT convidados_min, convidados_max, valor::text AS valor
@@ -806,6 +814,10 @@ export async function gravarPrecoAdicional(
   if (valor === null ? atuais.rows.length === 0 : unica !== null && Number(unica) === Number(valor)) return { aplicado: false };
   const tabelaId = await criarNaoPublicada(tx, empresaId, origemId);
   await copiarAgregado(tx, empresaId, origemId, tabelaId);
+  // Só fica sem pacote quando todos os que tinham preço foram excluídos: é o mesmo caso de não haver tabela publicada.
+  if (!(await tx.query(`SELECT 1 FROM tabela_preco_escopos WHERE tabela_preco_id = $1::uuid LIMIT 1`, [tabelaId])).rows[0]) {
+    recusar("TABELA_NAO_PUBLICADA", PRECO_DE_PACOTE_ANTES, 409);
+  }
   await tx.query(`DELETE FROM precos_adicional WHERE tabela_preco_id = $1::uuid AND adicional_id = $2::uuid`, [tabelaId, adicionalId]);
   if (valor !== null) {
     await tx.query(
@@ -839,6 +851,7 @@ export async function publicarTabelaSucessora(
   if (origemId) await copiarAgregado(tx, empresaId, origemId, tabelaId);
   const depois = await preencher(tabelaId, origemId);
   const lacunas = await tx.query<{ codigo: string; detalhe: string }>(`SELECT codigo, detalhe FROM kidmais_047_lacunas_escopo($1::uuid)`, [tabelaId]);
+  if (lacunas.rows.some((l) => l.codigo === "ESCOPO_AUSENTE")) recusar("TABELA_NAO_PUBLICADA", PRECO_DE_PACOTE_ANTES, 409);
   if (lacunas.rows.length) {
     recusar("PRECO_INCOMPLETO", `A tabela importada ficou incompleta: ${lacunas.rows.slice(0, 3).map((l) => `${l.codigo} (${l.detalhe})`).join("; ")}. Nada foi publicado.`, 409);
   }
@@ -916,7 +929,7 @@ export async function lerPrecosCorrentes(tx: DbExecutor, empresaId: string) {
   if (!tabela) return { tabelaId: null as string | null, pacotes: [], adicionais: [] };
   const pacotes = await tx.query<{ pacote_id: string; categoria_horario: string; tipo_calculo: string; convidados_min: number; convidados_max: number | null; valor: string }>(
     `SELECT pp.pacote_id::text AS pacote_id, pp.categoria_horario, pp.tipo_calculo, pp.convidados_min, pp.convidados_max, pp.valor::text AS valor
-       FROM precos_pacote pp JOIN pacotes p ON p.id = pp.pacote_id AND p.empresa_id = $2::uuid
+       FROM precos_pacote pp JOIN pacotes p ON p.id = pp.pacote_id AND p.empresa_id = $2::uuid AND NOT ${sqlPacoteExcluido("p")}
       WHERE pp.tabela_preco_id = $1::uuid AND pp.ativo
       ORDER BY pp.pacote_id, pp.categoria_horario, pp.convidados_min`,
     [tabela.id, empresaId],

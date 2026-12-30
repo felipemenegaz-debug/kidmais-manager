@@ -1,5 +1,6 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
+import { sqlPacoteExcluido } from "../db/pacote-excluido.ts";
 import { mesmaEmpresa } from "./tenant.ts";
 
 function recusar(code: string, message: string, status: number): never {
@@ -28,10 +29,11 @@ export async function exigirVinculoNaEmpresa(
   }
 }
 
+/** Pacote excluído (D-EX-1) não é encontrado: uma aba antiga não o põe de volta num rascunho de tabela. */
 export function sqlPrecoPacoteMesmaEmpresa() {
   return `SELECT t.empresa_id::text AS esquerda, p.empresa_id::text AS direita
             FROM tabelas_preco t
-            JOIN pacotes p ON p.id = $2::uuid
+            JOIN pacotes p ON p.id = $2::uuid AND NOT ${sqlPacoteExcluido("p")}
            WHERE t.id = $1::uuid`;
 }
 

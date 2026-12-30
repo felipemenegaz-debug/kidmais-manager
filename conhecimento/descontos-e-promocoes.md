@@ -65,7 +65,7 @@ Antes de salvar, confira o exemplo da própria tela.
 
 ## Como ver os descontos na Agenda
 
-O selo de cada dia mostra o maior desconto entre os pacotes à venda, como na agenda do cliente. Quando aparece **até**, o desconto muda conforme o pacote ou o horário.
+O selo de cada dia mostra o maior desconto entre os pacotes à venda, já com o Pix à vista, como na agenda do cliente. Quando aparece **até**, o desconto muda conforme o pacote, o horário ou a forma de pagamento.
 
 No computador, cada dia livre mostra o desconto do dia da semana, o da promoção ou **Desta data**, o do Pix à vista e o total. No celular, toque no dia para ver os detalhes.
 
