@@ -3245,6 +3245,7 @@
     "parcela_id",
     "festa_id",
     "referencia",
+    "operacao",
     "criada_por",
     "criada_em",
     "desfeita_por",

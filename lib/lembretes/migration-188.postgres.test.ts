@@ -55,7 +55,7 @@ test("188: ciclo, recusas sem efeito e down de volta à anterior exata", { skip:
 
   // Uma linha em qualquer das duas segura o down (sem gatilhos nem FKs, só para o down ver).
   const linhas: Array<[string, string]> = [
-    ["lembrete_pausas", "(empresa_id, cliente_id, alcance, criada_por) VALUES (gen_random_uuid(), gen_random_uuid(), 'FAMILIA', gen_random_uuid())"],
+    ["lembrete_pausas", "(empresa_id, cliente_id, alcance, operacao, criada_por) VALUES (gen_random_uuid(), gen_random_uuid(), 'FAMILIA', gen_random_uuid(), gen_random_uuid())"],
     ["lembrete_liberacoes", "(empresa_id, parcela_id, conferencia_id, liberada_por) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid())"],
   ];
   for (const [tabela, valores] of linhas) {

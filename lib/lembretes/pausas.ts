@@ -18,7 +18,7 @@ import { listarLembretes, type LembreteDaTela, type ListaLembretes } from "./ser
  * A lista é refeita na própria transação e a ação só vale para o que está nela agora: tela velha recebe 409 e se atualiza. A
  * empresa fica travada (withTenantTransaction), então duas pessoas da mesma empresa não decidem ao mesmo tempo.
  */
-// `operacao`: criada quando a janela abre e guardada como id da pausa. Repetir o mesmo pedido nunca pausa de novo, nem depois que
+// `operacao`: criada quando a janela abre e guardada na pausa. Repetir o mesmo pedido nunca pausa de novo, nem depois que
 // alguém voltou a mensagem para a lista.
 // Sem teto nas listas: o pedido repete o que a tela recebeu, qualquer que seja a quantidade.
 const varios = <T extends z.ZodType>(item: T) => z.array(item).min(1);
@@ -64,25 +64,23 @@ function auditar(tx: DbExecutor, usuario: string, ctx: ContextoLembrete, acao: s
 const iguais = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
 
 async function pausar(tx: DbExecutor, empresa: string, usuario: string, lista: ListaLembretes, pedido: Extract<PedidoLembrete, { acao: "pausar" }>, ctx: ContextoLembrete) {
-  // O pedido repetido é reconhecido pelo id da operação e pelo conjunto inteiro que ela pausou (as linhas de uma pausa têm a mesma hora).
-  const ja = (await tx.query<{ mesma: boolean; alvos: string[] }>(`SELECT o.empresa_id = $2::uuid AND o.alcance = $3 AS mesma, ARRAY(
-      SELECT CASE WHEN g.alcance = 'FAMILIA' THEN g.cliente_id::text ELSE g.tipo || ':' || coalesce(g.parcela_id, g.festa_id)::text || ':' || to_char(g.referencia, 'YYYY-MM-DD') END
-        FROM lembrete_pausas g WHERE g.empresa_id = o.empresa_id AND g.cliente_id = o.cliente_id AND g.alcance = o.alcance AND g.criada_em = o.criada_em) AS alvos
-    FROM lembrete_pausas o WHERE o.id = $1::uuid`, [pedido.operacao, empresa, pedido.alcance])).rows[0];
-  if (ja) { if (ja.mesma && iguais(ja.alvos, pedido.alcance === "FAMILIA" ? [pedido.clienteId] : pedido.chaves)) return; throw mudou(); }
+  // O pedido repetido é reconhecido pela operação e pelo conjunto inteiro que ela pausou, mesmo depois de desfeito.
+  const ja = (await tx.query<{ alcance: string; alvo: string }>(`SELECT alcance, CASE WHEN alcance = 'FAMILIA' THEN cliente_id::text
+      ELSE tipo || ':' || coalesce(parcela_id, festa_id)::text || ':' || to_char(referencia, 'YYYY-MM-DD') END AS alvo
+    FROM lembrete_pausas WHERE empresa_id = $1::uuid AND operacao = $2::uuid`, [empresa, pedido.operacao])).rows;
+  if (ja.length) {
+    if (ja[0].alcance === pedido.alcance && iguais(ja.map((x) => x.alvo), pedido.alcance === "FAMILIA" ? [pedido.clienteId] : pedido.chaves)) return;
+    throw mudou();
+  }
   // A mensagem precisa juntar as mesmas parcelas que a pessoa viu: uma parcela nova no grupo pede outra decisão. Se outra pessoa já
   // pausou, também recebe 409 e a lista nova: um sucesso sem registro deixaria este pedido, repetido depois, pausar de novo.
   const l = lista.livres.find((x) => (pedido.alcance === "FAMILIA" ? x.clienteId === pedido.clienteId : iguais(x.chaves, pedido.chaves)));
   if (!l) throw mudou();
-  if (pedido.alcance === "FAMILIA") {
-    await tx.query("INSERT INTO lembrete_pausas (id, empresa_id, cliente_id, alcance, criada_por) VALUES ($4::uuid, $1::uuid, $2::uuid, 'FAMILIA', $3::uuid)", [empresa, l.clienteId, usuario, pedido.operacao]);
-  } else {
-    // Uma pausa por parcela, num comando só e com a mesma hora; a primeira leva o id da operação.
-    const a = alvos(l);
-    await tx.query(`INSERT INTO lembrete_pausas (id, empresa_id, cliente_id, alcance, tipo, parcela_id, festa_id, referencia, criada_por, criada_em)
-      SELECT CASE WHEN a.n = 1 THEN $8::uuid ELSE gen_random_uuid() END, $1::uuid, $2::uuid, 'MENSAGEM', $3, a.parcela, a.festa, a.referencia, $7::uuid, statement_timestamp()
-        FROM unnest($4::uuid[], $5::uuid[], $6::date[]) WITH ORDINALITY AS a (parcela, festa, referencia, n)`,
-      [empresa, l.clienteId, l.tipo, a.map((x) => x.parcelaId), a.map((x) => x.festaId), a.map((x) => x.referencia), usuario, pedido.operacao]);
+  // Uma linha por parcela; a família inteira é uma linha só, sem alvo.
+  for (const a of pedido.alcance === "FAMILIA" ? [null] : alvos(l)) {
+    await tx.query(`INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, parcela_id, festa_id, referencia, operacao, criada_por)
+      VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6::uuid, $7::date, $8::uuid, $9::uuid)`,
+      [empresa, l.clienteId, pedido.alcance, a && l.tipo, a && a.parcelaId, a && a.festaId, a && a.referencia, pedido.operacao, usuario]);
   }
   await auditar(tx, usuario, ctx, "LEMBRETE_PAUSADO", l, { alcance: pedido.alcance, ...(pedido.alcance === "MENSAGEM" ? { mensagens: l.chaves } : {}) });
 }

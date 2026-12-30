@@ -756,8 +756,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'festas', 'convites', 'convite_familias']}}),
   '188': congelar({escopo: 'pausas e liberações dos lembretes: duas tabelas novas vazias, lembrete_pausas (mensagem ou família que a equipe pediu para não enviar; voltar só preenche desfeita_em) e lembrete_liberacoes (Pix que a equipe conferiu e não foi pago, um fato por linha, só acréscimo; nunca é recebimento), com três funções e quatro gatilhos só nelas; nenhuma tabela, coluna, função, gatilho ou linha existente muda; as FKs travam empresas, usuarios_administrativos, clientes, pagamento_parcelas, festas, pix_a_conferir e parcela_cobrancas_pix em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 188 e fica atrás de LEMBRETES_ENABLED, desligada por padrão; nada é enviado; exige a 016, as parcelas e a 166; aplicação só pelo registro',
     arquivos: [['precheck', 'database/checks/20261230_188_precheck.sql', '1ef37bc5aafa6777391f6ad5872493b658ca7e6b5005587ba2d905cbd41e8c03'],
-      ['migration', 'database/migrations/20261230_188_lembretes_pausas.sql', 'd5ab2316b33696c512d45dda33ee980c291e825451909b2c893a0831bccb8edc'],
-      ['postcheck', 'database/checks/20261230_188_postcheck.sql', 'de5b2a7a8c199a077e7a1c74d2e87de837aea6bab979f12eb841568e1a72d28e']],
+      ['migration', 'database/migrations/20261230_188_lembretes_pausas.sql', 'b01bbc802af016b1fbd625d904499791593b18dc092f62ad5af72c71d22f9862'],
+      ['postcheck', 'database/checks/20261230_188_postcheck.sql', '18fa144c3ac1f33781646c11f5cd158d10bcd3e9dfe5a72912494740d5260dd4']],
     criados: [tabela('lembrete_pausas'), tabela('lembrete_liberacoes'), funcao('kidmais188_pausa_guardar()'), funcao('kidmais188_liberacao_guardar()'), funcao('kidmais188_sem_truncate()')],
     // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES nas sete tabelas citadas. Os gatilhos (SECURITY INVOKER) só leem com o papel de quem
     // escreve nas tabelas novas, em execução. Nenhuma tabela existente é alterada. Sem GRANT.

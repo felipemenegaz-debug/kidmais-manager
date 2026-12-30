@@ -101,7 +101,6 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
   // Pausar, outra pessoa voltar e o primeiro pedido chegar de novo: a decisão mais nova fica.
   for (const pedido of [{ acao: "pausar" as const, operacao: randomUUID(), alcance: "MENSAGEM" as const, chaves: m.chaves }, { acao: "pausar" as const, operacao: randomUUID(), alcance: "FAMILIA" as const, clienteId: c.cliente }]) {
     const feita = (await decidir(pedido)).impedidas.find((x) => x.chave === m.chave)!;
-    assert.ok(feita.pausas.includes(pedido.operacao));
     // Duas pessoas ao mesmo tempo: a segunda é recusada, não recebe um sucesso sem registro.
     await assert.rejects(decidir({ ...pedido, operacao: randomUUID() }), recusado("LEMBRETE_MUDOU", 409), "pausada por outro pedido");
     if (pedido.alcance === "MENSAGEM") {
@@ -113,6 +112,12 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
     const n = (await linhas()).length;
     assert.deepEqual(await decidir(pedido), antes, "o pedido repetido não pausa de novo");
     assert.equal((await linhas()).length, n);
+    // O id de uma linha da pausa não é a operação: usado como tal, é um pedido novo, e pausa de verdade.
+    for (const id of feita.pausas) {
+      const nova = (await decidir({ ...pedido, operacao: id })).impedidas.find((x) => x.chave === m.chave)!;
+      assert.match(nova.motivo!, /^PAUSADO_/);
+      assert.deepEqual(await decidir({ acao: "voltar", pausas: nova.pausas }), antes);
+    }
     await assert.rejects(decidir({ acao: "pausar", operacao: pedido.operacao, alcance: "MENSAGEM", chaves: daParcela(antes, outra.parcelas[0], "PARCELA_ANTES")[0].chaves }), recusado("LEMBRETE_MUDOU", 409), "a operação é de outro alvo");
   }
 
@@ -150,15 +155,15 @@ test("pausar e voltar: uma mensagem, a família, repetição, tela velha, outra 
 
   // Quem decidiu fica registrado.
   const auditoria = (await db.query<{ acao: string; usuario: string; n: number }>("SELECT acao, usuario_id::text AS usuario, count(*)::int AS n FROM auditoria WHERE origem = 'LEMBRETES' GROUP BY 1, 2 ORDER BY 1")).rows;
-  assert.deepEqual(auditoria, [{ acao: "LEMBRETE_PAUSADO", usuario: A.gestor, n: 5 }, { acao: "LEMBRETE_VOLTOU", usuario: A.gestor, n: 4 }]);
+  assert.deepEqual(auditoria, [{ acao: "LEMBRETE_PAUSADO", usuario: A.gestor, n: 8 }, { acao: "LEMBRETE_VOLTOU", usuario: A.gestor, n: 7 }]);
 
   // O banco recusa o que o serviço nunca faz.
-  const sql = "INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, parcela_id, referencia, criada_por) VALUES ($1::uuid, $2::uuid, 'MENSAGEM', 'PARCELA_ANTES', $3::uuid, $4::date, $5::uuid)";
+  const sql = "INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, parcela_id, referencia, criada_por, operacao) VALUES ($1::uuid, $2::uuid, 'MENSAGEM', 'PARCELA_ANTES', $3::uuid, $4::date, $5::uuid, gen_random_uuid())";
   await recusa(db, sql, [A.id, c.cliente, outra.parcelas[0], VENCE, A.gestor], /a parcela não é desta família/);
   await recusa(db, sql, [B.id, c.cliente, c.parcelas[0], VENCE, B.gestor], /a família não é desta empresa/);
-  await recusa(db, "INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, criada_por) VALUES ($1::uuid, $2::uuid, 'FAMILIA', 'FESTA', $3::uuid)", [A.id, c.cliente, A.gestor], /kidmais188_pausa_alvo/);
+  await recusa(db, "INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, criada_por, operacao) VALUES ($1::uuid, $2::uuid, 'FAMILIA', 'FESTA', $3::uuid, gen_random_uuid())", [A.id, c.cliente, A.gestor], /kidmais188_pausa_alvo/);
   const festaDaOutra = await umId(db, "SELECT id FROM festas WHERE contrato_id = $1::uuid", [outra.contrato]);
-  await recusa(db, "INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, festa_id, referencia, criada_por) VALUES ($1::uuid, $2::uuid, 'MENSAGEM', 'FESTA', $3::uuid, $4::date, $5::uuid)", [A.id, c.cliente, festaDaOutra, VENCE, A.gestor], /a festa não é desta família/);
+  await recusa(db, "INSERT INTO lembrete_pausas (empresa_id, cliente_id, alcance, tipo, festa_id, referencia, criada_por, operacao) VALUES ($1::uuid, $2::uuid, 'MENSAGEM', 'FESTA', $3::uuid, $4::date, $5::uuid, gen_random_uuid())", [A.id, c.cliente, festaDaOutra, VENCE, A.gestor], /a festa não é desta família/);
   await recusa(db, "DELETE FROM lembrete_pausas", [], /pausa não é apagada/);
   await recusa(db, "UPDATE lembrete_pausas SET desfeita_em = NULL, desfeita_por = NULL WHERE desfeita_em IS NOT NULL", [], /só pode ser desfeita, uma vez/);
   await recusa(db, "TRUNCATE lembrete_pausas", [], /não aceita TRUNCATE/);

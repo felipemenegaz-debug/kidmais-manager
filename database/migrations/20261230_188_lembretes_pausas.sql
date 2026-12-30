@@ -45,6 +45,8 @@ CREATE TABLE public.lembrete_pausas (
   festa_id uuid CONSTRAINT kidmais188_pausa_festa_fk REFERENCES public.festas(id),
   -- Vencimento da parcela ou data da festa que a pessoa viu ao pausar.
   referencia date,
+  -- O pedido da tela que criou a pausa; as linhas de uma mensagem com várias parcelas têm a mesma. Repetido, é reconhecido mesmo depois de desfeito.
+  operacao uuid NOT NULL,
   criada_por uuid NOT NULL CONSTRAINT kidmais188_pausa_autor_fk REFERENCES public.usuarios_administrativos(id),
   criada_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   desfeita_por uuid CONSTRAINT kidmais188_pausa_desfeita_autor_fk REFERENCES public.usuarios_administrativos(id),
@@ -59,6 +61,7 @@ CREATE TABLE public.lembrete_pausas (
 CREATE UNIQUE INDEX kidmais188_pausa_familia_uk ON public.lembrete_pausas (empresa_id, cliente_id) WHERE alcance = 'FAMILIA' AND desfeita_em IS NULL;
 CREATE UNIQUE INDEX kidmais188_pausa_parcela_uk ON public.lembrete_pausas (empresa_id, parcela_id, tipo, referencia) WHERE parcela_id IS NOT NULL AND desfeita_em IS NULL;
 CREATE UNIQUE INDEX kidmais188_pausa_festa_uk ON public.lembrete_pausas (empresa_id, festa_id, tipo, referencia) WHERE festa_id IS NOT NULL AND desfeita_em IS NULL;
+CREATE INDEX kidmais188_pausa_operacao_idx ON public.lembrete_pausas (empresa_id, operacao);
 COMMENT ON TABLE public.lembrete_pausas IS '188: lembretes que a equipe pediu para não enviar (uma mensagem ou a família). Voltar preenche desfeita_em.';
 
 CREATE TABLE public.lembrete_liberacoes (

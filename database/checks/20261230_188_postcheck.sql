@@ -15,7 +15,7 @@ BEGIN
     INTO achado
     FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
    WHERE a.attrelid = ANY(tabelas) AND a.attnum > 0 AND NOT a.attisdropped;
-  IF achado IS DISTINCT FROM 'b4b31b56bf36b49bebf5ac18ff9ae0097c0d57226cb68dedec4d92fec274d0cd' THEN
+  IF achado IS DISTINCT FROM '05d28d12412d64ac3361855fdd562e371ca2f51454ccdba20a233a52af01db15' THEN
     RAISE EXCEPTION '188: colunas divergentes: %', achado;
   END IF;
   SELECT encode(sha256(convert_to(string_agg(conname || '|' || contype::text || '|' || pg_get_constraintdef(oid) || '|' || convalidated || '|' || condeferrable || '|' || condeferred, E'\n' ORDER BY conname), 'UTF8')), 'hex')
@@ -25,7 +25,7 @@ BEGIN
   END IF;
   SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid) || '|' || indisvalid, E'\n' ORDER BY indexrelid::regclass::text), 'UTF8')), 'hex')
     INTO achado FROM pg_index WHERE indrelid = ANY(tabelas);
-  IF achado IS DISTINCT FROM '20f2a6a06cd6fa45b1f17a41fea178268a12d7caaea504c31d43f0b97a649237' THEN
+  IF achado IS DISTINCT FROM '7f14f9db74a73baaadddbd8c911df32a54050b93874093f0b38c903987ef9741' THEN
     RAISE EXCEPTION '188: índices divergentes: %', achado;
   END IF;
   SELECT encode(sha256(convert_to(string_agg(pg_get_triggerdef(oid) || '|' || tgenabled::text, E'\n' ORDER BY tgname), 'UTF8')), 'hex')

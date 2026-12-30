@@ -42,23 +42,29 @@ export const MOTIVOS: Record<Motivo, { titulo: string; acao: string; destino: "F
   PAUSADO_MENSAGEM: { titulo: "Pausado por você.", acao: "Só esta mensagem.", destino: null },
 };
 
-/** O aviso depois de decidir, pela lista que o servidor devolveu: nunca diz que voltou o que continua impedido. */
-export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, antes: ListaLembretes, depois: ListaLembretes) {
-  if (pedido.acao === "pausar") {
-    // Pedido repetido depois que alguém desfez a pausa: o servidor aceita sem pausar, e o aviso diz como a lista ficou.
-    const alvo = (x: LembreteDaTela) => (pedido.alcance === "FAMILIA" ? x.clienteId === l.clienteId : l.chaves.some((k) => x.chaves.includes(k)));
-    const pausadas = depois.impedidas.filter((x) => alvo(x) && (pedido.alcance === "FAMILIA" ? x.motivo === "PAUSADO_FAMILIA" : ehPausa(x.motivo)));
-    if (pausadas.length) {
-      const agora = pausadas.filter((x) => antes.livres.some((y) => y.chaves.some((k) => x.chaves.includes(k)))).length;
-      return `${plural(pedido.alcance === "FAMILIA" ? agora || pausadas.length : 1, "mensagem pausada", "mensagens pausadas")} para ${l.familia}.`;
-    }
-    return depois.livres.some(alvo) ? `Nada foi pausado, porque alguém já desfez essa pausa. ${l.familia} continua em Para lembrar.`
-      : `A lista mudou. Confira ${l.familia} antes de mandar uma mensagem.`;
-  }
+/**
+ * O aviso depois de decidir. Sai só da lista que o servidor devolveu, conferindo cada parcela do pedido: num pedido repetido, ou se
+ * outra pessoa decidiu antes, ele diz como a lista ficou, nunca o que foi pedido.
+ */
+export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, depois: ListaLembretes) {
+  const quem = l.familia;
   if (pedido.acao === "liberar") {
-    return depois.livres.some((x) => x.parcelas.some((p) => p.parcelaId === pedido.parcelaId)) ? `Lembrete de ${l.familia} liberado. Ele está em Para lembrar.`
-      : `Liberado, mas ainda há outro motivo para não lembrar ${l.familia}. Veja em Não lembrar agora.`;
+    const tem = (x: LembreteDaTela) => x.parcelas.some((p) => p.parcelaId === pedido.parcelaId);
+    if (depois.livres.some(tem)) return `Lembrete de ${quem} liberado. Ele está em Para lembrar.`;
+    return depois.impedidas.some(tem) ? `Liberado, mas ainda há outro motivo para não lembrar ${quem}. Veja em Não lembrar agora.` : `Esta parcela de ${quem} não aparece mais na lista.`;
   }
-  if (!depois.livres.some((x) => (l.motivo === "PAUSADO_FAMILIA" ? x.clienteId === l.clienteId : l.chaves.some((k) => x.chaves.includes(k))))) return `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`;
-  return l.motivo === "PAUSADO_FAMILIA" ? `${l.familia} voltou para a lista.` : `A mensagem de ${l.familia} voltou para a lista.`;
+  const familia = pedido.acao === "pausar" ? pedido.alcance === "FAMILIA" : l.motivo === "PAUSADO_FAMILIA";
+  const daFamilia = (x: LembreteDaTela) => x.clienteId === l.clienteId;
+  // Família: cada mensagem dela na lista. Mensagem: cada parcela (ou a festa) que ela juntava, porque o grupo pode ter se dividido.
+  const livres = familia ? depois.livres.filter(daFamilia).length : l.chaves.filter((k) => depois.livres.some((x) => x.chaves.includes(k))).length;
+  const presas = familia ? depois.impedidas.filter(daFamilia) : l.chaves.flatMap((k) => depois.impedidas.filter((x) => x.chaves.includes(k)));
+  const pausadas = presas.filter((x) => (familia && pedido.acao === "pausar" ? x.motivo === "PAUSADO_FAMILIA" : ehPausa(x.motivo))).length;
+  if (!livres && !presas.length) return familia ? `${quem} não tem mais mensagens na lista.` : `Esta mensagem de ${quem} não aparece mais na lista.`;
+  if (!familia && livres && presas.length) return `A mensagem de ${quem} se dividiu. Uma parte está em Para lembrar e outra em Não lembrar agora.`;
+  if (pedido.acao === "pausar") {
+    if (pausadas) return `${plural(familia ? pausadas : 1, "mensagem pausada", "mensagens pausadas")} para ${quem}.`;
+    return livres ? `Nada foi pausado, porque alguém já desfez essa pausa. ${quem} continua em Para lembrar.` : `A lista mudou. Veja ${quem} em Não lembrar agora.`;
+  }
+  if (livres) return familia ? `${quem} voltou para a lista.` : `A mensagem de ${quem} voltou para a lista.`;
+  return pausadas ? `Ainda há uma pausa para ${quem}. Veja em Não lembrar agora.` : `A pausa de ${quem} acabou, mas ainda há outro motivo para não lembrar.`;
 }

@@ -142,8 +142,7 @@ export default function ListaLembretes() {
 
   const fecharDialogo = useCallback(() => setDialogo(null), []);
   async function decidir(l: LembreteDaTela, pedido: PedidoLembrete) {
-    const antes = lido?.dados;
-    if (gravando || !antes) return;
+    if (gravando || !lido?.dados) return;
     setGravando(true);
     setAviso(null);
     versao.current += 1;
@@ -155,7 +154,7 @@ export default function ListaLembretes() {
         const depois = corpo.data as Lista;
         versao.current += 1;
         setLido({ dados: depois, erro: '', podeTentar: false });
-        setAviso({ chave: null, texto: avisoDaDecisao(pedido, l, antes, depois) });
+        setAviso({ chave: null, texto: avisoDaDecisao(pedido, l, depois) });
       } else falha = typeof corpo?.erro === 'string' ? corpo.erro : 'Não foi possível salvar. Tente de novo.';
     } catch {
       falha = 'Não foi possível confirmar se foi salvo. Confira a lista antes de repetir.';
