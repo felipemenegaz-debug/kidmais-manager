@@ -73,8 +73,9 @@ no código: um job que apontasse para outro servidor seria recusado do mesmo jei
 
 - **Semanal** (`schedule`, segunda às 06:00 UTC = 03:00 em Brasília; era todo dia até 30/12/2026), testando `staging`, e **manual** (`workflow_dispatch`, na
   branch escolhida, com campo opcional `somente` para repetir suítes exatas).
-- **Push para `staging`: não** (até 30/12/2026 rodava quando mudava o próprio gate). A PR que muda o gate já se prova
-  nela mesma: esses arquivos levam à rodada completa (seção 14.2).
+- **Push para `staging`: não** (até 30/12/2026 rodava quando mudava o próprio gate). A PR que muda o gate já
+  faz a rodada completa, com uma exceção (seção 14.2): se ela só acrescenta ou altera entradas de `ESTADO_POSTGRES`,
+  rodam as suítes dessas entradas, e a rodada completa fica para a semanal.
 - **PR para `staging`, `main` e `production`** (desde 11/12/2026): só as suítes que o diff alcança, de nenhuma até a
   rodada completa (seção 14). O check de nome estável é `postgres-pr`.
 - Regressão que só aparece com duas PRs juntas, ou que a seleção da PR não alcança, é pega na rodada semanal: até 7 dias.
@@ -360,6 +361,8 @@ As seções 1 a 14 são de quando o repositório era público. Onde falam em not
 - Em repositório privado a máquina padrão tem 2 CPUs (4 no público): a rodada completa passou de cerca de 117 para 150 a
   160 min. Todo dia, seriam cerca de 4.900 min por mês; uma vez por semana, cerca de 700.
 - De 16 a 30/12, 38 dos 39 pushes que rodaram tudo vieram até 24 h depois de uma PR verde com 80 min ou mais de banco.
+- O que se perde sem o push: era a rodada completa logo depois de declarar suíte nova. De 12 a 30/12, duas dessas rodadas
+  falharam (14/12, `arrependimento-097`; 21/12, leituras do painel, perto da virada do dia) e as seguintes passaram.
 - `selecao`, `postgres-pr` e `b23-bases` (no `ci.yml`) usam `ubuntu-slim`: 1 CPU, US$ 0,002 por minuto contra
   US$ 0,006. Só se prova no GitHub. Se um deles falhar por falta de ferramenta ou memória, voltar ao `ubuntu-24.04`.
 - O job `ci` continua inteiro na PR e no push: a prova exigida antes do deploy não muda ([DEPLOY_ENXUTO_20261230.md](DEPLOY_ENXUTO_20261230.md)).

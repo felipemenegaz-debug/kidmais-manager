@@ -336,6 +336,26 @@ test("árvore real: a seleção passa pelo filtro e pelas partes do executor sem
   }
 });
 
+/**
+ * Linhas do primeiro nível do workflow e, dentro de `on:`, as do segundo, como estão escritas. Sem parser de YAML (o
+ * js-yaml só existe como dependência transitiva do ESLint): em vez de interpretar, o teste exige a lista exata, então
+ * aspas, chaves, `? chave` ou um segundo `on` reprovam.
+ */
+function chavesDoWorkflow(yml: string): string[] {
+  const chaves: string[] = [];
+  let dentroDoOn = false;
+  for (const linha of yml.split("\n")) {
+    if (!linha.trim() || linha.trimStart().startsWith("#")) continue;
+    const recuo = linha.length - linha.trimStart().length;
+    if (recuo === 0) dentroDoOn = linha === "on:";
+    if (recuo === 0 || (dentroDoOn && recuo <= 2)) chaves.push(linha.trimEnd());
+  }
+  return chaves;
+}
+const CHAVES_DO_WORKFLOW = [
+  "name: PostgreSQL descartável", "on:", "  schedule:", "  pull_request:", "  workflow_dispatch:", "permissions:", "concurrency:", "jobs:",
+];
+
 test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manual, sem push", () => {
   // Checkout no Windows com core.autocrlf=true traz CRLF: as asserções valem sobre o texto com LF.
   const yml = readFileSync(join(RAIZ, ".github/workflows/postgres.yml"), "utf8").replace(/\r\n/g, "\n");
@@ -355,10 +375,25 @@ test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manua
     "KIDMAIS_POSTGRES_SOMENTE: ${{ needs.selecao.outputs.somente }}",
     "    name: postgres-pr\n",
   ]) assert.ok(yml.includes(trecho), trecho);
-  // Um agendamento só, e nenhum push: cada rodada completa custa cerca de 150 min da cota do Actions.
+  // Um agendamento só, e nenhum push: a rodada completa usa cerca de 150 min de runner (2 CPUs, medido em 30/12/2026).
   assert.equal(yml.match(/^\s*- cron:/gm)?.length, 1);
-  assert.doesNotMatch(yml, /^  push:/m);
-  // Sem push, quem prova uma mudança no gate é a PR: cada arquivo dele tem de levar à rodada completa.
+  assert.deepEqual(chavesDoWorkflow(yml), CHAVES_DO_WORKFLOW);
+  // A volta do push, escrita de qualquer jeito que o YAML aceite, tem de mudar a lista.
+  for (const [de, para] of [
+    ["\non:\n", "\non:\n  push:\n    branches: [staging]\n"],
+    ["\non:\n", "\non:\n  'push': { branches: [staging] }\n"],
+    ["\non:\n", '\non:\n  "push":\n'],
+    ["\non:\n", "\non:\n  ? push\n  : { branches: [staging] }\n"],
+    ["\n  workflow_dispatch:\n", "\n  push :\n  workflow_dispatch:\n"],
+    ["\non:\n", "\n'on': [push]\non:\n"],
+    ["\non:\n", "\non: { push: { branches: [staging] } }\nantigo:\n"],
+  ]) {
+    const mutante = yml.replace(de, () => para);
+    assert.notEqual(mutante, yml, para);
+    assert.notDeepEqual(chavesDoWorkflow(mutante), CHAVES_DO_WORKFLOW, para);
+  }
+  // Sem push, quem prova uma mudança no gate é a PR: cada arquivo dele tem de estar em RODADA_COMPLETA. A exceção aceita é a
+  // da tabela ESTADO_POSTGRES só com entradas novas ou alteradas: rodam as suítes delas (teste de suitesComEstadoMudado).
   for (const arquivo of [
     ".github/workflows/postgres.yml",
     "scripts/regressao-v1-postgres.cjs",

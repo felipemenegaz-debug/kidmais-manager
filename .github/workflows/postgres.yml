@@ -24,7 +24,8 @@ on:
     # Toda segunda às 06:00 UTC (03:00 em Brasília); era todo dia até 30/12/2026 (custo: docs/CI_POSTGRES.md, seção 15).
     # O GitHub só agenda pelo arquivo da branch padrão: vale o cron que estiver em main. O job testa staging (checkout abaixo).
     - cron: '0 6 * * 1'
-  # Sem push: a PR que muda o gate (workflow, executor, seletor, receita, lista de falhas) já se prova nela mesma.
+  # Sem push: a PR que muda o gate (workflow, executor, seletor, receita, lista de falhas) já faz a rodada completa. A única
+  # exceção é só acrescentar ou alterar entradas de ESTADO_POSTGRES: rodam as suítes dessas entradas (docs/CI_POSTGRES.md, 14.2).
   pull_request:
     branches: [staging, main, production]
   workflow_dispatch:
