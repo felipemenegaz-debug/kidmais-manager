@@ -5,16 +5,16 @@
 //   node scripts/ci-verde.cjs --pr <número>          antes do merge: a PR foi testada sobre a ponta atual da base
 //
 // Sai 0 só com prova; dúvida, resposta incompleta ou erro sai 1. A prova vem das execuções do ci.yml no GitHub:
-//   1. push em staging: a última execução deste SHA terminou com sucesso;
-//   2. merge de PR (production não tem CI de push): a última execução da ponta da PR terminou com sucesso e o merge que ela
-//      testou tem os mesmos arquivos deste commit. O SHA testado vem no título da execução (`run-name` do ci.yml), e só vale
-//      se o ci.yml da ponta já escreve esse título. Se a base andou depois do CI, os arquivos diferem e o portão recusa.
+//   1. push em staging: se houve execução para este SHA, só a última decide;
+//   2. sem execução de push (production não tem): a última execução da ponta da PR terminou com sucesso e o merge que ela testou
+//      tem os mesmos arquivos deste commit. O SHA testado vem de um passo do próprio job `ci` ("SHA testado: ..."), que o título
+//      da PR não alcança. Se a base andou depois do CI, os arquivos diferem e o portão recusa.
 const { execFileSync } = require("node:child_process");
 
 const REPOSITORIO = "felipemenegaz-debug/kidmais-manager";
 const WORKFLOW = ".github/workflows/ci.yml";
 const SHA = /^[0-9a-f]{40}$/;
-const TITULO = "\nrun-name: ${{ github.sha }} ";
+const PASSO = /^SHA testado: ([0-9a-f]{40})$/;
 
 function criarApi(token, buscar = fetch) {
   return async (caminho) => {
@@ -34,47 +34,43 @@ async function lerCommit(api, sha) {
   return { arvore: commit.tree.sha, pais: commit.parents.map((pai) => pai.sha) };
 }
 
-/** A execução mais recente do CI para o SHA e o evento, só se ela e o job `ci` terminaram com sucesso. Campo faltando = erro. */
-async function ultimaVerde(api, sha, evento) {
+/**
+ * A execução mais recente do CI para o SHA e o evento: undefined se não houve nenhuma, null se ela ou o job `ci` não terminou
+ * com sucesso. Execução sem identificação completa, ou de outro repositório, é erro: não dá para saber se era a mais recente.
+ */
+async function ultimaExecucao(api, sha, evento) {
   const filtro = evento === "push" ? "&branch=staging" : "";
   const { workflow_runs: lista, total_count: total } = await api(`actions/workflows/ci.yml/runs?head_sha=${sha}&event=${evento}${filtro}&per_page=100`);
   if (!Array.isArray(lista) || total !== lista.length) throw new Error("lista de execuções incompleta");
   for (const run of lista) {
     if (run.head_sha !== sha || run.event !== evento || run.path !== WORKFLOW || !Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_number)
-      || typeof run.head_repository?.full_name !== "string" || (evento === "push" && run.head_branch !== "staging")) throw new Error("execução do CI sem identificação completa");
+      || run.head_repository?.full_name !== REPOSITORIO || (evento === "push" && run.head_branch !== "staging")) throw new Error("execução do CI sem identificação completa");
   }
-  const [ultima] = lista.filter((run) => run.head_repository.full_name === REPOSITORIO).sort((a, b) => b.run_number - a.run_number);
-  if (!ultima || ultima.status !== "completed" || ultima.conclusion !== "success") return null;
-  const { jobs } = await api(`actions/runs/${ultima.id}/jobs?filter=latest&per_page=100`);
+  const [run] = lista.sort((a, b) => b.run_number - a.run_number);
+  if (!run) return undefined;
+  if (run.status !== "completed" || run.conclusion !== "success") return null;
+  const { jobs } = await api(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
   const doCi = Array.isArray(jobs) ? jobs.filter((job) => job.name === "ci") : [];
-  return doCi.length === 1 && doCi[0].conclusion === "success" ? ultima : null;
-}
-
-/** O ci.yml deste commit põe o SHA testado no título? Sem isso, o título é texto livre da PR. */
-async function tituloConfiavel(api, sha) {
-  const arquivo = await api(`contents/${WORKFLOW}?ref=${sha}`);
-  if (arquivo.encoding !== "base64" || typeof arquivo.content !== "string") throw new Error("ci.yml não conferido no GitHub");
-  return Buffer.from(arquivo.content, "base64").toString("utf8").replace(/\r\n/g, "\n").includes(TITULO);
+  return doCi.length === 1 && doCi[0].conclusion === "success" ? { run, passos: doCi[0].steps } : null;
 }
 
 /** Última execução verde da ponta da PR e o merge que ela testou, ou null. */
 async function mergeTestado(api, ponta) {
-  const run = await ultimaVerde(api, ponta, "pull_request");
-  if (!run || !(await tituloConfiavel(api, ponta))) return null;
-  const testado = /^([0-9a-f]{40}) /.exec(run.display_title ?? "")?.[1];
-  if (!testado) return null;
-  const merge = await lerCommit(api, testado);
-  return merge.pais.length === 2 && merge.pais[1] === ponta ? { run, merge } : null;
+  const ultima = await ultimaExecucao(api, ponta, "pull_request");
+  const provas = Array.isArray(ultima?.passos) ? ultima.passos.filter((passo) => PASSO.test(passo.name) && passo.conclusion === "success") : [];
+  if (provas.length !== 1) return null;
+  const merge = await lerCommit(api, PASSO.exec(provas[0].name)[1]);
+  return merge.pais.length === 2 && merge.pais[1] === ponta ? { run: ultima.run, merge } : null;
 }
 
 /** Devolve a execução que aprovou o conteúdo do commit, ou null. */
 async function execucaoVerde(api, sha) {
   const commit = await lerCommit(api, sha);
-  const push = await ultimaVerde(api, sha, "push");
-  if (push) return push;
+  const push = await ultimaExecucao(api, sha, "push");
+  if (push !== undefined) return push?.run ?? null;
   if (commit.pais.length !== 2) return null;
   const prova = await mergeTestado(api, commit.pais[1]);
-  return prova?.merge.arvore === commit.arvore && (await tituloConfiavel(api, sha)) ? prova.run : null;
+  return prova?.merge.arvore === commit.arvore ? prova.run : null;
 }
 
 /** Devolve a execução que aprovou a PR sobre a ponta atual da base, ou null. */
@@ -94,7 +90,7 @@ function tokenLocal(env = process.env) {
 
 async function principal(argumentos, { env = process.env, api, registrar = console.log } = {}) {
   const [modo, alvo] = argumentos;
-  const conferir = { "--sha": execucaoVerde, "--pr": prVerde }[modo];
+  const conferir = modo === "--sha" ? execucaoVerde : modo === "--pr" ? prVerde : null;
   if (argumentos.length !== 2 || !conferir) {
     registrar("Uso: node scripts/ci-verde.cjs --sha <sha completo> | --pr <número>");
     return 1;

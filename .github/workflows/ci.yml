@@ -1,6 +1,4 @@
 name: CI
-# O título começa pelo SHA que a execução testou (na PR, o merge com a base). scripts/ci-verde.cjs lê daqui: não mudar o começo.
-run-name: ${{ github.sha }} ${{ github.event.pull_request.title || github.ref_name }}
 
 on:
   pull_request:
@@ -27,6 +25,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      # O nome do passo registra o commit testado (na PR, o merge dela com a base). scripts/ci-verde.cjs lê daqui: não mudar.
+      - name: "SHA testado: ${{ github.sha }}"
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Node do projeto e cache npm
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
