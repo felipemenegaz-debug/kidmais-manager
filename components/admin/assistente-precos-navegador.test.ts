@@ -17,7 +17,7 @@ test('assistente: no horário livre são 5 passos, sem salto (3 → 4 → 5); ho
 });
 
 test('confirmação de preços: pacote sem mínimo/máximo explica o motivo e bloqueia o botão (nada vai ao servidor)', () => {
-  const precos = carregarComponente('components/admin/PrecosPorQuantidade.tsx', {
+  const precos = carregarComponente('components/admin/PrecosPorQuantidade.tsx', { './PreencherPrecos': { PreencherPrecos: () => null },
     '@/lib/comercial/modelo-preco': modeloPreco, './precos-quantidade.module.css': cssFalso, './workspace.module.css': cssFalso,
   }).modulo;
   const nova = () => carregarComponente('components/admin/ConfirmarPrecosPacote.tsx', {
