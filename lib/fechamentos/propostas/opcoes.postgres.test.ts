@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import {
@@ -324,6 +324,14 @@ test("publicação: repetir a chave devolve a mesma; preço mudado depois da pr�
     assert.match(soB.message!, /^Opção B, Completa: as condições mudaram desde a prévia/);
     assert.deepEqual([soB.details!.opcao, soB.details!.opcoes], [1, [1]]);
     await a.query("ROLLBACK TO SAVEPOINT so_b");
+    // Só um item do cardápio da B é trocado por outro, com o mesmo preço e as mesmas escolhas: a Gestão confere de novo.
+    await a.query("SAVEPOINT cardapio");
+    const trocado = (await a.query<{ categoria_id: string }>(`UPDATE buffet_itens SET ativo = false WHERE empresa_id = $1::uuid AND nome = 'Coxinha' RETURNING categoria_id::text AS categoria_id`, [f.c.empresa])).rows[0];
+    await id(a, `INSERT INTO buffet_itens (empresa_id, categoria_id, codigo, nome) VALUES ($1::uuid, $2::uuid, $3, 'Kibe') RETURNING id`, [f.c.empresa, trocado.categoria_id, cod().toUpperCase()]);
+    const cardapio = await recusa(() => admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo, assinaturaCondicoes: nova.assinaturaCondicoes }, ctx()), "CONDICOES_MUDARAM");
+    assert.match(cardapio.message!, /^Opção B, Completa: as condições mudaram/); assert.deepEqual(cardapio.details!.opcoes, [1]);
+    assert.ok((await linhas(r.propostaId)).every((l) => !l.publicada));
+    await a.query("ROLLBACK TO SAVEPOINT cardapio");
     // Opção acrescentada ou retirada depois da prévia: a recusa aponta a posição.
     const tres = conjunto(f, { opcoes: [essencial(f), completa(f), essencial(f, { nome: "Leve" })] });
     const comC = await recusa(() => admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo, ...tres, assinaturaCondicoes: nova.assinaturaCondicoes }, ctx()), "CONDICOES_MUDARAM");
@@ -335,6 +343,11 @@ test("publicação: repetir a chave devolve a mesma; preço mudado depois da pr�
     const de_novo = await admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, certo, ctx());
     assert.deepEqual([de_novo.versaoId, de_novo.repetida, de_novo.token], [p.versaoId, true, null]);
     await recusa(() => admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...certo, recomendada: 0 }, ctx()), "CHAVE_PUBLICACAO_REUTILIZADA");
+    // A chave interna da opção secundária não é alcançada por nenhuma chave que a tela possa mandar.
+    const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+    const chaves = (await a.query<{ versao: string; chave: string }>(`SELECT id::text AS versao, chave_publicacao AS chave FROM proposta_fechamento_versoes WHERE proposta_id = $1::uuid`, [r.propostaId])).rows;
+    assert.deepEqual(chaves.find((l) => l.versao !== p.versaoId)!.chave, sha(`${sha(certo.chavePublicacao)}|opcao|1`));
+    await assert.rejects(admin().publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...certo, chavePublicacao: `${sha(certo.chavePublicacao)}|opcao|1` }, ctx()));
     assert.equal(await versoes(r.propostaId), 2);
     await conferirAdiados();
   });
@@ -354,6 +367,17 @@ test("o término segue o pacote de cada opção (horário livre) e o salão é u
     const v = await previa(f, conjunto(f, { configuracaoId: livre, inicio: "09:00", ajusteMinutos: 540 }));
     assert.equal(v.horario.situacao, "LIVRE", v.horario.mensagem ?? "");
     assert.deepEqual(v.opcoes!.map((o) => [o.conteudo.inicio, o.conteudo.fim]), [["09:00", "12:00"], ["09:00", "14:00"]]);
+    // Depois do meio-dia (14:00 = 840 minutos desde 00:00): prévia, publicação, link e conclusão.
+    await a.query("SAVEPOINT depois_do_meio_dia");
+    const daTarde = conjunto(f, { configuracaoId: livre, inicio: "14:00", ajusteMinutos: 840 });
+    const p14 = await emitida(f, daTarde);
+    const aberta14 = await abrir(f, p14.token);
+    assert.deepEqual(aberta14.opcoes!.map((o) => o.fim), ["17:00", "19:00"]);
+    await concluir(f, conclusao(p14.token, aberta14.opcoes![0]));
+    assert.deepEqual((await fechamentos(p14.propostaId)).map((x) => x.pacote), [f.pacote2]);
+    // Ajuste que não é o do início escolhido continua recusado pela agenda.
+    await recusa(() => preparar(f, { ...daTarde, ajusteMinutos: 870 }), "HORARIO_NAO_DISPONIVEL");
+    await a.query("ROLLBACK TO SAVEPOINT depois_do_meio_dia");
     await a.query(`UPDATE pacotes SET duracao_minutos = 900 WHERE id = $1::uuid`, [f.c.pacote]);
     // Às 11:00 só a de 3 horas termina no mesmo dia: o horário é um só, então o aviso diz qual opção não cabe.
     const tarde = await previa(f, conjunto(f, { configuracaoId: livre, inicio: "11:00", ajusteMinutos: 660 }));
@@ -374,7 +398,11 @@ test("o término segue o pacote de cada opção (horário livre) e o salão é u
     const e = await recusa(() => previa(f, conjunto(f, { salaoId: azul })), "SALAO_NAO_SERVE");
     assert.match(e.message!, /^Opção B, Completa: /);
     await a.query(`INSERT INTO pacote_saloes (pacote_id, salao_id) VALUES ($1::uuid, $2::uuid)`, [f.pacote2, azul]);
-    await recusa(() => previa(f, conjunto(f)), "SEM_SALAO_COMUM");
+    const semSalao = await recusa(() => previa(f, conjunto(f)), "SEM_SALAO_COMUM");
+    assert.match(semSalao.message!, /^Opção B, Completa: /); assert.equal(semSalao.details!.opcao, 1);
+    // Com três, a apontada é a que eliminou o último salão comum, não a segunda.
+    const naTerceira = await recusa(() => previa(f, conjunto(f, { opcoes: [essencial(f), essencial(f, { nome: "Leve" }), completa(f)] })), "SEM_SALAO_COMUM");
+    assert.match(naTerceira.message!, /^Opção C, Completa: /); assert.equal(naTerceira.details!.opcao, 2);
   });
 });
 

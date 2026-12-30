@@ -132,7 +132,9 @@ const opcaoSchema = z.object({
 }).strict();
 const camposDoConjunto = {
   nomeReferencia: camposDaProposta.nomeReferencia, unidadeId: camposDaProposta.unidadeId, data: camposDaProposta.data,
-  configuracaoId: camposDaProposta.configuracaoId, inicio: camposDaProposta.inicio, ajusteMinutos: camposDaProposta.ajusteMinutos,
+  configuracaoId: camposDaProposta.configuracaoId, inicio: camposDaProposta.inicio,
+  // Horário livre: minutos desde 00:00 (14:00 = 840), até o último do dia. O término só sai de um início e ajuste da própria agenda.
+  ajusteMinutos: z.number().int().min(-720).max(1439),
   convidados: camposDaProposta.convidados, minimoFaturavel: camposDaProposta.minimoFaturavel, formaPagamento: camposDaProposta.formaPagamento,
   condicaoPix: camposDaProposta.condicaoPix, salaoId: camposDaProposta.salaoId, validaAte: camposDaProposta.validaAte,
   motivoInterno: camposDaProposta.motivoInterno,
