@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import { carregarComBanco, pedido, porSavepoint } from "../../marketing/harness-postgres.ts";
-import { carregar, catalogoNativo, cenario, cod, dia, executor, id, poolNaTransacao } from "../../../scripts/integracao-importados-test-support.ts";
+import { carregar, catalogoNativo, catalogoNoTurno, cenario, cod, dia, executor, id, poolNaTransacao } from "../../../scripts/integracao-importados-test-support.ts";
 
 /**
  * Fechamento negociado por link, Etapa 2 (serviço do PAINEL) no PostgreSQL DESCARTÁVEL (postgres-descartavel), modelo 151.
@@ -933,6 +933,54 @@ async function esperarTrava(pid: number) {
   }
   assert.fail("a segunda conexão não esperou a trava");
 }
+
+test("horário livre: início às 15:00 (ajuste 900, minutos desde 00:00) passa pelas rotas de prévia, criação e publicação; ajuste que não é o do início é recusado", { skip: !opt(), timeout: 300_000 }, async () => {
+  const chaveAntes = process.env.FECHAMENTO_NEGOCIADO_ENABLED;
+  process.env.FECHAMENTO_NEGOCIADO_ENABLED = "true";
+  try {
+    await emTx(async () => {
+      const f = await montar();
+      const livre = await id(a, `INSERT INTO configuracao_agenda (codigo, nome, horario_inicio_padrao, horario_fim_padrao, tolerancia_inicio_minutos, passo_inicio_minutos,
+          ordem_exibicao, empresa_id, capacidade, horario_livre) VALUES ($1, 'Horário livre', '00:00', '23:59', 0, 30, 1, $2::uuid, 1, true) RETURNING id`, [cod(), f.c.empresa]);
+      await a.query(`INSERT INTO agenda_escopo_config (empresa_id, modo, capacidade_tipo, limite_festas_dia, intervalo_minimo_minutos, configurado_por)
+        VALUES ($1::uuid, 'LIVRE', 'POR_HORARIO', NULL, 0, $2::uuid)`, [f.c.empresa, f.c.usuario]);
+      await catalogoNoTurno(a, f.c, livre);
+      const agora = new Date().toISOString();
+      const sessao = { usuario_id: f.gestao.usuarioId, papel: "ADMINISTRATIVO", autenticado_em: agora, consultado_em: agora };
+      const cache = new Map();
+      const extras = {
+        "http/admin-crm-api": { exigirApiAdminCrmDisponivel: async () => sessao, tokenAdmin: () => "token-sintetico" },
+        "db/postgres": { db: () => executor(a), withTransaction: porSavepoint(a), withTransacaoLeitura: porSavepoint(a) },
+        "autenticacao/service": { consultarSessao: async () => sessao },
+      };
+      const rota = (arquivo: string) => carregarComBanco(`${RAIZ}/${arquivo}`, a, () => sessao, extras, cache) as unknown as Rota;
+      const enviar = async (arquivo: string, caminho: string, corpo: unknown, pid?: string) => {
+        const url = `http://127.0.0.1:3000/api/admin/propostas-fechamento${caminho}?empresaId=${f.c.empresa}`;
+        const r = await rota(arquivo).POST!(pedido(url, corpo), pid ? { params: Promise.resolve({ id: pid }) } : undefined);
+        return { status: r.status, corpo: await r.json() as { codigo?: string; data?: Record<string, unknown> } };
+      };
+      const as15 = entrada(f, { configuracaoId: livre, inicio: "15:00", fim: "19:00", ajusteMinutos: 900 });
+
+      const previa = await enviar("previa/route.ts", "/previa", as15);
+      assert.equal(previa.status, 200, JSON.stringify(previa.corpo));
+      assert.equal((previa.corpo.data?.horario as { situacao: string }).situacao, "LIVRE");
+      const criada = await enviar("route.ts", "", as15);
+      assert.equal(criada.status, 201, JSON.stringify(criada.corpo));
+      const pid = String(criada.corpo.data?.propostaId);
+      const publicada = await enviar("[id]/publicar/route.ts", `/${pid}/publicar`, { ...as15, chavePublicacao: `pub-${randomUUID()}`,
+        estadoEsperado: criada.corpo.data?.estado, assinaturaCondicoes: previa.corpo.data?.assinaturaCondicoes }, pid);
+      assert.ok(publicada.status < 300, JSON.stringify(publicada.corpo));
+      const c = (await a.query<{ c: Record<string, unknown> }>(`SELECT conteudo AS c FROM proposta_fechamento_versoes WHERE proposta_id = $1::uuid AND publicada`, [pid])).rows[0].c;
+      assert.deepEqual({ i: c.inicio, f: c.fim, a: c.ajusteMinutos }, { i: "15:00", f: "19:00", a: 900 });
+
+      // O teto do esquema é só o do dia: o ajuste que não corresponde ao início continua recusado pela agenda.
+      const trocado = await enviar("route.ts", "", { ...as15, ajusteMinutos: 930 });
+      assert.deepEqual({ status: trocado.status, codigo: trocado.corpo.codigo }, { status: 409, codigo: "HORARIO_NAO_DISPONIVEL" });
+    });
+  } finally {
+    if (chaveAntes === undefined) delete process.env.FECHAMENTO_NEGOCIADO_ENABLED; else process.env.FECHAMENTO_NEGOCIADO_ENABLED = chaveAntes;
+  }
+});
 
 test("concorrência em duas conexões: a segunda publicação espera a trava e recebe 409 (chave nova) ou a mesma versão (mesma chave)", { skip: !opt(), timeout: 600_000 }, async () => {
   await comBancoExclusivo(async (x, y) => {
