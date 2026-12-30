@@ -251,6 +251,7 @@ test("aviso da decisão: diz como a lista ficou, parcela por parcela, mesmo no p
   assert.equal(avisoDaDecisao(voltar, linhaM, pausada), `Ainda há uma pausa para ${l.familia}. Veja em Não lembrar agora.`);
   assert.equal(avisoDaDecisao(voltar, linhaM, vazia), sumiu);
   assert.equal(avisoDaDecisao(voltar, linhaF, livre), `${l.familia} voltou para a lista.`);
+  assert.equal(avisoDaDecisao(voltar, linhaF, pausada), `${l.familia} voltou para a lista, mas ainda há mensagem pausada. Veja em Não lembrar agora.`);
   assert.equal(avisoDaDecisao(voltar, linhaF, todas), `Ainda há uma pausa para ${l.familia}. Veja em Não lembrar agora.`);
   const outroMotivo = tela([], false, { familias: [familia(1, { bloqueio: "PEDIU_PARA_PARAR" }), familia(2)] });
   for (const linha of [linhaM, linhaF]) assert.equal(avisoDaDecisao(voltar, linha, outroMotivo), `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`);

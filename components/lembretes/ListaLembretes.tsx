@@ -109,7 +109,8 @@ export default function ListaLembretes() {
       // Releitura que falhou não apaga a lista: fica na tela, com o aviso e sem poder copiar até ler de novo.
       if (!vivo || daVersao !== versao.current) return;
       // Perdeu o acesso aos valores: a janela aberta também mostra família e valor, e sai junto com a lista.
-      if (!r.dados && !r.podeTentar) setDialogo(null);
+      // O aviso e o texto aberto também: se o acesso voltar, não reaparecem como se fossem de agora.
+      if (!r.dados && !r.podeTentar) { setDialogo(null); setAviso(null); setAberta(null); }
       setLido((antes) => (r.podeTentar && antes?.dados ? { ...r, dados: antes.dados, erro: 'Não foi possível atualizar. A lista pode estar desatualizada.' } : r));
     };
     const voltou = () => { if (document.visibilityState === 'visible' && Date.now() - lidoEm > RELER_AO_VOLTAR_MS) void atualizar(); };

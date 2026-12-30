@@ -71,7 +71,9 @@ export function avisoDaDecisao(pedido: PedidoLembrete, l: LembreteDaTela, depois
       return n ? `${plural(n, "mensagem pausada", "mensagens pausadas")} para ${quem}.`
         : livre ? `Nada foi pausado, porque alguém já desfez essa pausa. ${quem} continua em Para lembrar.` : `A lista mudou. Veja ${quem} em Não lembrar agora.`;
     }
-    return livre ? `${quem} voltou para a lista.` : presas.some((x) => ehPausa(x.motivo)) ? `Ainda há uma pausa para ${quem}. Veja em Não lembrar agora.`
+    const pausada = presas.some((x) => ehPausa(x.motivo));
+    if (livre) return pausada ? `${quem} voltou para a lista, mas ainda há mensagem pausada. Veja em Não lembrar agora.` : `${quem} voltou para a lista.`;
+    return pausada ? `Ainda há uma pausa para ${quem}. Veja em Não lembrar agora.`
       : `A pausa de ${quem} acabou, mas ainda há outro motivo para não lembrar.`;
   }
   // Uma mensagem: cada parcela (ou a festa) que ela juntava precisa estar na mesma situação; o grupo pode ter mudado.
