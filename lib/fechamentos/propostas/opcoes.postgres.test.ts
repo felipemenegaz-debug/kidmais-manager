@@ -375,6 +375,14 @@ test("o término segue o pacote de cada opção (horário livre) e o salão é u
     assert.deepEqual(aberta14.opcoes!.map((o) => o.fim), ["17:00", "19:00"]);
     await concluir(f, conclusao(p14.token, aberta14.opcoes![0]));
     assert.deepEqual((await fechamentos(p14.propostaId)).map((x) => x.pacote), [f.pacote2]);
+    // Revisão depois da escolha, só do preço, com o mesmo horário.
+    const soPreco = { ...comum(f), configuracaoId: livre, inicio: "14:00", ajusteMinutos: 840, fim: "17:00", pacote: f.segundo, adicionais: [], cobranca: { modo: "VALOR_FECHADO", valorCentavos: 210_000 } };
+    const assinatura14 = (await pos().previaRevisaoConcluidaNoTenant(executor(a), T(f.gestao), p14.propostaId, soPreco)).assinaturaCondicoes;
+    const rev14 = await pos().revisarPropostaConcluida(executor(a), T(f.gestao), p14.propostaId, { ...soPreco, estadoEsperado: (await detalhe(f, p14.propostaId)).estado,
+      chavePublicacao: `pub-${randomUUID()}`, assinaturaCondicoes: assinatura14 }, ctx());
+    assert.deepEqual(await fechamentos(p14.propostaId), [{ versao: rev14.versaoId, pacote: f.pacote2, valor: "2100.00" }]);
+    const vigente14 = (await detalhe(f, p14.propostaId)).vigente!.conteudo;
+    assert.deepEqual([vigente14.inicio, vigente14.fim, vigente14.ajusteMinutos], ["14:00", "17:00", 840]);
     // Ajuste que não é o do início escolhido continua recusado pela agenda.
     await recusa(() => preparar(f, { ...daTarde, ajusteMinutos: 870 }), "HORARIO_NAO_DISPONIVEL");
     await a.query("ROLLBACK TO SAVEPOINT depois_do_meio_dia");
