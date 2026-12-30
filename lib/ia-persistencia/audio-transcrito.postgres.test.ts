@@ -459,6 +459,9 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
     await q(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,direcao,texto,estado,versao_conversa,criada_em,fonte)
       SELECT id,empresa_id,ambiente,'SAIDA',$2,'ENTREGUE',versao,clock_timestamp(),jsonb_build_object('tipo','APP_WHATSAPP','id',$3::text) FROM whatsapp_atendimento_conversas WHERE id=$1`,
     [(await conversa(A.id, d6)).id, `${AVISO_TRANSCRICAO}\n\nMensagem da equipe pelo app`, cod("wamid-eco-")]);
+    // F3 do Essencial: o eco deixa o Wall-e quieto; "Devolver ao Wall-e" encerra o silêncio e a nota segue o caminho normal.
+    await q(`INSERT INTO whatsapp_atendimento_auditoria(empresa_id,ambiente,usuario_id,acao,conversa_id)
+      SELECT $1,'staging',(SELECT usuario_id FROM memberships WHERE empresa_id = $1 LIMIT 1),'retomar',$2`, [A.id, (await conversa(A.id, d6)).id]);
     await audio(atA, d6, "midia-d6");
     await rodar(atA);
     assert.deepEqual(enviadosPara(d6), [RESPOSTA, COM_AVISO], "r2/2: o eco com o mesmo começo não quita o aviso; a primeira nota leva");
