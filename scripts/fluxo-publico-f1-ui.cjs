@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+// HISTÓRICO: prova a agenda anterior a 28/12/2026 (período antes do pacote). A tela atual é provada por scripts/agenda-cliente-ui.cjs.
 // Prova local sem banco: iniciar Next em 127.0.0.1:3186 com as fontes simuladas do projeto.
 const assert = require("node:assert/strict");
 const path = require("node:path");

@@ -51,7 +51,7 @@ const membrosPorExtenso = (membros: readonly string[]) => membros.join(" + ");
 /**
  * E2b (D-R5/D-E2b-3): faixa do combinado — "Os dois salões juntos · até N pessoas · a partir de R$ X". Com mais de dois
  * membros, "Os salões X + Y + Z juntos". Preço do pacote (nunca A+B); sem preço legível, "valores na escolha do pacote"
- * (nunca R$ 0). Sem "+R$" em nenhum caso. null no salão simples.
+ * (nunca R$ 0); com o pacote já escolhido na agenda o servidor não manda o campo e a faixa fica sem valor. Sem "+R$" em nenhum caso. null no salão simples.
  */
 export function faixaCombinado(s: Pick<SalaoPublico, "combinado" | "numeros" | "precoAPartirDe">) {
   if (!s.combinado) return null;
@@ -59,7 +59,7 @@ export function faixaCombinado(s: Pick<SalaoPublico, "combinado" | "numeros" | "
   const partes = [membros.length === 2 ? "Os dois salões juntos" : `Os salões ${membrosPorExtenso(membros)} juntos`];
   if (s.numeros.capacidade != null) partes.push(`até ${s.numeros.capacidade} pessoas`);
   const preco = precoLegivel(s.precoAPartirDe);
-  partes.push(preco ? `a partir de ${preco}` : "valores na escolha do pacote");
+  if (s.precoAPartirDe !== undefined) partes.push(preco ? `a partir de ${preco}` : "valores na escolha do pacote");
   return partes.join(" · ");
 }
 

@@ -100,6 +100,6 @@ test("Agenda: cada dia lista as partes do selo, o Pix à vista e o total", async
   assert.deepEqual(em(dia, { percentual: 10, somaDia: true }), ["Dia da semana 15%", "Promoção 5%", "Pix à vista 10%", "Total até 30%"]);
   assert.equal(em(dia, { percentual: 10, somaDia: false }).at(-1), "Total até 28%");
   assert.deepEqual(em(dia, { percentual: 0, somaDia: false }), ["Dia da semana 15%", "Promoção 5%", "Total até 20%"]);
-  assert.deepEqual(em(null, { percentual: 10, somaDia: true }), ["Pix à vista 10%", "Total 10%"]);
+  assert.deepEqual(em(null, { percentual: 10, somaDia: true }), ["Pix à vista 10%", "Total até 10%"]);
   assert.deepEqual(em(null, null), []);
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida, useTrocaDeTela } from "@/components/fechamento/MarcaPublica";
 import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
@@ -12,14 +12,13 @@ import { fonteTexto, fonteTitulo } from "@/components/site/fonte";
 import { horarioLegadoDoCodigo } from "@/components/fechamento/periodos";
 import { ATALHOS_CONVIDADOS, erroConvidadosEmpresa, erroConvidadosFechamento } from "@/lib/fechamentos/convidados";
 import { CONTATO_KIDMAIS } from "@/components/fechamento/data";
-import { legendaMinimo, minimoDoDia, convidadosDaUrl, datasProximas, doMes, estadoDoDia, exemploDeAtendimento, resumoSemanal, fimDoMesSeguinte, linkContatoBuffet, textoCapacidade, whatsappComMensagem, type EstadoDia } from "./convidados-tela";
-import type {
-  DisponibilidadeDataPublica,
-  HorarioCandidatoPublico,
-  PeriodoDisponibilidadePublica,
-} from "@/lib/disponibilidade/services/models";
+import { convidadosDaUrl, datasProximas, diaVendavel, doMes, estadoDoDia, exemploDeAtendimento, fimDoMesSeguinte, linkContatoBuffet, minimoDoDia, resumoSemanal, whatsappComMensagem } from "./convidados-tela";
+import { buscaDaAgenda, diaComInicioPublico, escolhaDaUrl, horariosComPreco, juntarFatos, lotesDeHorarios, type InicioDoPacote } from "./pacotes-da-data";
+import PacotesDaData, { type OpcoesDaData } from "./PacotesDaData";
+import type { DisponibilidadeDataPublica } from "@/lib/disponibilidade/services/models";
+import type { FatosPacote } from "@/components/fechamento/pacotes-tela";
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
-import { avisoDescontoAgenda, descontoDoDia, promocoesNaLegenda } from "./desconto-tela";
+import { avisoDescontoAgenda, descontoDoDia, pixAvistaDoJson, promocoesNaLegenda, seloDoCliente, type PixAvista } from "./desconto-tela";
 import { promocoesPublicasDoJson, type PromocoesPublicas } from "@/lib/comercial/promocoes-pacote";
 import { agendarConsulta, esperaDaConsulta, mensagemDoServidor, mudaDeMes, type ChaveConsulta } from "./consulta-adiada";
 import styles from "./DisponibilidadePublica.module.css";
@@ -83,12 +82,40 @@ async function buscarDisponibilidadeMes(ano: number, mes: number, empresa: strin
   if (!resposta.ok) throw new AgendaPublicaIndisponivel(mensagemDoServidor(json?.codigo, json?.erro));
   const descontos = json?.comercial?.descontosEmpresa;
   return {
-    dias: (Array.isArray(json.data) ? json.data : []) as DisponibilidadeDataPublica[],
+    // D-AG-2: só os inícios a até 30 minutos do horário configurado; o calendário e os pacotes usam a mesma lista.
+    dias: ((Array.isArray(json.data) ? json.data : []) as DisponibilidadeDataPublica[]).map(diaComInicioPublico),
     // Desconto por dia da semana (23/11): as mesmas regras que a cotação cobra; sem o campo, nenhum selo.
     descontos: descontos && typeof descontos === "object" && !Array.isArray(descontos) ? (descontos as DescontosEmpresaPublicos) : null,
     // Promoções de pacote (154): somadas ao desconto do dia; sem o campo, nenhuma.
     promocoes: promocoesPublicasDoJson(json?.comercial?.promocoes),
+    // Pix à vista (29/12/2026): entra no selo, na faixa e nos cartões; sem o campo, só os descontos do pacote.
+    pix: pixAvistaDoJson(json?.comercial?.pixAvista),
   };
+}
+
+/**
+ * Pacotes da data com o preço em cada horário. No horário livre o fim depende da duração do pacote: a agenda é lida
+ * também em cada duração cadastrada, para não oferecer um início em que aquele pacote não cabe.
+ */
+async function buscarOpcoesDaData(dia: DisponibilidadeDataPublica, empresa: string | null, convidados: number, signal: AbortSignal): Promise<OpcoesDaData> {
+  const ler = async (caminho: string) => {
+    const r = await fetch(apiPublica(caminho, empresa), { cache: "no-store", signal });
+    if (!r.ok) throw new Error("Falha ao consultar os pacotes da data");
+    return r.json();
+  };
+  const fatos = juntarFatos(await Promise.all(lotesDeHorarios(horariosComPreco(dia)).map(async (ids) => {
+    const corpo = await ler(`/api/fechamentos/pacotes?convidados=${convidados}&data=${dia.data}&configuracoes=${ids.join(",")}`);
+    if (!Array.isArray(corpo?.pacotes)) throw new Error("Resposta de pacotes inválida");
+    return corpo.pacotes as (FatosPacote[string] & { codigo: string })[];
+  })));
+  const porDuracao: OpcoesDaData["porDuracao"] = {};
+  if (dia.periodos.some((p) => p.codigo === "HORARIO_LIVRE" && p.status === "DISPONIVEL")) {
+    const duracoes = [...new Set(Object.values(fatos).map((f) => f.duracaoMinutos).filter((d): d is number => d !== null))];
+    await Promise.all(duracoes.map(async (d) => {
+      porDuracao[d] = diaComInicioPublico((await ler(`/api/disponibilidade?data=${dia.data}&convidados=${convidados}&duracao=${d}`)).data);
+    }));
+  }
+  return { fatos, porDuracao };
 }
 
 class AgendaPublicaIndisponivel extends Error {
@@ -111,11 +138,15 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const [porData, setPorData] = useState<Record<string, DisponibilidadeDataPublica>>({});
   const [descontos, setDescontos] = useState<DescontosEmpresaPublicos | null>(null);
   const [promocoes, setPromocoes] = useState<PromocoesPublicas | null>(null);
+  const [pix, setPix] = useState<PixAvista | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [dataSelecionada, setDataSelecionada] = useState("");
-  const [periodoCodigo, setPeriodoCodigo] = useState("");
-  const [horarioSelecionado, setHorarioSelecionado] = useState<HorarioCandidatoPublico | null>(null);
+  // Pacote e início juntos (D-AG-1). É só o pedido: vale enquanto a data ainda o oferece (conferido em PacotesDaData).
+  const [escolha, setEscolha] = useState<{ pacote: string; inicio: string; configuracaoId?: string } | null>(null);
+  const [opcoes, setOpcoes] = useState<{ chave: string; dados: OpcoesDaData | null } | null>(null);
+  const [tentativaOpcoes, setTentativaOpcoes] = useState(0);
+  const painel = useRef<HTMLElement>(null);
   // S-C: convidados primeiro — o calendário só aparece depois do número (vale também para um salão: filtra os pacotes).
   const [convidados, setConvidados] = useState<number | null>(null);
   const [convidadosTexto, setConvidadosTexto] = useState("");
@@ -129,7 +160,17 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
     : linkContatoBuffet(marca.contato);
   useEffect(() => {
     const n = convidadosDaUrl(new URLSearchParams(window.location.search).get("convidados"));
-    if (n) void Promise.resolve().then(() => { setConvidados(n); setConvidadosTexto(String(n)); });
+    const volta = n ? escolhaDaUrl(window.location.search, hojeIso()) : null;
+    if (n) void Promise.resolve().then(() => {
+      setConvidados(n);
+      setConvidadosTexto(String(n));
+      if (!volta) return;
+      const [a, m] = volta.data.split("-").map(Number);
+      setAno(a);
+      setMes(m - 1);
+      setDataSelecionada(volta.data);
+      if (volta.pacote) setEscolha({ pacote: volta.pacote, inicio: volta.inicio });
+    });
   }, []);
 
   const diasMes = useMemo(() => {
@@ -147,10 +188,11 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
     ultimaConsulta.current = atual;
     return agendarConsulta((signal) => buscarDisponibilidadeMes(ano, mes, empresa, convidados, signal), {
       esperaMs,
-      aoResultado: ({ dias, descontos: regras, promocoes: promos }) => {
+      aoResultado: ({ dias, descontos: regras, promocoes: promos, pix: pixDaEmpresa }) => {
         setPorData(Object.fromEntries(dias.map((item) => [item.data, item])));
         setDescontos(regras);
         setPromocoes(promos);
+        setPix(pixDaEmpresa);
         setErro("");
       },
       aoErro: (falha) => {
@@ -172,18 +214,14 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
     if (quantidade === convidados) return;
     setCarregando(true);
     setErro("");
-    setPeriodoCodigo("");
-    setHorarioSelecionado(null);
     setConvidados(quantidade);
   }
 
   function alterarConvidados() {
     setConvidadosTexto(convidados ? String(convidados) : "");
+    // A data e o pacote continuam escolhidos: com o número novo, valem se ainda forem oferecidos.
     setConvidados(null);
     setPorData({});
-    setDataSelecionada("");
-    setPeriodoCodigo("");
-    setHorarioSelecionado(null);
   }
 
   function mudarMes(delta: number) {
@@ -193,75 +231,80 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
     setAno(proximo.getUTCFullYear());
     setMes(proximo.getUTCMonth());
     setDataSelecionada("");
-    setPeriodoCodigo("");
-    setHorarioSelecionado(null);
+    setEscolha(null);
   }
 
   function selecionarData(data: string) {
     if (data < hojeIso()) return;
     setDataSelecionada(data);
-    setPeriodoCodigo("");
-    setHorarioSelecionado(null);
+    // No celular os pacotes ficam abaixo do calendário: leva até eles.
+    if (window.matchMedia("(max-width: 860px)").matches) requestAnimationFrame(() =>
+      painel.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
+  }
+
+  function irParaData(data: string) {
+    const [a, m] = data.split("-").map(Number);
+    if (mudaDeMes({ ano, mes }, { ano: a, mes: m - 1 })) setCarregando(true);
+    setAno(a);
+    setMes(m - 1);
+    selecionarData(data);
+    // O botão tocado some com o painel antigo: o foco vai para o painel da data nova.
+    requestAnimationFrame(() => painel.current?.focus({ preventScroll: true }));
   }
 
   const dataInfo = dataSelecionada ? porData[dataSelecionada] : undefined;
-  const periodoSelecionado = dataInfo?.periodos.find((item) => item.codigo === periodoCodigo);
   // S-C: dia sem encaixe — datas próximas já carregadas e o contato do buffet.
-  const semEncaixe = Boolean(dataInfo && !dataInfo.periodos.some((p) => p.status === "DISPONIVEL"));
+  const semEncaixe = Boolean(dataInfo && !diaVendavel(dataInfo));
   const bloqueados = dataInfo?.periodos.filter(p => p.motivoComercial) ?? [];
-  const parcial = !semEncaixe && bloqueados.length > 0;
-  const nomesBloqueados = bloqueados.map(p => p.nome).join(", ");
-  const proximas = dataSelecionada ? datasProximas(porData, dataSelecionada, bloqueados.length ? dataSelecionada : hojeIso(), 3, parcial ? bloqueados.map(p => p.codigo) : undefined) : [];
-  const exemplo = (!parcial && resumoSemanal(Object.values(porData).filter(d => d.data >= hojeIso()), convidados)) || exemploDeAtendimento(porData[proximas[0]], convidados, parcial ? bloqueados.map(p => p.codigo) : undefined);
+  const proximas = semEncaixe ? datasProximas(porData, dataSelecionada, bloqueados.length ? dataSelecionada : hojeIso(), 3) : [];
+  const exemplo = semEncaixe && bloqueados.length
+    ? resumoSemanal(Object.values(porData).filter(d => d.data >= hojeIso()), convidados) || exemploDeAtendimento(porData[proximas[0]], convidados) : null;
   const minimoPublicado = Math.min(...Object.values(porData).map(d => d.minimoFaturavel ?? Infinity));
   const minimoSelecionado = minimoDoDia(dataInfo);
-  const legendaCobranca = legendaMinimo(doMes(porData, ano, mes).filter(d => d.data >= hojeIso()), convidados);
   const alternativasSemMinimo = minimoSelecionado ? datasProximas(porData, dataSelecionada, hojeIso(), 3, undefined, true) : [];
-  const algumSemSalao = doMes(porData, ano, mes).some((d) => estadoDoDia(d) === "SEM_SALAO");
-  const avisoDesconto = avisoDescontoAgenda(descontos, hojeIso(), promocoes);
-  const descontoSelecionado = dataSelecionada ? descontoDoDia(descontos, dataInfo, promocoes) : null;
-  const descontosDoMes = doMes(porData, ano, mes).filter((d) => d.data >= hojeIso()).map((d) => descontoDoDia(descontos, d, promocoes)).filter((d) => d !== null);
-  const seloLegenda = (descontosDoMes.find((d) => !d.ate) ?? descontosDoMes[0])?.selo ?? null;
+  const avisoDesconto = avisoDescontoAgenda(descontos, hojeIso(), promocoes, pix);
+  const seloDoDia = (d: DisponibilidadeDataPublica | undefined) => seloDoCliente(descontoDoDia(descontos, d, promocoes), Boolean(d) && diaVendavel(d), pix);
+  const descontosDoMes = doMes(porData, ano, mes).filter((d) => d.data >= hojeIso()).map(seloDoDia).filter((d) => d !== null);
+  const seloLegenda = (pix ? [...descontosDoMes].sort((a, b) => b.pontos - a.pontos)[0] : descontosDoMes.find((d) => !d.ate) ?? descontosDoMes[0])?.selo ?? null;
   const promocoesDoMes = promocoesNaLegenda(descontosDoMes);
-  const classeDoDia: Record<EstadoDia, string> = {
-    MINIMO: styles.dayMinimum,
-    NEUTRO: styles.dayNeutral,
-    DISPONIVEL: styles.dayAvailable,
-    PARCIAL: styles.dayPartial,
-    INDISPONIVEL: styles.dayUnavailable,
-    SEM_PACOTE: styles.dayNoPackage,
-    SEM_SALAO: styles.dayNoRoom,
-  };
 
-  function selecionarPeriodo(periodo: PeriodoDisponibilidadePublica) {
-    if (periodo.status !== "DISPONIVEL") return;
-    setPeriodoCodigo(periodo.codigo);
-    setHorarioSelecionado(null);
-  }
+  const chaveOpcoes = dataInfo && convidados && !semEncaixe ? [empresa, dataSelecionada, convidados, horariosComPreco(dataInfo).join(","), tentativaOpcoes].join("|") : null;
+  const consultarOpcoes = useEffectEvent((signal: AbortSignal) => buscarOpcoesDaData(dataInfo!, empresa, convidados!, signal));
+  useEffect(() => {
+    if (!chaveOpcoes) return;
+    const controller = new AbortController();
+    void consultarOpcoes(controller.signal)
+      .then((dados) => { if (!controller.signal.aborted) setOpcoes({ chave: chaveOpcoes, dados }); })
+      .catch(() => { if (!controller.signal.aborted) setOpcoes({ chave: chaveOpcoes, dados: null }); });
+    return () => controller.abort();
+  }, [chaveOpcoes]);
+  const opcoesAtuais = opcoes && opcoes.chave === chaveOpcoes ? opcoes : null;
 
-  async function continuar() {
-    if (!dataSelecionada || !periodoSelecionado || !horarioSelecionado) return;
-    if (!iniciarTroca()) return;
+  async function continuar(pacote: string, inicio: InicioDoPacote) {
+    if (!dataSelecionada || !convidados || !iniciarTroca()) return;
 
     const params = new URLSearchParams({
       origem: "DISPONIBILIDADE",
-      ...(convidados ? { convidados: String(convidados) } : {}),
+      convidados: String(convidados),
       data: dataSelecionada,
-      codigoPeriodo: periodoSelecionado.codigo,
-      configuracaoId: periodoSelecionado.configuracaoId,
-      inicio: horarioSelecionado.inicio,
-      fim: horarioSelecionado.fim,
-      ajuste: String(horarioSelecionado.ajusteMinutos),
+      codigoPeriodo: inicio.codigoPeriodo,
+      configuracaoId: inicio.configuracaoId,
+      inicio: inicio.inicio,
+      fim: inicio.fim,
+      ajuste: String(inicio.ajusteMinutos),
+      pacote,
     });
     // Legado almoco/noite só existe para TURNO_1/TURNO_2; os demais horários seguem só pelo configuracaoId.
-    const legado = horarioLegadoDoCodigo(periodoSelecionado.codigo);
+    const legado = horarioLegadoDoCodigo(inicio.codigoPeriodo);
     if (legado) params.set("periodo", legado);
+    // O botão voltar do navegador reabre a agenda com a mesma escolha.
+    window.history.replaceState(null, "", buscaDaAgenda({ convidados, data: dataSelecionada, pacote, inicio: inicio.inicio }));
 
-    // S-D: com a etapa publicada (flag, agenda por salão, 2 ou mais salões prontos), o cliente conhece os salões antes
-    // do pacote; sem ela (404 igual) ou em falha, segue direto para o fechamento, como depois da S-C.
+    // S-D: com a etapa publicada (flag, agenda por salão, 2 ou mais salões prontos que recebem o pacote), o cliente
+    // conhece os salões antes dos extras; sem ela (404 igual) ou em falha, segue direto para o orçamento.
     if (empresa && convidados) {
-      const consulta = new URLSearchParams({ data: dataSelecionada, configuracaoId: periodoSelecionado.configuracaoId,
-        inicio: horarioSelecionado.inicio, fim: horarioSelecionado.fim, convidados: String(convidados) });
+      const consulta = new URLSearchParams({ data: dataSelecionada, configuracaoId: inicio.configuracaoId,
+        inicio: inicio.inicio, fim: inicio.fim, convidados: String(convidados), pacote });
       const temSaloes = await fetch(apiPublica(`/api/publico/saloes?${consulta}`, empresa), { cache: "no-store" })
         .then((r) => r.ok).catch(() => false);
       if (temSaloes) {
@@ -287,11 +330,8 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
 
         <section className={styles.hero}>
           <p className={styles.eyebrow}>Planeje sua comemoração</p>
-          <h1>Escolha a melhor data e horário para sua festa.</h1>
-          <p>
-            Consulte a agenda {marca.da} em tempo real. Primeiro diga quantos convidados,
-            depois escolha a data, o período e o horário exato de início.
-          </p>
+          <h1>Escolha a data, o pacote e o horário da sua festa.</h1>
+          <p>Diga quantos convidados e escolha a data. Os pacotes aparecem com preço e horários.</p>
         </section>
 
         <section className={styles.guestCard} aria-labelledby="convidados-titulo">
@@ -362,8 +402,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                   setAno(hoje.getFullYear());
                   setMes(hoje.getMonth());
                   setDataSelecionada("");
-                  setPeriodoCodigo("");
-                  setHorarioSelecionado(null);
+                  setEscolha(null);
                 }} aria-label="Voltar ao mês atual">↻</button>
                 <button type="button" onClick={() => mudarMes(1)} aria-label="Próximo mês">→</button>
               </div>
@@ -375,22 +414,18 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                 <span className={styles.discountIcon} aria-hidden="true">%</span>
                 <div>
                   <strong>{avisoDesconto}</strong>
-                  <small>As datas com o selo de desconto têm desconto no valor do pacote. Adicionais são calculados à parte.</small>
+                  <small>{pix ? "O selo mostra o maior desconto no pacote em cada data, já com o Pix à vista." : "As datas com o selo de desconto têm desconto no valor do pacote."} Adicionais são calculados à parte.</small>
                 </div>
               </div>
             ) : null}
             <div className={styles.legend}>
               <span><i className={styles.legendAvailable} /> Disponível</span>
-              {seloLegenda ? <span><b aria-hidden="true" className={styles.discountChip}>{seloLegenda}</b> Desconto no pacote</span> : null}
+              <span><i className={styles.legendUnavailable} /> Indisponível</span>
+              {seloLegenda ? <span><b aria-hidden="true" className={styles.discountChip}>{seloLegenda}</b> {pix ? "Desconto no pacote, à vista no Pix" : "Desconto no pacote"}</span> : null}
               {promocoesDoMes.length ? <span><b aria-hidden="true" className={styles.promoLegend}>★</b> Com promoção: {promocoesDoMes.join(", ")}</span> : null}
-              {legendaCobranca && <span><b aria-hidden="true" className={styles.minimumSymbol}>≥</b> {legendaCobranca}</span>}
-              <span><i className={styles.legendPartial} /> Parcial</span>
-              <span><i className={styles.legendUnavailable} /> Sem horários</span>
-              {doMes(porData, ano, mes).some(d => estadoDoDia(d) === "SEM_PACOTE") && <span>◇ Sem pacote para {convidados} convidados</span>}
-              {algumSemSalao ? <span><i className={styles.legendNoRoom} /> Sem salão para {convidados}</span> : null}
             </div>
 
-            {erro ? <div className={styles.errorBox}>{erro}</div> : null}
+            {erro ? <div className={styles.errorBox} role="alert">{erro}</div> : null}
 
             <div className={styles.weekHeader}>
               {DIAS.map((dia) => <span key={dia}>{dia}</span>)}
@@ -405,28 +440,25 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                 const data = iso(ano, mes, dia);
                 const info = porData[data];
                 const passado = data < hojeIso();
-                const estado = estadoDoDia(info);
-                const classeStatus = classeDoDia[estado];
-                const desconto = passado ? null : descontoDoDia(descontos, info, promocoes);
-                const rotulo = !passado && estado === "MINIMO" ? `${formatarData(data)}, mínimo de ${minimoDoDia(info)} convidados` : undefined;
+                const livre = Boolean(info) && diaVendavel(info);
+                const desconto = passado ? null : seloDoDia(info);
+                const situacao = passado || !info ? "" : livre ? ", disponível" : estadoDoDia(info) === "SEM_SALAO" ? `, sem salão para ${convidados} convidados` : ", indisponível";
+                const textoDesconto = desconto ? `, ${desconto.titulo.toLowerCase()}${desconto.promocao ? `, promoção ${desconto.promocao.nome}` : ""}` : "";
 
                 return (
                   <button
                     key={data}
                     type="button"
-                    aria-label={desconto ? `${rotulo ?? formatarData(data)}, ${desconto.titulo.toLowerCase()}${desconto.promocao ? `, promoção ${desconto.promocao.nome}` : ""}` : rotulo}
+                    aria-label={`${formatarData(data)}${situacao}${textoDesconto}`}
+                    aria-pressed={dataSelecionada === data}
                     disabled={passado || carregando || !info}
                     onClick={() => selecionarData(data)}
-                    className={`${styles.day} ${classeStatus} ${passado ? styles.dayPast : ""} ${desconto ? styles.dayDiscount : ""} ${dataSelecionada === data ? styles.daySelected : ""}`}
+                    className={`${styles.day} ${!info || passado ? styles.dayNeutral : livre ? styles.dayAvailable : styles.dayUnavailable} ${passado ? styles.dayPast : ""} ${desconto ? styles.dayDiscount : ""} ${dataSelecionada === data ? styles.daySelected : ""}`}
                   >
                     <strong>{dia}</strong>
-                    {desconto ? <em className={styles.discountBadge} aria-hidden="true">{desconto.selo}</em> : null}
+                    {desconto ? <em className={`${styles.discountBadge} ${desconto.selo.length > 7 ? styles.discountBadgeLong : ""}`} aria-hidden="true">{desconto.selo}</em> : null}
                     {desconto?.promocao ? <i className={styles.promoStar} aria-hidden="true">★</i> : null}
-                    {!passado && info ? (
-                      <small aria-label={estado === "PARCIAL" ? "Disponibilidade parcial" : estado === "SEM_PACOTE" ? `Sem pacote para ${convidados} convidados` : estado === "SEM_SALAO" ? `Sem salão para ${convidados}` : undefined}>
-                        {estado === "MINIMO" ? "≥" : estado === "SEM_PACOTE" ? "◇" : estado === "SEM_SALAO" ? "↔" : estado === "INDISPONIVEL" ? "×" : estado === "PARCIAL" ? "◐" : "✓"}
-                      </small>
-                    ) : null}
+                    {!passado && info ? <small aria-hidden="true">{livre ? "✓" : "×"}</small> : null}
                   </button>
                 );
               })}
@@ -434,169 +466,80 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
           </div>
 
           <div className={styles.sideColumn}>
-          <aside className={styles.selectionPanel}>
+          <aside className={styles.selectionPanel} ref={painel} tabIndex={-1} aria-label="Pacotes e horários da data">
             {!dataSelecionada ? (
               <div className={styles.emptySelection}>
                 <span>2</span>
                 <h2>Escolha uma data</h2>
-                <p>Depois você verá os períodos disponíveis para esse dia.</p>
-                {avisoDesconto ? (
-                  <div className={styles.discountInfo}>
-                    <span className={styles.discountChip} aria-hidden="true">%</span>
-                    <div>
-                      <strong>{avisoDesconto}</strong>
-                      <small>O valor final aparece na escolha do pacote.</small>
-                    </div>
-                  </div>
-                ) : null}
+                <p>Os pacotes e os horários desse dia aparecem aqui, já com o preço.</p>
               </div>
             ) : (
               <>
                 <div className={styles.selectedDate}>
-                  <span>Data selecionada</span>
+                  <span>Sua data</span>
                   <strong>{formatarData(dataSelecionada)}</strong>
                 </div>
 
-                {descontoSelecionado ? (
-                  <div className={styles.discountInfo} role="status">
-                    <span className={styles.discountChip} aria-hidden="true">{descontoSelecionado.selo}</span>
-                    <div>
-                      <span>Desconto nesta data</span>
-                      <strong>{descontoSelecionado.titulo}</strong>
-                      {descontoSelecionado.origens.length > 1
-                        ? <ul className={styles.discountOrigins}>{descontoSelecionado.origens.map((o) => <li key={o}>{o}</li>)}</ul>
-                        : null}
-                      <small>{descontoSelecionado.origens.length === 1 ? `${descontoSelecionado.origens[0]}. ` : ""}O valor final aparece na escolha do pacote.</small>
-                    </div>
-                  </div>
-                ) : avisoDesconto && !semEncaixe ? (
-                  <div className={`${styles.discountInfo} ${styles.discountInfoNeutral}`}>
-                    <div>
-                      <span>Sem desconto nesta data</span>
-                      <small>{avisoDesconto}</small>
-                    </div>
-                  </div>
-                ) : null}
-
-                <section className={styles.selectionStep}>
-                  <div className={styles.stepHeading}>
-                    <span>3</span>
-                    <div>
-                      <strong>Escolha o período</strong>
-                      <small>Os períodos indisponíveis ficam bloqueados.</small>
-                    </div>
-                  </div>
-
-                  {minimoSelecionado !== null && <div className={styles.noFit} role="status">
-                    <strong>Nesta data, a cobrança começa em {minimoSelecionado} convidados.</strong>
-                    {alternativasSemMinimo.length ? <>
-                      <span>Datas próximas com período sem cobrança mínima para {convidados} convidados</span>
-                      <div className={styles.noFitDates}>{alternativasSemMinimo.map(data =>
-                        <button type="button" key={data} onClick={() => { const [a, m] = data.split("-").map(Number); setAno(a); setMes(m - 1); selecionarData(data); }}>{formatarData(data)}</button>
-                      )}</div>
-                    </> : <span>Nenhuma data próxima no intervalo consultado permite pagar apenas pelos {convidados} convidados.</span>}
-                  </div>}
-                  <div className={styles.periodGrid}>
-                    {(dataInfo?.periodos ?? []).map((periodo) => (
-                      <button
-                        type="button"
-                        key={periodo.codigo}
-                        disabled={periodo.status !== "DISPONIVEL"}
-                        onClick={() => selecionarPeriodo(periodo)}
-                        className={`${styles.periodCard} ${periodoCodigo === periodo.codigo ? styles.periodSelected : ""}`}
-                      >
-                        <span>{periodo.codigo === "TURNO_1" ? "☀" : "✦"}</span>
-                        <div>
-                          <strong>{periodo.nome}</strong>
-                          {/* 2d: horário livre — o cliente escolhe a hora de início (sem faixa fixa). */}
-                          <small>{periodo.codigo === "HORARIO_LIVRE" ? "Você escolhe a hora de início" : `${periodo.horarioInicioPadrao}–${periodo.horarioFimPadrao}`}</small>
-                          {periodo.avisoMinimoFaturavel && <small>{periodo.avisoMinimoFaturavel}</small>}
-                          <b>{(periodo.motivoComercial && exemplo) ?? periodo.motivoComercial ?? textoCapacidade(periodo.capacidade, convidados) ?? (periodo.status === "DISPONIVEL" ? "Disponível" : "Indisponível")}</b>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-
-                {semEncaixe || parcial ? (
+                {semEncaixe ? (
                   <div className={styles.noFit} role="status">
                     <strong>
-                      {parcial ? `Sem pacote para ${convidados} convidados em ${nomesBloqueados}. ${exemplo ?? "Os demais períodos disponíveis podem ser escolhidos acima."}` : (bloqueados.length ? exemplo : null) ?? bloqueados[0]?.motivoComercial ?? (dataInfo?.motivoDia?.motivo === "CAPACIDADE"
+                      {exemplo ?? bloqueados[0]?.motivoComercial ?? (dataInfo?.motivoDia?.motivo === "CAPACIDADE"
                         ? `Nenhum salão livre comporta ${convidados} convidados nesta data.`
                         : "Esta data não tem horários livres.")}
                     </strong>
                     {proximas.length ? (
                       <>
-                        <span>Datas próximas com espaço para {convidados}{parcial ? ` em ${nomesBloqueados}` : ""}:</span>
+                        <span>Datas próximas com espaço para {convidados}:</span>
                         <div className={styles.noFitDates}>
                           {proximas.map((data) => (
-                            <button type="button" key={data} onClick={() => { const [a, m] = data.split("-").map(Number); setAno(a); setMes(m - 1); selecionarData(data); }}>{formatarData(data)}</button>
+                            <button type="button" key={data} onClick={() => irParaData(data)}>{formatarData(data)}</button>
                           ))}
                         </div>
                       </>
                     ) : <span>Não há outras datas com essa disponibilidade até o fim do mês seguinte. Veja outros meses no calendário.</span>}
                     {contatoBuffet ? <a href={contatoBuffet} target="_blank" rel="noreferrer">Falar com o buffet</a> : null}
                   </div>
-                ) : null}
-
-                {periodoSelecionado ? (
-                  <section className={styles.selectionStep}>
-                    <div className={styles.stepHeading}>
-                      <span>4</span>
-                      <div>
-                        <strong>{periodoSelecionado.codigo === "HORARIO_LIVRE" ? "Escolha a hora de início" : "Escolha o horário exato"}</strong>
-                        <small>{periodoSelecionado.codigo === "HORARIO_LIVRE" ? "Aparecem só os inícios livres nesse dia." : "O horário padrão aparece no centro das opções."}</small>
+                ) : (
+                  <>
+                    {minimoSelecionado !== null ? (
+                      <div className={styles.noFit} role="status">
+                        <strong>Nesta data, a cobrança começa em {minimoSelecionado} convidados.</strong>
+                        {alternativasSemMinimo.length ? <>
+                          <span>Datas próximas sem cobrança mínima para {convidados} convidados:</span>
+                          <div className={styles.noFitDates}>{alternativasSemMinimo.map((data) =>
+                            <button type="button" key={data} onClick={() => irParaData(data)}>{formatarData(data)}</button>
+                          )}</div>
+                        </> : null}
                       </div>
-                    </div>
-
-                    <div className={styles.timeList}>
-                      {periodoSelecionado.horarios
-                        .filter((horario) => periodoSelecionado.codigo !== "HORARIO_LIVRE" || horario.status === "DISPONIVEL")
-                        .map((horario) => {
-                        const indisponivel = horario.status !== "DISPONIVEL";
-                        const selecionado = horarioSelecionado?.inicio === horario.inicio && horarioSelecionado?.fim === horario.fim;
-                        return (
-                          <button
-                            type="button"
-                            key={`${horario.inicio}-${horario.fim}`}
-                            disabled={indisponivel}
-                            onClick={() => setHorarioSelecionado(horario)}
-                            className={`${styles.timeButton} ${selecionado ? styles.timeSelected : ""}`}
-                          >
-                            <span>
-                              <strong>{horario.inicio}–{horario.fim}</strong>
-                              {horario.ajusteMinutos === 0 ? <small>Horário padrão</small> : null}
-                            </span>
-                            <b>{indisponivel ? (horario.capacidade?.motivo === "CAPACIDADE" ? `Sem salão para ${convidados}` : "Indisponível") : selecionado ? "Selecionado" : "Escolher"}</b>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ) : null}
-
-                {horarioSelecionado && periodoSelecionado ? (
-                  <div className={styles.summary}>
-                    <span>Seu horário</span>
-                    <strong>{horarioSelecionado.inicio} às {horarioSelecionado.fim}</strong>
-                    <small>{formatarData(dataSelecionada)}</small>
-                  </div>
-                ) : null}
-
-                <button
-                  type="button"
-                  className={styles.continueButton}
-                  disabled={!horarioSelecionado || indo}
-                  aria-busy={indo || undefined}
-                  onClick={() => { void continuar(); }}
-                >
-                  {indo ? "Abrindo…" : "Continuar para escolher o pacote →"}
-                </button>
-
-                <p className={styles.reservationNote}>
-                  A escolha deste horário não garante a reserva da data. A confirmação
-                  acontece somente durante a contratação, após as etapas previstas {marca.pela}.
-                </p>
+                    ) : null}
+                    {erro ? null : dataInfo && convidados && opcoesAtuais?.dados ? (
+                      <PacotesDaData
+                        key={`${dataSelecionada}|${convidados}`}
+                        dia={dataInfo}
+                        opcoes={opcoesAtuais.dados}
+                        porData={porData}
+                        kidmais={marca.kidmais}
+                        convidados={convidados}
+                        hoje={hojeIso()}
+                        escolha={escolha}
+                        onEscolher={setEscolha}
+                        onIrParaData={irParaData}
+                        formatarData={formatarData}
+                        contato={contatoBuffet}
+                        pix={pix}
+                        indo={indo}
+                        comSaloes={Boolean(empresa)}
+                        onContinuar={(pacote, inicio) => { void continuar(pacote, inicio); }}
+                      />
+                    ) : opcoesAtuais ? (
+                      <div className={styles.errorBox} role="alert">
+                        Não foi possível carregar os pacotes desta data.{" "}
+                        <button type="button" className={styles.retry} onClick={() => setTentativaOpcoes((n) => n + 1)}>Tentar novamente</button>
+                      </div>
+                    ) : dataInfo || carregando ? <p className={styles.loadingPackages} role="status">Carregando os pacotes desta data…</p>
+                      : <p className={styles.loadingPackages} role="status">Não há informação para esta data. Escolha outra no calendário.</p>}
+                  </>
+                )}
               </>
             )}
           </aside>

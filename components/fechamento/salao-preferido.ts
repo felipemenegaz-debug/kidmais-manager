@@ -27,7 +27,9 @@ export async function situacaoDoPreferido(
 }
 
 /** O destino exato que foi ao POST (data, horário configurado, ajuste, início/fim e convidados). */
-export type DestinoEnviado = { data: string; configuracaoId: string; ajuste: string; inicio: string; fim: string; convidados: number };
+export type DestinoEnviado = { data: string; configuracaoId: string; ajuste: string; inicio: string; fim: string; convidados: number;
+  /** Código do pacote enviado: a volta aos salões leva o que foi pedido, não o pacote da URL de entrada. */
+  pacote?: string };
 
 /**
  * E2b (R2-P2-2): o envio foi recusado com SALAO_INDISPONIVEL e `detalhes.voltarParaSaloes` (só a E2b manda). Volta à
@@ -44,6 +46,7 @@ export function destinoDaRecusaDoSalao(
   for (const [k, v] of [["data", enviado.data], ["configuracaoId", enviado.configuracaoId], ["ajuste", enviado.ajuste],
     ["inicio", enviado.inicio], ["fim", enviado.fim], ["convidados", String(enviado.convidados)]] as const) p.set(k, v);
   p.delete("salao");
+  if (enviado.pacote) p.set("pacote", enviado.pacote); else p.delete("pacote");
   p.set("aviso", "salao-recusado");
   if (falha.detalhes.motivo && /^[A-Z_]{1,40}$/.test(falha.detalhes.motivo)) p.set("motivo", falha.detalhes.motivo);
   else p.delete("motivo");

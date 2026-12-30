@@ -117,7 +117,7 @@ export function iniciarFundo(camada: HTMLDivElement, informarPausa: (pausado: bo
         const mobile = largura < 700;
         const abertura = raiz.querySelectorAll(':scope > section').length > 1;
         const limite = abertura ? (mobile ? 3 : 6) : (mobile ? 2 : 3);
-        const inicio = abertura ? 0 : Array.from(raiz.parentElement!.children).indexOf(raiz) % itens.length;
+        const inicio = abertura ? 0 : Math.max(0, Array.from(raiz.parentElement?.children ?? []).indexOf(raiz)) % itens.length;
         Array.from({ length: limite }, (_, i) => itens[(inicio + i) % itens.length]).forEach(([nome, x, y, tamanho], indice) => {
             const s = tamanho * (mobile ? .64 : 1);
             const lugar = localizarEspaco({ x: largura * x, y: altura * y, raio: s * .58 + 11 }, largura, altura, areas, lugares);

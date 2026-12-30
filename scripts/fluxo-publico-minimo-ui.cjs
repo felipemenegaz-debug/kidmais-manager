@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+// HISTÓRICO: prova a agenda anterior a 28/12/2026 (período antes do pacote). A tela atual é provada por scripts/agenda-cliente-ui.cjs.
 // Prova D-FP-6 com dados sintéticos no servidor local do fluxo público.
 const assert = require("node:assert/strict");
 const path = require("node:path");

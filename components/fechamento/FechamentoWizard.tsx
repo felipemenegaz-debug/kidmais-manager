@@ -13,7 +13,8 @@ import ContatoEmpresa from './ContatoEmpresa';
 import ConvidadosChip from './ConvidadosChip';
 import { invalidarPendentes, mensagemHorarioRecusado, soAMaisRecente, travaAposConvidados } from './convidados-trava';
 import { candidatoDaEntrada, destinoDaRecusaDoSalao, motivoForaDoSalao, situacaoDoPreferido, type DestinoEnviado, type SalaoPreferido } from './salao-preferido';
-import { codigoServidorDoPacoteDaMarca, motivoNaoComporta, pacoteDaTela, pacotesExibidos, regrasDisponibilidadeDaTela, regrasKidmaisNaTela, type FatosPacote } from './pacotes-tela';
+import { inicioPublico, buscaDaAgenda } from '@/components/disponibilidade/pacotes-da-data';
+import { codigoServidorDoPacoteDaMarca, idDaTelaDoCodigo, motivoNaoComporta, pacoteDaTela, pacotesExibidos, regrasDisponibilidadeDaTela, regrasKidmaisNaTela, type FatosPacote } from './pacotes-tela';
 import { convidadosDaUrl } from '@/components/disponibilidade/convidados-tela';
 import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -342,6 +343,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   const [horarioRecusado, setHorarioRecusado] = useState<string | null>(null);
   // S-D: salão de preferência escolhido em "Conheça os salões" (conferido de novo pelo servidor no envio, sob a trava).
   const [salaoPreferido, setSalaoPreferido] = useState<SalaoPreferido | null>(null);
+  // Agenda com pacote e horário na mesma tela (28/12/2026): o pacote veio escolhido; confere tudo e abre nos extras.
+  const [abrindoNosExtras, setAbrindoNosExtras] = useState(false);
   const [entradaResolvida, setEntradaResolvida] = useState(false);
   const [entradaPublicaInvalida, setEntradaPublicaInvalida] = useState(false);
   const [validandoDisponibilidade, setValidandoDisponibilidade] = useState(false);
@@ -553,7 +556,9 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
               ? item.configuracaoId === configuracaoIdParam
               : item.codigo === codigoPeriodoParam,
           );
-          const candidato = candidatoDaEntrada(periodo, { ajuste: Number(ajustePreselecionado), inicio: inicioParam, fim: fimParam });
+          const encontrado = candidatoDaEntrada(periodo, { ajuste: Number(ajustePreselecionado), inicio: inicioParam, fim: fimParam });
+          // D-AG-2: endereço antigo com início a mais de 30 minutos do horário configurado volta para a agenda.
+          const candidato = periodo && encontrado && (interna || inicioPublico(periodo.codigo, encontrado.ajusteMinutos)) ? encontrado : null;
 
           if (cancelado) return;
 
@@ -575,6 +580,9 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           });
           setCandidatosHorario(candidatosDisponiveis(periodo));
           setPeriodosDoDia(periodos);
+          // Pacote escolhido na agenda junto com o horário; sem ele (endereço antigo), a etapa Pacote abre como antes.
+          const pacoteDaAgenda = !interna && convidadosParam ? idDaTelaDoCodigo(marca.kidmais, params.get("pacote")) : "";
+          setAbrindoNosExtras(Boolean(pacoteDaAgenda));
           // Início e fim vêm do candidato escolhido, exatamente como a agenda devolveu.
           setForm((anterior) => ({
             ...anterior,
@@ -585,6 +593,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
             horarioInicio: candidato.inicio,
             horarioFim: candidato.fim,
             statusDisponibilidade: "disponivel",
+            ...(pacoteDaAgenda ? { pacote: pacoteDaAgenda as PacoteId } : {}),
             ...(convidadosParam ? { convidadosPagantes: convidadosParam } : {}),
           }));
           setPreselecaoDisponibilidade(true);
@@ -631,7 +640,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     return () => {
       cancelado = true;
     };
-  }, [navegar, empresa, base, embutida, empresaIdMeta]);
+  }, [navegar, empresa, base, embutida, empresaIdMeta, marca.kidmais]);
 
   // Início e fim do candidato escolhido (a agenda é a fonte; nada é recalculado na tela).
   const intervaloSelecionado = useMemo(
@@ -1452,6 +1461,33 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     return () => clearTimeout(t);
   }, [avancarAposCotacao, etapa, etapaDosConvidados, cotacaoEstado, validandoDisponibilidade, preselecaoDisponibilidade, convidadosDaEntrada]);
 
+  // Mesmas conferências do "Continuar" da etapa Pacote (lista do servidor, cotação e horário). Se algo mudou, a etapa
+  // Pacote aparece com o motivo; nada avança em silêncio.
+  const aberturaIniciada = useRef(false);
+  const abrirNosExtras = useEffectEvent(async () => {
+    aberturaIniciada.current = true;
+    if (form.pacote && fatosPacote && !pacote && !regrasKidmaisNaTela(marca.kidmais, form.pacote)) {
+      setForm((anterior) => ({ ...anterior, pacote: "" }));
+      setErro("O pacote escolhido na agenda não está mais disponível. Escolha outro.");
+    } else if (!falhaPacotes) await continuar();
+    setAbrindoNosExtras(false);
+  });
+  useEffect(() => {
+    if (!abrindoNosExtras || !entradaResolvida || aberturaIniciada.current) return;
+    if (!falhaPacotes && (!fatosPacote || (cotacaoEstado !== 'ok' && cotacaoEstado !== 'erro'))) return;
+    const t = setTimeout(() => { void abrirNosExtras(); }, 0);
+    return () => clearTimeout(t);
+  }, [abrindoNosExtras, entradaResolvida, falhaPacotes, fatosPacote, cotacaoEstado]);
+
+  // Volta para a agenda com a data, o pacote e o início já escolhidos.
+  // Entrada recusada (formulário ainda vazio): convidados e data do próprio endereço.
+  const linkAgenda = () => {
+    const entrada = form.dataFesta ? null : new URLSearchParams(window.location.search);
+    return paginaPublica("/disponibilidade", empresa, base, embutida) + buscaDaAgenda(entrada
+      ? { convidados: convidadosDaUrl(entrada.get("convidados")) ?? 0, data: entrada.get("data") }
+      : { convidados, data: form.dataFesta, pacote: codigoPacote, inicio: form.horarioInicio });
+  };
+
   // S-C: validação do chip (sem pacote: o teto do pedido online e a forma do número).
   const validarConvidadosDoChip = (quantidade: number) =>
     marca.kidmais ? erroConvidadosFechamento(quantidade) : erroConvidadosEmpresa(quantidade);
@@ -1459,6 +1495,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   const linkTrocarSalao = () => {
     const p = new URLSearchParams(window.location.search);
     p.set("convidados", String(convidados));
+    if (codigoPacote) p.set("pacote", codigoPacote); else p.delete("pacote");
     p.delete("aviso");
     return `${paginaPublica("/saloes", empresa, base, embutida)}?${p.toString()}`;
   };
@@ -1517,6 +1554,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     const enviado: DestinoEnviado = {
       data: form.dataFesta, configuracaoId: form.configuracaoId, ajuste: form.ajusteHorario,
       inicio: intervaloSelecionado.inicio, fim: intervaloSelecionado.fim, convidados,
+      ...(codigoPacote ? { pacote: codigoPacote } : {}),
     };
 
     try {
@@ -1627,11 +1665,11 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   const classePagina = origemInterna ? styles.page : `${styles.page} ${styles.publico} ${fonteTexto.variable} ${fonteTitulo.variable}`;
   const fundo = origemInterna ? <FestaDecoracao /> : <FundoFesta />;
 
-  if (!entradaResolvida) {
+  if (!entradaResolvida || (abrindoNosExtras && !entradaPublicaInvalida)) {
     return (
       <main className={classePagina} data-site-venda={origemInterna ? undefined : true}>
         {fundo}
-        <section className={styles.successCard}>
+        <section className={styles.successCard} role="status">
           <p className={styles.eyebrow}>Validando disponibilidade</p>
           <h1>Confirmando sua data e horário.</h1>
           <p className={styles.successText}>
@@ -1652,7 +1690,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           <p className={styles.successText}>
             {erro || "O horário selecionado não está mais disponível."}
           </p>
-          <a className={styles.primaryButton} href={paginaPublica("/disponibilidade", empresa, base, embutida) + (convidados ? `?convidados=${convidados}` : "")}>
+          <a className={styles.primaryButton} href={linkAgenda()}>
             Voltar para disponibilidade
           </a>
         </section>
@@ -1787,7 +1825,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
               <div className={styles.packageIntro}>
               {preselecaoDisponibilidade && form.dataFesta && intervaloSelecionado ? (
                 <div className={styles.infoBox}>
-                  <a className={styles.secondaryButton} href={paginaPublica("/disponibilidade", empresa, base, embutida) + (convidados ? `?convidados=${convidados}` : "")}>
+                  <a className={styles.secondaryButton} href={linkAgenda()}>
                     Alterar data ou horário
                   </a>
                 </div>
@@ -1907,7 +1945,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                     {form.dataFesta.split("-").reverse().join("/")} · {horario}.
                     A consulta não reservou a data e o horário será revalidado novamente antes da confirmação.
                   </p>
-                  <a className={styles.secondaryButton} href={paginaPublica("/disponibilidade", empresa, base, embutida) + (convidados ? `?convidados=${convidados}` : "")}>
+                  <a className={styles.secondaryButton} href={linkAgenda()}>
                     Alterar data ou horário
                   </a>
                 </div>

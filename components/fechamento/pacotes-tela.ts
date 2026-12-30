@@ -2,7 +2,7 @@ import type { Pacote } from "./data.ts";
 import type { PacoteId } from "./types.ts";
 import { erroConvidadosEmpresa, erroConvidadosFechamento, LIMITE_CONVIDADOS_PEDIDO_ONLINE } from "../../lib/fechamentos/convidados.ts";
 import type { RegraPacoteEmpresa } from "../../lib/agenda/disponibilidade.ts";
-import { pacoteExtraDaDona } from "../../lib/comercial/pacotes-v1.ts";
+import { CODIGO_PACOTE_LIVRE, pacoteExtraDaDona } from "../../lib/comercial/pacotes-v1.ts";
 
 /** Código do pacote no servidor (pacotes/preços da empresa) para cada id V1 da tela (endereço atual da Kidmais). */
 export const CODIGO_PACOTE: Record<string, string> = { pocket: 'POCKET', mini: 'MINI_FESTA', compacta: 'COMPACTA', essencial: 'ESSENCIAL', completa: 'COMPLETA', premium: 'PREMIUM', pizza_party_scienza: 'PIZZA_PARTY' };
@@ -17,6 +17,17 @@ export function codigoServidorDoPacoteDaMarca(kidmais: boolean, id: string): str
     if (!id) return undefined;
     if (!kidmais) return id;
     return CODIGO_PACOTE[id] ?? (pacoteExtraDaDona(id) ? id : undefined);
+}
+
+/**
+ * Caminho contrário: id da tela para o código que a agenda manda no endereço (`pacote=ESSENCIAL`). "" = sem pacote
+ * (código malformado ou sob consulta): a etapa Pacote aparece normalmente. Se a empresa o vende, quem diz é o servidor.
+ */
+export function idDaTelaDoCodigo(kidmais: boolean, codigo: string | null): string {
+    if (!codigo || !CODIGO_PACOTE_LIVRE.test(codigo)) return "";
+    if (!kidmais) return codigo;
+    if (codigo === "PIZZA_PARTY") return "";
+    return Object.entries(CODIGO_PACOTE).find(([, c]) => c === codigo)?.[0] ?? (pacoteExtraDaDona(codigo) ? codigo : "");
 }
 
 /**
@@ -50,7 +61,8 @@ export function origemDescontoCartao(p: Pick<PrecoData, "percentual" | "percentu
   const limitado = p.percentual < Math.round((dia + p.promocao.percentual) * 100) / 100;
   return `desconto de ${pct(p.percentual)} (${pct(dia)} do dia + ${p.promocao.nome} ${pct(p.promocao.percentual)}${limitado ? `, até o limite de ${pct(p.percentual)}` : ""})`;
 }
-export type FatoPacote = { precoData?: PrecoData | null; precoNoMinimo?: number | null; nome: string; descricao: string | null; duracaoMinutos: number | null; convidadosMinimos: number | null; convidadosMaximos: number | null; precoMinimo: string | null; disponibilidade?: RegraPacoteEmpresa[]; comporta?: boolean; noSalao?: boolean };
+/** `precosPorHorario`: preço da data em cada horário configurado (agenda do cliente, consulta com `configuracoes`). */
+export type FatoPacote = { precosPorHorario?: Record<string, PrecoData | null>; precoData?: PrecoData | null; precoNoMinimo?: number | null; nome: string; descricao: string | null; duracaoMinutos: number | null; convidadosMinimos: number | null; convidadosMaximos: number | null; precoMinimo: string | null; disponibilidade?: RegraPacoteEmpresa[]; comporta?: boolean; noSalao?: boolean };
 export type FatosPacote = Record<string, FatoPacote>;
 
 /** Cartão da etapa “Escolha o pacote”. `disponibilidade`/`destaque` nulos = não exibidos. */
