@@ -138,6 +138,7 @@ test('sem internet: diz de quando é o total dos outros e quantas faltam enviar;
   assert.match(t.tudo(), /Pode continuar marcando\. O total dos outros aparelhos é o das 15:12\. Não feche esta página/);
   const s = tela({ rede: 'sessao', fila, dados: null, erro: { codigo: null, texto: 'Sua entrada venceu.' } }); assert.equal(achar(s.ver(), 'a', 'Entrar de novo').props.href, '/admin/login?voltar=x');
   assert.match(texto(s.ver()), /1 marcação ainda não foi enviada e continua guardada neste aparelho/);
+  assert.match(texto(tela({ dados: null, fila, semGuarda: true, rede: 'sessao', erro: { codigo: null, texto: 'x' } }).ver()), /1 marcação ainda não foi enviada e este navegador não guarda\. Anote/);
   const d = tela({ dados: null, fila, erro: { codigo: 'PORTA_DESLIGADA', texto: 'Desligada.' } }).ver();
   assert.equal(achar(d, 'a', 'Abrir a lista da porta').props.href, `/admin/festas/${id(1)}/porta`); assert.equal(talvez(d, 'input', ''), undefined);
   assert.match(tela({ deOutraPessoa: 2, semGuarda: true }).tudo(), /não guarda as marcações.*2 marcações feitas neste aparelho com outro login/);

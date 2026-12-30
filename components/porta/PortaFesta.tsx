@@ -122,12 +122,13 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
   useEffect(() => { const t = window.setInterval(() => setAgora(Date.now()), CICLO_MS); return () => clearInterval(t); }, []);
   useEffect(() => { if (!torrada) return; const t = window.setTimeout(() => setTorrada(null), TORRADA_MS); return () => clearTimeout(t); }, [torrada]);
   const semRede = estado.rede === 'sem-internet' || estado.rede === 'fora';
+  const perde = semRede || (estado.semGuarda && estado.fila.some(i => i.situacao === 'ESPERA'));
   useEffect(() => {
     // Sem internet a página não abre de novo: o navegador pergunta antes de fechar.
-    if (!semRede) return;
+    if (!perde) return;
     const segurar = (e: BeforeUnloadEvent) => { if (!saindo.current) e.preventDefault(); };
     window.addEventListener('beforeunload', segurar); return () => window.removeEventListener('beforeunload', segurar);
-  }, [semRede]);
+  }, [perde]);
   useEffect(() => { if (vez) tituloRef.current?.focus({ preventScroll: true }); }, [vez]);
 
   const abrir = useCallback((p: Painel) => { origem.current = document.activeElement?.id ?? ''; setPainel(p); setVez(v => v + 1); setAgora(Date.now()); }, []);
@@ -151,7 +152,7 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
   const topo = <header className={ui.topo}><Link href={`/admin/festas/${festaId}`} onClick={e => void sair(e)}>← Sair da porta</Link>{dados && visao && <Rede estado={estado} aEnviar={visao.aEnviar} />}
     <h1>{dados?.festa.nome || 'Porta da festa'}</h1>{dados && <p className={ui.ajuda}>{quandoEOnde(dados.festa)}</p>}</header>;
   const guardadas = dados ? 0 : estado.fila.filter(i => i.situacao === 'ESPERA').length;
-  const falha = estado.erro && <div role="alert" className={ui.aviso}><p>{estado.erro.texto}{guardadas > 0 && ` ${contado(guardadas, 'marcação ainda não foi enviada e continua guardada', 'marcações ainda não foram enviadas e continuam guardadas')} neste aparelho.`}</p><button type="button" className={ui.mini} onClick={() => void motor.atualizar()}>Tentar de novo</button>
+  const falha = estado.erro && <div role="alert" className={ui.aviso}><p>{estado.erro.texto}{guardadas > 0 && (estado.semGuarda ? ` ${contado(guardadas, 'marcação ainda não foi enviada', 'marcações ainda não foram enviadas')} e este navegador não guarda. Anote antes de sair desta página.` : ` ${contado(guardadas, 'marcação ainda não foi enviada e continua guardada', 'marcações ainda não foram enviadas e continuam guardadas')} neste aparelho.`)}</p><button type="button" className={ui.mini} onClick={() => void motor.atualizar()}>Tentar de novo</button>
     {estado.rede === 'sessao' && <a className={ui.mini} href={loginDestaPagina()}>Entrar de novo</a>}
     {estado.erro.codigo === 'PORTA_DESLIGADA' && <a className={ui.mini} href={`/admin/festas/${festaId}/porta`}>Abrir a lista da porta</a>}</div>;
   if (!dados || !visao) return <main className={`${ui.base} ${ui.porta}`}>{topo}{falha || <p role="status">Abrindo a porta…</p>}</main>;

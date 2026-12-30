@@ -44,6 +44,11 @@ export const chaveDaFila = (festaId: string, usuarioId: string, id: string) => `
 /** Marca de cancelamento: outra aba pode já ter começado a enviar a mesma marcação, e apagar só o item não a avisaria. Guarda a hora. */
 export const chaveDaCancelada = (festaId: string, usuarioId: string, id: string) => `${CANCELADA}${festaId}:${usuarioId}:${id}`;
 
+export function canceladas(guarda: Guarda, festaId: string, usuarioId: string) {
+  const prefixo = chaveDaCancelada(festaId, usuarioId, '');
+  return guarda.chaves().filter(c => c.startsWith(prefixo)).map(c => c.slice(prefixo.length));
+}
+
 export function gravarItem(guarda: Guarda, festaId: string, usuarioId: string, i: ItemDaFila) {
   const comando = 'nome' in i.comando ? { ...i.comando, nome: null } : i.comando;
   return guarda.gravar(chaveDaFila(festaId, usuarioId, i.id), JSON.stringify({ ...i, comando }));

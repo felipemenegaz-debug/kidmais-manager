@@ -1,5 +1,5 @@
 import { contar, DESFAZER_SEM_MOTIVO_S, idadeTravada, situacaoDaPorta, type Contagem, type Marcacao, type Regra, type SituacaoPortaria, type TipoChegada } from './domain.ts';
-import { chaveDaCancelada, chaveDaFila, gravarItem, idDoAparelho, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
+import { canceladas, chaveDaCancelada, chaveDaFila, gravarItem, idDoAparelho, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
 import type { ItemPorta } from '../convites/lista-porta.ts';
 
 /**
@@ -47,12 +47,16 @@ export type Estado = {
 
 const INICIAL: Estado = { dados: null, erro: null, rede: 'ok', lidoEm: null, desvio: 0, fila: [], espera: null, semGuarda: false, deOutraPessoa: 0 };
 const SEM_LEITURA: Record<Falha, string> = {
-  'sem-internet': 'Sem internet. Confira a conexão e tente de novo.', fora: 'O sistema não respondeu. Tente de novo.', sessao: 'Sua entrada venceu. O que você marcou está guardado neste aparelho.',
+  'sem-internet': 'Sem internet. Confira a conexão e tente de novo.', fora: 'O sistema não respondeu. Tente de novo.', sessao: 'Sua entrada venceu. Entre de novo para continuar.',
 };
 /** Outra tentativa não muda a resposta. */
-const DEFINITIVAS = new Set(['PORTA_FECHADA', 'ENVIO_VENCIDO', 'MARCACAO_JA_USADA', 'CONVIDADO_NAO_ENCONTRADO', 'LIMITE_ATINGIDO', 'FESTA_CANCELADA', 'FESTA_NAO_ENCONTRADA', 'DADOS_INVALIDOS']);
+const DEFINITIVAS = new Set(['PORTA_FECHADA', 'ENVIO_VENCIDO', 'MARCACAO_JA_USADA', 'CONVIDADO_NAO_ENCONTRADO', 'LIMITE_ATINGIDO', 'DADOS_INVALIDOS']);
+/** A porta não funciona mais para esta festa, mas isso pode voltar atrás: fecha a tela e guarda a fila. */
+const FECHAM = new Set(['PORTA_DESLIGADA', 'FESTA_CANCELADA', 'FESTA_NAO_ENCONTRADA']);
+/** Com a fila grande, a leitura dos outros aparelhos entra no meio do envio. */
+const RELER_MS = 15_000;
 /** Vale para a fila inteira: nada adianta enviar o resto nesta volta. */
-const DE_TODOS = new Set(['SEM_PERMISSAO', 'ACESSO_COMERCIAL', 'ASSINATURA_NECESSARIA', 'PORTA_DESLIGADA']);
+const DE_TODOS = new Set(['SEM_PERMISSAO', 'ACESSO_COMERCIAL', 'ASSINATURA_NECESSARIA']);
 /** Se o pedido cruzar o limite no caminho, o servidor devolve MOTIVO_OBRIGATORIO e a pessoa escolhe. */
 const SEM_MOTIVO_MS = DESFAZER_SEM_MOTIVO_S * 1000;
 
@@ -60,7 +64,7 @@ const SEM_MOTIVO_MS = DESFAZER_SEM_MOTIVO_S * 1000;
 const comNome = (novo: ComandoDaFila, daqui: ComandoDaFila): ComandoDaFila => 'nome' in novo && 'nome' in daqui ? { ...novo, nome: daqui.nome } : novo;
 
 export function criarMotor(d: Dependencias) {
-  let estado = INICIAL, usuario: string | null = null, rodando = false, deNovo = false;
+  let estado = INICIAL, usuario: string | null = null, rodando = false, deNovo = false, tentouLerEm = 0;
   // O servidor aceita o endereço com maiúsculas; a fila é uma só.
   const festaId = d.festaId.toLowerCase();
   const ouvintes = new Set<() => void>();
@@ -88,7 +92,7 @@ export function criarMotor(d: Dependencias) {
 
   /** Entrada vencida fecha a tela; sem rede ou com o sistema fora, a última leitura continua valendo. */
   function falhou(rede: Falha): Falha {
-    mudar({ rede, ...(rede === 'sessao' ? { dados: null } : {}), ...(rede !== 'sessao' && estado.dados ? {} : { erro: { codigo: null, texto: SEM_LEITURA[rede] } }) });
+    mudar({ rede, ...(rede === 'sessao' ? { dados: null } : {}), ...(rede !== 'sessao' && (estado.dados || estado.erro?.codigo) ? {} : { erro: { codigo: null, texto: SEM_LEITURA[rede] } }) });
     return rede;
   }
 
@@ -100,8 +104,16 @@ export function criarMotor(d: Dependencias) {
     else if ((i || (lida && !lida.desfeita)) && !desfazerNaFila(id)) incluir(novoItem({ acao: 'desfazer', chegadaId: id, motivo: null }));
   }
 
-  /** null = seguir com a fila; senão, a falha que para esta volta. */
-  function tratar(i: ItemDaFila, r: Resposta<unknown>, pulados: Set<string>): Falha | null {
+  /** Recusa que vale para a tela toda: os nomes saem já, sem depender da leitura seguinte. */
+  function fechou(r: Resposta<unknown>) {
+    if (r.tipo !== 'recusa' || !r.codigo || !FECHAM.has(r.codigo)) return false;
+    mudar({ rede: 'ok', dados: null, erro: { codigo: r.codigo, texto: r.erro } });
+    return true;
+  }
+
+  /** null = seguir com a fila; senão, o que para esta volta. */
+  function tratar(i: ItemDaFila, r: Resposta<unknown>, pulados: Set<string>): Falha | 'fechada' | null {
+    if (fechou(r)) return 'fechada';
     if (r.tipo === 'ok') { trocar(i.id, { situacao: 'ENVIADA' }); return null; }
     if (r.tipo !== 'recusa') return falhou(r.tipo === 'rede' ? 'sem-internet' : r.tipo);
     const { codigo, erro } = r;
@@ -122,12 +134,18 @@ export function criarMotor(d: Dependencias) {
     return null;
   }
 
-  async function enviar(): Promise<Falha | null> {
+  async function enviar(): Promise<Falha | 'fechada' | null> {
     const pulados = new Set<string>();
     if (estado.espera) mudar({ espera: null });
     for (;;) {
       const i = estado.fila.find(f => f.situacao === 'ESPERA' && !pulados.has(f.id));
       if (!i) return null;
+      if (d.agora() - tentouLerEm >= RELER_MS) {
+        await reler();
+        if (!estado.dados) return 'fechada';
+        if (estado.rede !== 'ok') return estado.rede;
+        continue;
+      }
       if (foiCancelada(i.id) && !i.tentada) { tirar(i.id); continue; }
       const { comando } = i;
       if (comando.acao === 'desfazer' && estado.fila.some(f => f.id === comando.chegadaId && f.situacao === 'ESPERA')) { pulados.add(i.id); continue; }
@@ -157,11 +175,14 @@ export function criarMotor(d: Dependencias) {
 
   /** `falha` do envio continua à vista mesmo quando a leitura dá certo: ainda há o que enviar. */
   async function reler(falha: Falha | null = null) {
+    tentouLerEm = d.agora();
     const enviadas = new Set(estado.fila.filter(i => i.situacao === 'ENVIADA').map(i => i.id));
     const r = await d.pedidos.ler();
     if (r.tipo === 'ok') {
       const agora = d.agora();
       mudar({ dados: r.data, erro: null, rede: falha ?? 'ok', lidoEm: agora, desvio: Date.parse(r.data.agora) - agora, fila: estado.fila.filter(i => !enviadas.has(i.id)) });
+      // Cancelada aqui, mas gravada por uma aba que fechou antes de desfazer: sobrou só a marca.
+      if (usuario) for (const id of canceladas(d.guarda, festaId, usuario)) if (r.data.chegadas.some(c => c.id === id && !c.desfeita) && !desfazerNaFila(id)) { cancelarDeLa(id); deNovo = true; }
     } else if (r.tipo === 'recusa') mudar({ rede: 'ok', dados: null, erro: { codigo: r.codigo, texto: r.erro } });
     else falhou(r.tipo === 'rede' ? 'sem-internet' : r.tipo);
   }
@@ -176,10 +197,10 @@ export function criarMotor(d: Dependencias) {
         deNovo = false;
         // Com fila, confirma a sessão antes de enviar: sem rede, nada chega a sair, e a marcação ainda pode ser cancelada aqui.
         if ((usuario === null || temFila()) && !await identificar()) break;
-        // A tela abre sem esperar a fila escoar.
-        if (!estado.dados && temFila()) { await reler(); if (estado.rede === 'sessao' || estado.rede === 'sem-internet') break; }
+        // A tela abre sem esperar a fila escoar, e nada sai enquanto a leitura não for aceita: recusa da festa não gasta a fila.
+        if (!estado.dados && temFila()) { await reler(); if (!estado.dados) break; }
         const falha = await enviar();
-        if (falha !== 'sessao') await reler(falha);
+        if (falha !== 'sessao' && falha !== 'fechada') await reler(falha);
       } while (deNovo && estado.rede === 'ok');
     } finally { rodando = false; }
   }
@@ -241,11 +262,18 @@ export function criarMotor(d: Dependencias) {
       return id;
     },
     /** Tira da tela o que não entrou, ou desiste de um desfazer. */
-    descartar(id: string) { const i = daFila(id); if (i && ['IDADE', 'MOTIVO', 'RECUSADA'].includes(i.situacao)) tirar(id); },
+    descartar(id: string) {
+      conferirGuardada(id);
+      const i = daFila(id);
+      if (!i || !['IDADE', 'MOTIVO', 'RECUSADA'].includes(i.situacao)) return;
+      if (usuario && i.comando.acao === 'desfazer') d.guarda.apagar(chaveDaCancelada(festaId, usuario, i.comando.chegadaId));
+      tirar(id);
+    },
     /** Só com internet e só da Gestão: não passa pela fila. */
     async confirmarRegra(regra: Regra, revisao: number): Promise<{ ok: boolean; erro: string }> {
       const s = await d.pedidos.sessao();
       const r = s.tipo === 'ok' && s.data.usuarioId === usuario ? await d.pedidos.comandar({ acao: 'confirmar_regra', regra, revisao }) : s.tipo === 'ok' ? { tipo: 'sessao' as const } : s;
+      if (r.tipo === 'sessao') falhou('sessao'); else fechou(r);
       void atualizar();
       if (r.tipo === 'ok') return { ok: true, erro: '' };
       return { ok: false, erro: r.tipo === 'recusa' ? r.erro : r.tipo === 'sessao' ? 'Entre de novo para salvar a regra.' : 'Não foi possível salvar agora. Confira a internet e tente de novo.' };
