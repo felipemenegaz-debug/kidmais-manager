@@ -3,7 +3,7 @@ import { numeroParaMoeda } from "@/components/fechamento/calculos";
 import { PACOTES_FECHAMENTO_V1 } from "@/components/fechamento/data";
 import { origemDescontoCartao, pacotesExibidos, type FatosPacote } from "@/components/fechamento/pacotes-tela";
 import type { DisponibilidadeDataPublica } from "@/lib/disponibilidade/services/models";
-import { ajustesDoInicio, inicioEscolhido, pacotesDaData, pacotesVisiveis, type InicioDoPacote, type PacoteDaData } from "./pacotes-da-data";
+import { ajustesDoInicio, botaoDoInicio, inicioEscolhido, pacotesDaData, pacotesVisiveis, type InicioDoPacote, type PacoteDaData } from "./pacotes-da-data";
 import { pacoteNoPix, type PixAvista } from "./desconto-tela";
 import { textoPercentual } from "@/lib/comercial/descontos-dia";
 import styles from "./DisponibilidadePublica.module.css";
@@ -92,7 +92,7 @@ export default function PacotesDaData({ dia, opcoes, porData, kidmais, convidado
           <div className={styles.startList} role="group" aria-label={`Horários de início, ${p.nome}`}>
             {p.inicios.map((padrao) => {
               // Com o início ajustado, o botão mostra a hora que vale.
-              const marcado = selecionado?.configuracaoId === padrao.configuracaoId;
+              const marcado = selecionado !== null && botaoDoInicio(p.inicios, selecionado) === padrao;
               const i = marcado ? selecionado! : padrao;
               return (
                 <button
