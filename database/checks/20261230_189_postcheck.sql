@@ -16,7 +16,7 @@ BEGIN
     INTO achado
     FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
    WHERE a.attrelid = ANY(tabelas) AND a.attnum > 0 AND NOT a.attisdropped;
-  IF achado IS DISTINCT FROM 'ffb90c9a6a94eb41031ba6ed1ace3a8407da4ecd4fd0f217d3ac4263f7324b3e' THEN
+  IF achado IS DISTINCT FROM '8c85b84953c9338e1457cbc986d5d3449f0d372ef3fc2ef9fcb8e7cccd87162a' THEN
     RAISE EXCEPTION '189: colunas divergentes: %', achado;
   END IF;
   SELECT encode(sha256(convert_to(string_agg(conname || '|' || contype::text || '|' || pg_get_constraintdef(oid) || '|' || convalidated || '|' || condeferrable || '|' || condeferred, E'\n' ORDER BY conname COLLATE "C"), 'UTF8')), 'hex')

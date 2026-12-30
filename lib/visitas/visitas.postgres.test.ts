@@ -160,36 +160,46 @@ test("prazo: 48 horas ou 3 horas antes; vencido libera a vaga, não aprova e ace
   assert.equal((await linha(visitaId)).situacao, "CONFIRMADA");
 });
 
-test("um telefone segura uma vaga: a resposta é a mesma e o buffet vê a marca", { timeout: 180_000 }, async t => {
+test("segundo pedido do mesmo telefone: segura a vaga como qualquer outro, a resposta é a mesma e o buffet vê a marca", { timeout: 180_000 }, async t => {
   const p = pular(); if (p) { t.skip(p); return; }
   const { e } = await montar(), telefone = fone();
   const r1 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone }))), r2 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone, data: mais(5) })));
   assert.deepEqual(Object.keys(r1), Object.keys(r2)); assert.equal(r2.repetido, false);
   const [p1, p2] = [await publico(tx => v.consultarPedido(tx, r1.token)), await publico(tx => v.consultarPedido(tx, r2.token))];
   assert.deepEqual({ ...p1, data: "" }, { ...p2, data: "" }, "a página da família não muda");
-  assert.equal(await livre(e, mais(5), "10:00"), true, "o segundo não segura vaga");
-  assert.equal((await naFila(e, r2.visitaId)).jaTemVisita, true); assert.equal((await naFila(e, r1.visitaId)).jaTemVisita, false);
+  assert.equal(await livre(e, mais(5), "10:00"), false, "a grade não conta que o telefone já tinha visita");
+  assert.equal((await naFila(e, r2.visitaId)).jaTemVisita, true); assert.equal((await naFila(e, r1.visitaId)).jaTemVisita, true);
   assert.equal((await a.query("SELECT count(DISTINCT contato_id)::int AS n FROM visitas WHERE empresa_id=$1", [e])).rows[0].n, 1, "mesmo cartão");
   assert.ok(!JSON.stringify([p1, p2]).includes(telefone) && !JSON.stringify([p1, p2]).includes("Família Sintética"), "a página não identifica a família");
+  const so = await publico(tx => v.pedirVisita(tx, e, familia({ data: mais(6) }))); assert.equal((await naFila(e, so.visitaId)).jaTemVisita, false);
 });
 
-test("a equipe não reserva duas vagas para o mesmo telefone, e o pedido vencido que volta não toma a vez do outro", { timeout: 180_000 }, async t => {
+test("a equipe confirma ou oferece um horário por família; os outros pedidos seguram a vaga até a resposta", { timeout: 180_000 }, async t => {
   const p = pular(); if (p) { t.skip(p); return; }
   const { e, dona } = await montar(), telefone = fone(), funilDe = { recebidaPor: dona.usuario, acaoEsperada: null };
-  const comando = (c: Record<string, unknown>) => painel(e, tx => v.comandarVisita(tx, dona.g, c));
+  const comando = (c: Record<string, unknown>) => painel(e, tx => v.comandarVisita(tx, dona.g, c)), acao = async () => (await abertas(e))[0]?.id ?? null;
   const r1 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone }))), r2 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone: "55" + telefone, data: mais(5) })));
-  await recusa(comando({ acao: "aprovar", id: r2.visitaId, revisao: 1, ...funilDe }), "TELEFONE_JA_TEM_VISITA");
-  for (const combinado of [false, true]) await recusa(comando({ acao: "sugerir", id: r2.visitaId, revisao: 1, data: mais(6), inicio: "09:00", combinado, ...funilDe }), "TELEFONE_JA_TEM_VISITA");
-  await recusa(comando({ acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(6), inicio: "09:00", pessoas: 2, ...funilDe, quem: { nome: "Por telefone", telefone, canal: "TELEFONE" } }), "TELEFONE_JA_TEM_VISITA");
-  assert.equal((await linha(r2.visitaId)).segura_vaga, false);
-  // O primeiro vence, um terceiro pedido segura a vaga, e o primeiro volta sem segurar.
-  await a.query("UPDATE visitas SET vence_em=clock_timestamp()-interval '1 minute' WHERE id=$1", [r1.visitaId]);
-  const r3 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone, data: mais(7) }))); assert.equal((await linha(r3.visitaId)).segura_vaga, true);
-  const pg = await publico(tx => v.comandarPelaFamilia(tx, r1.token, { acao: "trocar", revisao: 1, data: mais(8), inicio: "09:00" }));
-  assert.equal(pg.situacao, "AGUARDANDO"); assert.equal((await linha(r1.visitaId)).segura_vaga, false); assert.equal(await livre(e, mais(8), "09:00"), true);
-  await comando({ acao: "recusar", id: r3.visitaId, revisao: 1 });
-  await comando({ acao: "aprovar", id: r2.visitaId, revisao: 1, ...funilDe });
-  assert.deepEqual([(await linha(r2.visitaId)).situacao, (await linha(r2.visitaId)).segura_vaga], ["CONFIRMADA", true]);
+  const segundo = async () => {
+    const f = { recebidaPor: dona.usuario, acaoEsperada: await acao() };
+    await recusa(comando({ acao: "aprovar", id: r2.visitaId, revisao: 1, ...f }), "TELEFONE_JA_TEM_VISITA");
+    for (const combinado of [false, true]) await recusa(comando({ acao: "sugerir", id: r2.visitaId, revisao: 1, data: mais(6), inicio: "09:00", combinado, ...f }), "TELEFONE_JA_TEM_VISITA");
+    await recusa(comando({ acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(6), inicio: "09:00", pessoas: 2, ...f, quem: { nome: "Por telefone", telefone, canal: "TELEFONE" } }), "TELEFONE_JA_TEM_VISITA");
+  };
+  // Horário oferecido e ainda sem resposta; depois, aceito e confirmado.
+  await comando({ acao: "sugerir", id: r1.visitaId, revisao: 1, data: mais(4), inicio: "09:00", combinado: false, ...funilDe }); await segundo();
+  await publico(tx => v.comandarPelaFamilia(tx, r1.token, { acao: "aceitar", revisao: 2 })); await segundo();
+  assert.equal(await livre(e, mais(5), "10:00"), false, "o segundo pedido continua segurando a vaga dele");
+  assert.equal((await naFila(e, r2.visitaId)).jaTemVisita, true);
+  await comando({ acao: "cancelar", id: r1.visitaId, revisao: 3 });
+  assert.equal((await naFila(e, r2.visitaId)).jaTemVisita, false);
+  await comando({ acao: "aprovar", id: r2.visitaId, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: await acao() });
+  assert.equal((await linha(r2.visitaId)).situacao, "CONFIRMADA");
+  // Aprovar o segundo com o primeiro só esperando resposta: vale, e o primeiro não pode mais ser confirmado.
+  const outro = fone(), x = await publico(tx => v.pedirVisita(tx, e, familia({ telefone: outro, data: mais(7) }))), y = await publico(tx => v.pedirVisita(tx, e, familia({ telefone: outro, data: mais(8) })));
+  await comando({ acao: "aprovar", id: y.visitaId, revisao: 1, ...funilDe });
+  const daY = (await linha(y.visitaId)).acao_id;
+  await recusa(comando({ acao: "aprovar", id: x.visitaId, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: daY }), "TELEFONE_JA_TEM_VISITA");
+  await comando({ acao: "recusar", id: x.visitaId, revisao: 1 }); assert.equal(await livre(e, mais(7), "10:00"), true);
 });
 
 test("aceitar pelo link não troca ação combinada depois nem esconde falha do funil: vira pendência no painel", { timeout: 180_000 }, async t => {

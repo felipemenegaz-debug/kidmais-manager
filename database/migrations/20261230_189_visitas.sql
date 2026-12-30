@@ -100,8 +100,6 @@ CREATE TABLE public.visitas (
   pessoas smallint NOT NULL CONSTRAINT kidmais189_visita_pessoas CHECK (pessoas BETWEEN 1 AND 50),
   festa_data date,
   festa_convidados smallint CONSTRAINT kidmais189_visita_convidados CHECK (festa_convidados BETWEEN 1 AND 5000),
-  -- false = o telefone já segurava outra vaga quando pediu: o buffet vê o pedido, o horário continua livre.
-  segura_vaga boolean NOT NULL DEFAULT true,
   -- Fim do prazo para o buffet responder. Passou, o horário está livre: nenhuma rotina precisa rodar.
   vence_em timestamptz,
   -- Outro horário esperando resposta: do BUFFET (a família aceita) ou da FAMILIA, numa visita confirmada (o buffet aceita).

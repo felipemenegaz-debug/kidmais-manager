@@ -10,7 +10,7 @@ import { conflito, naoEncontrado } from '../marketing/erros.ts';
 import { acaoAberta, executarOportunidade, exigirResponsavel } from '../oportunidades/service.ts';
 import { etapaDoEstado, type Alvo } from '../oportunidades/modelo.ts';
 import { comandoFamiliaSchema, comandoVisitaSchema, MOTIVO_FALTOU, pedidoFamiliaSchema, salvarHorariosSchema, type ComandoVisita } from './esquemas.ts';
-import { CARTAO, cartaoDoTelefone, exigirInstalada, festasComVizinhas, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerVisitas, real, recusar, telefoneSeguraVaga, unidades, type ConfiguracaoLida, type VisitaLida } from './leitura.ts';
+import { CARTAO, cartaoDoTelefone, exigirInstalada, festasComVizinhas, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerVisitas, real, recusar, telefoneReservado, unidades, type ConfiguracaoLida, type VisitaLida } from './leitura.ts';
 import type { Intervalo } from './regras.ts';
 import { DIAS_LINK_ABERTO, horariosLivres, impedimento, janela, PADRAO, passou, prazoDeResposta, type Agora, type Horario, type TipoVisita } from './regras.ts';
 
@@ -59,9 +59,9 @@ async function exigirSemImpedimento(tx: DbExecutor, empresaId: string, c: Config
   if (motivo) recusar('HORARIO_OCUPADO', publico ? MSG_OCUPADO : motivo === 'FESTA' ? 'Há uma festa neste horário. Ofereça outro horário à família.'
     : motivo === 'BLOQUEIO' ? 'A Agenda está bloqueada neste horário. Ofereça outro horário à família.' : 'As vagas deste horário acabaram. Ofereça outro horário à família.');
 }
-/** Regra 12 antes de a equipe reservar ou reativar um horário. A empresa já está em FOR UPDATE: nenhum pedido da família corre junto. */
+/** Regra 12: todo pedido segura a vaga, mas a equipe só confirma ou oferece um horário por família. A empresa já está em FOR UPDATE: nenhum pedido da família corre junto. */
 async function exigirTelefoneLivre(tx: DbExecutor, v: Pick<VisitaLida, 'id' | 'empresaId' | 'telefone'>) {
-  if (v.telefone && await telefoneSeguraVaga(tx, v.empresaId, v.telefone.replace(/\D/g, ''), v.id)) recusar('TELEFONE_JA_TEM_VISITA', 'Esta família já tem outro horário reservado. Recuse ou cancele o outro antes.');
+  if (v.telefone && await telefoneReservado(tx, v.empresaId, v.telefone.replace(/\D/g, ''), v.id)) recusar('TELEFONE_JA_TEM_VISITA', 'Esta família já tem outra visita confirmada ou outro horário oferecido. Recuse ou cancele o outro antes.');
 }
 /** Outro horário precisa ser outro: repetir o mesmo não muda nada. */
 const exigirOutroHorario = (v: VisitaLida, h: Horario) => { if (v.situacao === 'CONFIRMADA' && h.data === v.data && h.inicio === v.inicio) recusar('MESMO_HORARIO', 'A visita já está marcada neste horário. Escolha outro.'); };
@@ -124,12 +124,12 @@ export async function horariosParaFamilia(tx: DbExecutor, empresaId: string, p: 
 }
 
 type NovaVisita = { empresaId: string; unidadeId: string | null; tipo: TipoVisita; origem: 'SITE' | 'CONVITE' | 'WALLE' | 'EQUIPE'; cartao: { contatoId: string } | { fechamentoId: string }; h: Horario; pessoas: number;
-  festaData?: string; festaConvidados?: number; seguraVaga: boolean; venceEm: Date | null; chave: string; pedidoHash: string; usuarioId: string | null };
+  festaData?: string; festaConvidados?: number; venceEm: Date | null; chave: string; pedidoHash: string; usuarioId: string | null };
 async function inserirVisita(tx: DbExecutor, n: NovaVisita) {
-  return (await tx.query<{ id: string }>(`INSERT INTO visitas(empresa_id,estabelecimento_id,tipo,contato_id,fechamento_id,origem,situacao,data,inicio,fim,pessoas,festa_data,festa_convidados,segura_vaga,vence_em,chave_hash,pedido_hash,criada_por,atualizada_por)
-      VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8::date,$9::time,$10::time,$11,$12::date,$13,$14,$15::timestamptz,$16,$17,$18::uuid,$18::uuid) RETURNING id::text AS id`,
+  return (await tx.query<{ id: string }>(`INSERT INTO visitas(empresa_id,estabelecimento_id,tipo,contato_id,fechamento_id,origem,situacao,data,inicio,fim,pessoas,festa_data,festa_convidados,vence_em,chave_hash,pedido_hash,criada_por,atualizada_por)
+      VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8::date,$9::time,$10::time,$11,$12::date,$13,$14::timestamptz,$15,$16,$17::uuid,$17::uuid) RETURNING id::text AS id`,
     [n.empresaId, n.unidadeId, n.tipo, 'contatoId' in n.cartao ? n.cartao.contatoId : null, 'fechamentoId' in n.cartao ? n.cartao.fechamentoId : null, n.origem, n.venceEm ? 'PEDIDA' : 'CONFIRMADA', n.h.data, n.h.inicio, n.h.fim, n.pessoas,
-      n.festaData ?? null, n.festaConvidados ?? null, n.seguraVaga, n.venceEm?.toISOString() ?? null, sha(n.chave), n.pedidoHash, n.usuarioId])).rows[0].id;
+      n.festaData ?? null, n.festaConvidados ?? null, n.venceEm?.toISOString() ?? null, sha(n.chave), n.pedidoHash, n.usuarioId])).rows[0].id;
 }
 
 /** Contato novo no funil, sem criar cliente: pedido falso não vira cadastro. */
@@ -160,10 +160,9 @@ export async function pedirVisita(tx: DbExecutor, empresaId: string, entrada: un
   const c = await configuracaoPublica(tx, empresaId, p), agora = await lerAgora(tx);
   const h = await exigirLivreNaGrade(tx, empresaId, c, agora, p, false);
   if (p.festaData && p.festaData < agora.data) recusar('DATA_INVALIDA', 'A data da festa já passou.', 400);
-  const seguraVaga = !(await telefoneSeguraVaga(tx, empresaId, p.telefone));
   const cartao = await cartaoDoTelefone(tx, empresaId, p.telefone) ?? await criarContato(tx, empresaId, p.unidadeId, 'FORMULARIO_SITE', p);
   const origem = p.tipo === 'DEGUSTACAO' ? 'CONVITE' as const : 'SITE' as const;
-  const visitaId = await inserirVisita(tx, { empresaId, unidadeId: p.unidadeId, tipo: p.tipo, origem, cartao, h, pessoas: p.pessoas, festaData: p.festaData, festaConvidados: p.festaConvidados, seguraVaga,
+  const visitaId = await inserirVisita(tx, { empresaId, unidadeId: p.unidadeId, tipo: p.tipo, origem, cartao, h, pessoas: p.pessoas, festaData: p.festaData, festaConvidados: p.festaConvidados,
     venceEm: prazoDeResposta(agora, h), chave: p.chave, pedidoHash: hash, usuarioId: null });
   await gravarLink(tx, empresaId, visitaId, token);
   await auditar(tx, 'VISITA_PEDIDA', visitaId, null, { empresaId, ...h, tipo: p.tipo, origem });
@@ -225,18 +224,13 @@ export async function comandarPelaFamilia(tx: DbExecutor, token: string, entrada
     if (!c.ativa) recusar('VISITA_INDISPONIVEL', 'As visitas não estão disponíveis.', 404);
     const h = await exigirLivreNaGrade(tx, e, c, agora, i, false, v.id), prazo = prazoDeResposta(agora, h);
     exigirOutroHorario(v, h);
-    if (v.situacao === 'PEDIDA') {
-      // O pedido vencido volta a valer: se outro deste telefone ocupou a vez, este entra sem segurar vaga, com a mesma resposta (regra 12).
-      if (v.telefone) await travarTelefone(tx, e, v.telefone.replace(/\D/g, ''));
-      const seguraVaga = !v.telefone || !(await telefoneSeguraVaga(tx, e, v.telefone.replace(/\D/g, ''), v.id));
-      await gravar(tx, v, null, { data: h.data, inicio: h.inicio, fim: h.fim, venceEm: prazo, seguraVaga, avisoPendente: false, recado: null }, true);
-    }
+    if (v.situacao === 'PEDIDA') await gravar(tx, v, null, { data: h.data, inicio: h.inicio, fim: h.fim, venceEm: prazo, avisoPendente: false, recado: null }, true);
     else await gravar(tx, v, null, { novaData: h.data, novaInicio: h.inicio, novaFim: h.fim, novaPor: 'FAMILIA', novaVenceEm: prazo, novaAcaoId: null, avisoPendente: false, recado: null });
   } else {
     if (situacao !== 'OUTRO_HORARIO') recusar('VISITA_MUDOU', MSG_MUDOU);
     const h = { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! };
     await exigirSemImpedimento(tx, e, await configuracaoDe(tx, v), agora, h, v.id, true);
-    await gravar(tx, v, null, { situacao: 'CONFIRMADA', data: h.data, inicio: h.inicio, fim: h.fim, venceEm: null, seguraVaga: true, avisoPendente: false, recado: null }, true);
+    await gravar(tx, v, null, { situacao: 'CONFIRMADA', data: h.data, inicio: h.inicio, fim: h.fim, venceEm: null, avisoPendente: false, recado: null }, true);
     // Quem sugeriu o horário responde pela próxima ação, e só a que essa pessoa viu pode ser trocada. Ação combinada depois fica como está.
     const usuarioId = v.atualizadaPor ?? v.recebidaPor, aberta = noFunil(v) ? (await acaoAberta(tx, e, v.alvo))?.id ?? null : null;
     if (!usuarioId || !v.recebidaPor || (aberta !== null && aberta !== v.novaAcaoId)) await marcarFunilPendente(tx, v);
@@ -257,15 +251,15 @@ async function travarVisita(tx: DbExecutor, empresaId: string, id: string, revis
   return v;
 }
 
-type Mudanca = Partial<Pick<VisitaLida, 'situacao' | 'data' | 'inicio' | 'fim' | 'venceEm' | 'seguraVaga' | 'recebidaPor' | 'recado' | 'encerradaPor' | 'resultado' | 'avisoPendente' | 'novaData' | 'novaInicio' | 'novaFim' | 'novaPor' | 'novaVenceEm' | 'novaAcaoId' | 'funilPendente'>>;
+type Mudanca = Partial<Pick<VisitaLida, 'situacao' | 'data' | 'inicio' | 'fim' | 'venceEm' | 'recebidaPor' | 'recado' | 'encerradaPor' | 'resultado' | 'avisoPendente' | 'novaData' | 'novaInicio' | 'novaFim' | 'novaPor' | 'novaVenceEm' | 'novaAcaoId' | 'funilPendente'>>;
 const SEM_NOVA = { novaData: null, novaInicio: null, novaFim: null, novaPor: null, novaVenceEm: null, novaAcaoId: null };
 /** Grava a visita inteira, já travada e conferida pela revisão: o que não está em `m` fica como foi lido. */
 async function gravar(tx: DbExecutor, v: VisitaLida, usuarioId: string | null, m: Mudanca, limparNova = false) {
   const n = { ...v, ...(limparNova ? SEM_NOVA : {}), ...m };
-  await tx.query(`UPDATE visitas SET situacao=$4,data=$5::date,inicio=$6::time,fim=$7::time,vence_em=$8::timestamptz,segura_vaga=$9,recebida_por=$10::uuid,recado=$11,encerrada_por=$12,resultado=$13,aviso_pendente=$14,
-      nova_data=$15::date,nova_inicio=$16::time,nova_fim=$17::time,nova_por=$18,nova_vence_em=$19::timestamptz,nova_acao_id=$20::uuid,funil_pendente=$21,revisao=revisao+1,atualizada_em=clock_timestamp(),atualizada_por=coalesce($3::uuid,atualizada_por)
+  await tx.query(`UPDATE visitas SET situacao=$4,data=$5::date,inicio=$6::time,fim=$7::time,vence_em=$8::timestamptz,recebida_por=$9::uuid,recado=$10,encerrada_por=$11,resultado=$12,aviso_pendente=$13,
+      nova_data=$14::date,nova_inicio=$15::time,nova_fim=$16::time,nova_por=$17,nova_vence_em=$18::timestamptz,nova_acao_id=$19::uuid,funil_pendente=$20,revisao=revisao+1,atualizada_em=clock_timestamp(),atualizada_por=coalesce($3::uuid,atualizada_por)
     WHERE empresa_id=$1::uuid AND id=$2::uuid`,
-    [v.empresaId, v.id, usuarioId, n.situacao, n.data, n.inicio, n.fim, n.venceEm?.toISOString() ?? null, n.seguraVaga, n.recebidaPor, n.recado, n.encerradaPor, n.resultado, n.avisoPendente,
+    [v.empresaId, v.id, usuarioId, n.situacao, n.data, n.inicio, n.fim, n.venceEm?.toISOString() ?? null, n.recebidaPor, n.recado, n.encerradaPor, n.resultado, n.avisoPendente,
       n.novaData, n.novaInicio, n.novaFim, n.novaPor, n.novaVenceEm?.toISOString() ?? null, n.novaAcaoId, n.funilPendente]);
 }
 
@@ -327,6 +321,11 @@ export async function listarVisitas(tx: DbExecutor, empresaId: string, podeEdita
     const datas = futuras.filter(v => v.unidadeId === u).map(v => v.data).sort();
     festas.set(u, await festasComVizinhas(tx, empresaId, u, datas[0], datas[datas.length - 1]));
   }
+  // Regra 12: a mesma família com mais de um pedido ou visita pela frente. As ativas vêm todas em EM_ABERTO.
+  const ativa = (v: VisitaLida) => ['AGUARDANDO', 'OUTRO_HORARIO', 'TROCA_PEDIDA'].includes(real(v, agora)) || (real(v, agora) === 'CONFIRMADA' && !passou(agora, v));
+  const chaveTelefone = (v: VisitaLida) => v.telefone ? chaveTravaTelefone(empresaId, v.telefone.replace(/\D/g, '')) : v.id;
+  const porTelefone = new Map<string, number>();
+  for (const v of lidas.filter(ativa)) porTelefone.set(chaveTelefone(v), (porTelefone.get(chaveTelefone(v)) ?? 0) + 1);
   const itens = lidas.map(v => {
     const situacao = real(v, agora), c = configuracoes.find(x => x.unidadeId === v.unidadeId && x.tipo === v.tipo);
     const conflitoComFesta = futuras.includes(v) && !!c && impedimento(c, v, { festas: festas.get(v.unidadeId) ?? [], bloqueios: [], visitas: [] }) === 'FESTA';
@@ -334,7 +333,7 @@ export async function listarVisitas(tx: DbExecutor, empresaId: string, podeEdita
     const semResposta = v.situacao === 'PEDIDA' && situacao === 'NAO_MARCADA' && v.cartaoAberto;
     return { id: v.id, unidadeId: v.unidadeId, tipo: v.tipo, origem: v.origem, situacao, data: v.data, inicio: v.inicio, fim: v.fim, pessoas: v.pessoas, festaData: v.festaData, festaConvidados: v.festaConvidados,
       novoHorario: situacao === 'OUTRO_HORARIO' || situacao === 'TROCA_PEDIDA' ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : null, responderAte: situacao === 'AGUARDANDO' ? v.venceEm : situacao === 'TROCA_PEDIDA' ? v.novaVenceEm : null,
-      jaTemVisita: !v.seguraVaga, conflitoComFesta, comoFoi, semResposta, funilPendente: v.funilPendente && noFunil(v), avisoPendente: v.avisoPendente, recado: v.recado, resultado: v.resultado, encerradaPor: v.encerradaPor, recebidaPor: v.recebidaPor, revisao: v.revisao, alvo: v.alvo, nome: v.nome,
+      jaTemVisita: ativa(v) && (porTelefone.get(chaveTelefone(v)) ?? 0) > 1, conflitoComFesta, comoFoi, semResposta, funilPendente: v.funilPendente && noFunil(v), avisoPendente: v.avisoPendente, recado: v.recado, resultado: v.resultado, encerradaPor: v.encerradaPor, recebidaPor: v.recebidaPor, revisao: v.revisao, alvo: v.alvo, nome: v.nome,
       ...(podeEditar ? { telefone: v.telefone } : {}), criadaEm: v.criadaEm,
       precisa: situacao === 'AGUARDANDO' || situacao === 'TROCA_PEDIDA' || conflitoComFesta || comoFoi || falta || semResposta || v.avisoPendente || (v.funilPendente && noFunil(v)) };
   });
@@ -370,7 +369,7 @@ async function marcar(tx: DbExecutor, g: Gestor, i: Extract<ComandoVisita, { aca
     await travarTelefone(tx, g.empresaId, i.quem.telefone);
     cartao = await cartaoDoTelefone(tx, g.empresaId, i.quem.telefone) ?? await criarContato(tx, g.empresaId, i.unidadeId, i.quem.canal, { ...i.quem, chave: i.chave });
   }
-  const id = await inserirVisita(tx, { empresaId: g.empresaId, unidadeId: i.unidadeId, tipo: i.tipo, origem: 'EQUIPE', cartao, h, pessoas: i.pessoas, seguraVaga: true, venceEm: null, chave: i.chave, pedidoHash: hash, usuarioId: g.usuarioId });
+  const id = await inserirVisita(tx, { empresaId: g.empresaId, unidadeId: i.unidadeId, tipo: i.tipo, origem: 'EQUIPE', cartao, h, pessoas: i.pessoas, venceEm: null, chave: i.chave, pedidoHash: hash, usuarioId: g.usuarioId });
   const [v] = await lerVisitas(tx, g.empresaId, 'v.id=$2::uuid', [id]);
   if (!v.cartaoAberto) recusar('CARTAO_ENCERRADO', 'Esta oportunidade já foi encerrada. Atualize a tela.');
   await exigirTelefoneLivre(tx, v);
@@ -383,7 +382,7 @@ async function marcar(tx: DbExecutor, g: Gestor, i: Extract<ComandoVisita, { aca
 async function confirmar(tx: DbExecutor, g: Gestor, v: VisitaLida, agora: Agora, h: Horario, funil: { recebidaPor: string; acaoEsperada: string | null }, recado?: string, avisar = true) {
   await exigirSemImpedimento(tx, g.empresaId, await configuracaoDe(tx, v), agora, h, v.id);
   await exigirTelefoneLivre(tx, v);
-  await gravar(tx, v, g.usuarioId, { situacao: 'CONFIRMADA', data: h.data, inicio: h.inicio, fim: h.fim, venceEm: null, seguraVaga: true, recebidaPor: funil.recebidaPor, recado: recado ?? null, avisoPendente: avisar }, true);
+  await gravar(tx, v, g.usuarioId, { situacao: 'CONFIRMADA', data: h.data, inicio: h.inicio, fim: h.fim, venceEm: null, recebidaPor: funil.recebidaPor, recado: recado ?? null, avisoPendente: avisar }, true);
   await agendarVisita(tx, v, h, { usuarioId: g.usuarioId, recebidaPor: funil.recebidaPor, esperada: funil.acaoEsperada });
 }
 
@@ -414,7 +413,7 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
       await exigirTelefoneLivre(tx, v);
       // A ação que a tela mostrou é a que a família poderá trocar ao aceitar.
       if (noFunil(v) && ((await acaoAberta(tx, g.empresaId, v.alvo))?.id ?? null) !== i.acaoEsperada) conflito('A próxima ação mudou. Atualize a tela antes de salvar.');
-      await gravar(tx, v, g.usuarioId, { novaData: h.data, novaInicio: h.inicio, novaFim: h.fim, novaPor: 'BUFFET', novaVenceEm: prazo, novaAcaoId: noFunil(v) ? i.acaoEsperada : null, seguraVaga: true, recebidaPor: i.recebidaPor, recado: i.recado ?? null, avisoPendente: true });
+      await gravar(tx, v, g.usuarioId, { novaData: h.data, novaInicio: h.inicio, novaFim: h.fim, novaPor: 'BUFFET', novaVenceEm: prazo, novaAcaoId: noFunil(v) ? i.acaoEsperada : null, recebidaPor: i.recebidaPor, recado: i.recado ?? null, avisoPendente: true });
       break;
     }
     case 'recusar':

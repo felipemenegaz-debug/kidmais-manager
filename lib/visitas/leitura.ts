@@ -62,8 +62,8 @@ export const CARTAO = `(CASE WHEN v.fechamento_id IS NOT NULL THEN vf.status <> 
   ELSE k.status <> ALL(ARRAY['DESCARTADO',${STATUS_REMOVIDOS.map(s => `'${s}'`).join(',')}]) AND coalesce(kf.status,'') <> 'CANCELADO' END)`;
 const JUNCOES = `LEFT JOIN marketing_contatos k ON k.empresa_id=v.empresa_id AND k.id=v.contato_id LEFT JOIN fechamentos kf ON kf.empresa_id=v.empresa_id AND kf.id=k.fechamento_id
   LEFT JOIN fechamentos vf ON vf.empresa_id=v.empresa_id AND vf.id=v.fechamento_id`;
-const SEGURA_ATUAL = `v.segura_vaga AND ${CARTAO} AND (v.situacao='CONFIRMADA' OR (v.situacao='PEDIDA' AND v.nova_por IS NULL AND v.vence_em > clock_timestamp()))`;
-const SEGURA_NOVA = `v.segura_vaga AND ${CARTAO} AND v.nova_vence_em > clock_timestamp()`;
+const SEGURA_ATUAL = `${CARTAO} AND (v.situacao='CONFIRMADA' OR (v.situacao='PEDIDA' AND v.nova_por IS NULL AND v.vence_em > clock_timestamp()))`;
+const SEGURA_NOVA = `${CARTAO} AND v.nova_vence_em > clock_timestamp()`;
 
 export async function lerOcupacao(tx: DbExecutor, empresaId: string, c: Configuracao & { unidadeId: string | null; tipo: TipoVisita }, de: string, ate: string, semVisita: string | null = null): Promise<Ocupacao> {
   const bloqueios = (await listarBloqueiosAtivosPorPeriodo(de, ate, tx, { empresaId, estabelecimentoId: c.unidadeId }))
@@ -76,17 +76,18 @@ export async function lerOcupacao(tx: DbExecutor, empresaId: string, c: Configur
   return { bloqueios, visitas, festas: c.festaImpede ? await festasComVizinhas(tx, empresaId, c.unidadeId, de, ate) : [] };
 }
 
-/** Regra 12: este telefone já segura uma vaga que ainda não passou, sem contar `semVisita`. Chamar com a trava do telefone, ou com a empresa em FOR UPDATE. */
-export async function telefoneSeguraVaga(tx: DbExecutor, empresaId: string, telefone: string, semVisita: string | null = null) {
+/** Regra 12: este telefone já tem visita confirmada que não passou, ou horário oferecido pelo buffet ainda valendo, sem contar `semVisita`. Chamar com a
+ *  empresa em FOR UPDATE. Pedido que só espera resposta não conta: ele segura a vaga dele até o buffet escolher. */
+export async function telefoneReservado(tx: DbExecutor, empresaId: string, telefone: string, semVisita: string) {
   return (await tx.query(`SELECT 1 FROM visitas v ${JUNCOES} LEFT JOIN clientes cl ON cl.empresa_id=v.empresa_id AND cl.id=vf.cliente_id
-     WHERE v.empresa_id=$1::uuid AND ($3::uuid IS NULL OR v.id<>$3::uuid) AND (k.telefone=ANY($2::text[]) OR cl.telefone=ANY($2::text[]) OR cl.whatsapp=ANY($2::text[]))
-       AND ((${SEGURA_ATUAL} AND (v.data+v.fim) AT TIME ZONE 'America/Sao_Paulo' > clock_timestamp()) OR (${SEGURA_NOVA})) LIMIT 1`,
+     WHERE v.empresa_id=$1::uuid AND v.id<>$3::uuid AND (k.telefone=ANY($2::text[]) OR cl.telefone=ANY($2::text[]) OR cl.whatsapp=ANY($2::text[]))
+       AND ${CARTAO} AND ((v.situacao='CONFIRMADA' AND (v.data+v.fim) AT TIME ZONE 'America/Sao_Paulo' > clock_timestamp()) OR (v.nova_por='BUFFET' AND v.nova_vence_em > clock_timestamp())) LIMIT 1`,
     [empresaId, variantesTelefone(telefone), semVisita])).rows.length > 0;
 }
 
 export type VisitaLida = {
   id: string; empresaId: string; unidadeId: string | null; tipo: TipoVisita; origem: string; situacao: SituacaoGravada; data: string; inicio: string; fim: string; pessoas: number;
-  festaData: string | null; festaConvidados: number | null; seguraVaga: boolean; venceEm: Date | null; novaData: string | null; novaInicio: string | null; novaFim: string | null;
+  festaData: string | null; festaConvidados: number | null; venceEm: Date | null; novaData: string | null; novaInicio: string | null; novaFim: string | null;
   novaPor: 'BUFFET' | 'FAMILIA' | null; novaVenceEm: Date | null; novaAcaoId: string | null; recebidaPor: string | null; acaoId: string | null; funilPendente: boolean; recado: string | null; encerradaPor: string | null; resultado: string | null;
   avisoPendente: boolean; revisao: number; criadaEm: Date; atualizadaPor: string | null; alvo: Alvo; cartaoAberto: boolean; cartaoStatus: string; nome: string | null; telefone: string | null;
 };
@@ -94,7 +95,7 @@ type LinhaVisita = Omit<VisitaLida, 'alvo'> & { contatoId: string | null; fecham
 /** O alvo é o cartão de hoje: contato que virou negociação leva a visita junto. */
 export async function lerVisitas(tx: DbExecutor, empresaId: string, corte: string, valores: unknown[] = [], travar = false): Promise<VisitaLida[]> {
   return (await tx.query<LinhaVisita>(`SELECT v.id::text AS id, v.empresa_id::text AS "empresaId", v.estabelecimento_id::text AS "unidadeId", v.tipo, v.origem, v.situacao, v.data::text AS data,
-      to_char(v.inicio,'HH24:MI') AS inicio, to_char(v.fim,'HH24:MI') AS fim, v.pessoas, v.festa_data::text AS "festaData", v.festa_convidados AS "festaConvidados", v.segura_vaga AS "seguraVaga",
+      to_char(v.inicio,'HH24:MI') AS inicio, to_char(v.fim,'HH24:MI') AS fim, v.pessoas, v.festa_data::text AS "festaData", v.festa_convidados AS "festaConvidados",
       v.vence_em AS "venceEm", v.nova_data::text AS "novaData", to_char(v.nova_inicio,'HH24:MI') AS "novaInicio", to_char(v.nova_fim,'HH24:MI') AS "novaFim", v.nova_por AS "novaPor", v.nova_vence_em AS "novaVenceEm", v.nova_acao_id::text AS "novaAcaoId", v.funil_pendente AS "funilPendente",
       v.recebida_por::text AS "recebidaPor", v.acao_id::text AS "acaoId", v.recado, v.encerrada_por AS "encerradaPor", v.resultado, v.aviso_pendente AS "avisoPendente", v.revisao, v.criada_em AS "criadaEm",
       v.atualizada_por::text AS "atualizadaPor", k.id::text AS "contatoId", coalesce(v.fechamento_id,k.fechamento_id)::text AS "fechamentoId", ${CARTAO} AS "cartaoAberto",
