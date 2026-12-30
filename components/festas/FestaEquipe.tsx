@@ -128,6 +128,7 @@ export const MSG_REPETIDO_LINK_TROCADO = 'O link já tinha sido trocado. Toque e
 export const MSG_LINK_TROCADO_FORA = 'O link foi trocado em outra aba ou por outra pessoa. Para mandar por aqui, use Gerar link novo.';
 export const MSG_CONVITE_VENCEU = 'O convite venceu antes do comando: nenhum link novo foi gerado. Convide de novo para mandar outro prazo.';
 export const MSG_SEM_COPIAR = 'Não foi possível copiar: selecione o texto acima.';
+export const MSG_ENVIANDO = 'Enviando… aguarde a resposta.';
 export const MSG_AGUARDE_RECARGA = 'Aguarde a equipe recarregar.';
 /** P3 (g) do teste de 28/12: o aviso verde chega antes da releitura (3 a 5 s em staging); até ela voltar, o aviso diz que os números vão mudar. */
 export const MSG_ATUALIZANDO = 'Atualizando a equipe…';
@@ -749,7 +750,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const alertas = <div ref={alertasRef} className={styles.aVista}>
     {erro && <div className={styles.warning} role="alert"><p>{erro}</p>
       {telaAntiga && <button type="button" onClick={() => void recarregarTela()}>Recarregar a equipe</button>}</div>}
-    {estado.fase === 'ENVIANDO' && <p role="status" className={styles.muted}>Enviando… aguarde a resposta.</p>}
+    {estado.fase === 'ENVIANDO' && <p className={styles.muted} data-enviando="">{MSG_ENVIANDO}</p>}
     {(estado.fase === 'INCERTO' || estado.fase === 'CONFERINDO') && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
       <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
       <div className={styles.actions}><button ref={tentarRef} type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
@@ -1243,9 +1244,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   return <section aria-labelledby="equipe-titulo">
     <section className={styles.card}>
       <h2 id="equipe-titulo">Equipe da festa</h2>
-      {/* O leitor de tela só é avisado quando o texto entra numa área que já existia: esta fica sempre montada, vazia sem aviso.
-          O aviso verde, que nasce onde a pessoa clicou, é só para a vista (sem role), para não ser lido duas vezes. */}
-      <p role="status" className={styles.soLeitor} data-anuncio="">{aviso ? avisoComRecarga : null}</p>
+      {/* O leitor de tela só é avisado quando o texto entra numa área que já existia: esta fica sempre montada, vazia sem envio nem aviso.
+          O "Enviando…" e o aviso verde, que nascem perto de onde a pessoa clicou, são só para a vista (sem role), para não serem lidos duas vezes. */}
+      <p role="status" className={styles.soLeitor} data-anuncio="">{estado.fase === 'ENVIANDO' ? MSG_ENVIANDO : aviso ? avisoComRecarga : null}</p>
       <p>Horário da festa: {diaBr(dados.horarioFesta.data)} {dados.horarioFesta.inicio ? `${dados.horarioFesta.inicio} – ${dados.horarioFesta.fim ?? '?'}` : '(horário não informado)'}</p>
       {!dados.horarioInformado && <p className={styles.muted}>{MSG_HORARIO_NAO_INFORMADO}</p>}
       {dados.cancelada && <p className={styles.warning}>Contratação cancelada: a equipe fica só para consulta.</p>}
