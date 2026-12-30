@@ -104,7 +104,7 @@ export function juntarFaltantes(pontos: PontoForm[], minimo: number, maximo: num
   const existentes = new Set(pontos.filter((p) => p.convidados.trim()).map((p) => numero(p.convidados)));
   const todas = quantidadesDoPacote(minimo, maximo, intervalo);
   const novas = todas.filter((q) => !existentes.has(q));
-  if (todas.length === 0 || (novas.length > 0 && pontos.length + novas.length > MAXIMO_PONTOS)) return null;
+  if (todas.length === 0 || (novas.length > 0 && pontos.filter((p) => p.convidados.trim() || p.valor.trim()).length + novas.length > MAXIMO_PONTOS)) return null;
   if (novas.length === 0) return pontos;
   const posicao = (p: PontoForm) => p.convidados.trim() && Number.isFinite(numero(p.convidados)) ? numero(p.convidados) : Number.MAX_SAFE_INTEGER;
   return [...pontos, ...novas.map((q) => ({ convidados: String(q), valor: '' }))].sort((a, b) => posicao(a) - posicao(b));
@@ -208,8 +208,8 @@ export function PrecosPorQuantidade({ pontos, onChange, limites, onLimites }: {
     </div>
     {pontos.length > 0 && <PreencherPrecos somar={acrescimoTexto} onSomar={setAcrescimo} cada={<>a cada <b>{intervaloTela}</b> convidados</>}
       vazios={aCompletar} criar={somarOk ? faltam : 0} aRecalcular={aRecalcular} recalcular="Recalcular todos"
-      dica={!somarOk ? 'Informe quanto somar.' : !comFaltantes ? `São quantidades demais (o limite é ${MAXIMO_PONTOS}). Aumente o intervalo para criar as que faltam.`
-        : faltam > 0 ? `${faltam === 1 ? 'Falta 1 quantidade' : `Faltam ${faltam} quantidades`} entre ${minimo} e ${maximo}. Elas entram na lista ao preencher.` : aCompletar + aRecalcular > 0 ? null
+      dica={!somarOk ? 'Informe quanto somar.' : !comFaltantes ? `De ${intervaloTela} em ${intervaloTela} seriam mais de ${MAXIMO_PONTOS} quantidades. Para criar outras, aumente o intervalo.`
+        : faltam > 0 ? `Para ir de ${minimo} a ${maximo}, de ${intervaloTela} em ${intervaloTela}, ${faltam === 1 ? 'entra mais 1 quantidade' : `entram mais ${faltam} quantidades`} na lista.` : aCompletar + aRecalcular > 0 ? null
         : centavos(ordem[0].ponto.valor) ? 'Os preços já seguem esta conta.' : `Digite o preço de ${ordem[0].ponto.convidados || minimo} convidados na lista para começar.`}
       onPreencher={() => preencher(completados)} onRecalcular={() => preencher(recalculados)}
       pendente={vazios > 0 ? `Digite o preço de ${ordem[0].ponto.convidados || minimo} convidados na lista e preencha de novo.` : null}

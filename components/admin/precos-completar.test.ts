@@ -113,7 +113,7 @@ test('Felipe, 30/12: preencher e recalcular criam as quantidades que faltam, con
   // Só três linhas criadas à mão, de 20 a 100: as outras seis nascem já com preço.
   const t = comPai(lista(['20', '3000'], ['30', '3500'], ['40', '4000']));
   assert.deepEqual([t.quadro().criar, t.quadro().vazios], [6, 6]);
-  assert.match(t.quadro().dica!, /Faltam 6 quantidades entre 20 e 100/);
+  assert.match(t.quadro().dica!, /Para ir de 20 a 100, de 10 em 10, entram mais 6 quantidades/);
   t.quadro().onPreencher();
   assert.deepEqual(t.pontos(), lista(['20', '3000'], ['30', '3500'], ['40', '4000'], ['50', '4500,00'], ['60', '5000,00'], ['70', '5500,00'], ['80', '6000,00'], ['90', '6500,00'], ['100', '7000,00']));
   assert.match(texto(t.render()), /Cobre 20 a 100 convidados/);
@@ -140,6 +140,7 @@ test('criar as que faltam nunca tira nem muda linha digitada, respeita o limite 
   assert.deepEqual(m.juntarFaltantes(digitada, 20, 60, 20)!.map((p) => p.convidados), ['20', '40', '55', '60', '']);
   assert.equal(m.juntarFaltantes(digitada, 20, 10000, 1), null, 'passaria de 40 linhas');
   assert.equal(m.juntarFaltantes(lista(['20', '1'], ['59', '2']), 20, 59, 1)!.length, 40, 'o limite exato cabe');
+  assert.equal(m.juntarFaltantes(lista(['20', '1'], ['', ''], ['59', '2']), 20, 59, 1)!.length, 41, 'linha em branco não conta no limite: o servidor a ignora');
   const completa = tela(['3000']);
   assert.equal(m.juntarFaltantes(completa, 20, 100, 10), completa, 'nada falta: a mesma lista');
   const q = (...n: number[]) => n.map((c) => ({ convidados: String(c), valor: '1' }));

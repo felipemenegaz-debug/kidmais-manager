@@ -35,7 +35,7 @@ export function PreencherPrecos({ somar, onSomar, cada, vazios, criar = 0, aReca
       <input ref={campo} className={styles.inline} inputMode="decimal" aria-label="Valor a somar" placeholder="0,00" value={somar}
         onChange={(e) => onSomar(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
       {cada}.</p>
-    <p className={styles.fraco}>{criar > 0 ? 'Os dois botões criam as quantidades que faltam. O primeiro completa só os preços vazios.' : '“Preencher” completa só os preços vazios.'} “{recalcular}” refaz os outros a partir do primeiro preço.</p>
+    <p className={styles.fraco}>{criar > 0 ? 'Os dois botões criam as quantidades que ainda não estão na lista. O primeiro completa só os preços vazios.' : '“Preencher” completa só os preços vazios.'} “{recalcular}” refaz os outros a partir do primeiro preço.</p>
     <div className={styles.acoesCompletar}>
       <button type="button" onClick={onPreencher} disabled={vazios + criar === 0}>{criar > 0 ? `Criar ${criar} ${criar === 1 ? 'quantidade' : 'quantidades'}${vazios > 0 ? ' e preencher' : ''}` : vazios > 0 ? `Preencher ${vazios} ${vazios === 1 ? 'preço vazio' : 'preços vazios'}` : 'Preencher vazios'}</button>
       <button type="button" onClick={onRecalcular} disabled={aRecalcular === 0}>{recalcular}</button>
