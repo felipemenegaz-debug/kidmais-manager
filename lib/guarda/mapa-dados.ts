@@ -151,6 +151,9 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   // 168 (convites da equipe): termos e eventos são histórico da contratação do profissional; hashes e estados são técnicos. Os
   // conflitos confirmados (id da escala + intervalo de trabalho do profissional da oferta, r5) são histórico da oferta (r6, P2 do Astra).
   festa_vaga_reservas: { SEM_DADO_PESSOAL: "termos_hash" },
+  // 187: o único nome é o do adulto que chegou sem convite, com o prazo do convite. Quantidades não identificam ninguém.
+  festa_chegadas: { CONTRATO: "nome", SEM_DADO_PESSOAL: "motivo pedido_hash resposta_codigo tipo" },
+  festa_porta_regras: { SEM_DADO_PESSOAL: "limite_tipo origem" },
   festa_vaga_ofertas: { HISTORICO: "termos motivo_fim conflitos_autorizados", SEM_DADO_PESSOAL: "estado termos_hash token_hash" },
   festa_vaga_aceites: { HISTORICO: "termos", SEM_DADO_PESSOAL: "origem termos_hash" },
   festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
@@ -302,6 +305,7 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   plataforma_empresas_cadastro: { EMPRESA: "documento_fiscal email implantacao nome_empresarial observacoes responsavel_nome telefone" },
   plataforma_interessadas: { EMPRESA: "documento_fiscal email nome nome_empresarial observacoes responsavel_nome status telefone" },
   possiveis_duplicidades_cliente: { CLIENTE: "motivos observacoes", SEM_DADO_PESSOAL: "status" },
+  porta_regras_empresa: { SEM_DADO_PESSOAL: "limite_tipo" },
   precos_adicional: { SEM_DADO_PESSOAL: "observacoes" },
   precos_pacote: { SEM_DADO_PESSOAL: "categoria_horario observacoes tipo_calculo" },
   // 151: o nome de referência da cliente, as condições congeladas e o motivo interno são da negociação (como observacoes_negociacao).

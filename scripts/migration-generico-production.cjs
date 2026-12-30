@@ -755,6 +755,14 @@ const MIGRATIONS = Object.freeze({
     // pede a posse dela; nenhuma coluna, linha ou gatilho dela muda. Os gatilhos (SECURITY INVOKER) leem e
     // travam proposta_fechamento_versoes com o papel de quem escreve na tabela nova, em execução. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['proposta_fechamento_versoes'], funcoes: [], referenciadas: ['proposta_fechamento_versoes']}}),
+  '187': congelar({escopo: 'porta da festa (chegada dos convidados): três tabelas novas vazias, porta_regras_empresa (regra do buffet sobre quem não paga, uma linha por versão), festa_porta_regras (a regra que vale na festa) e festa_chegadas (cada chegada marcada, só quantidades e só acréscimo; desfazer é outra linha), com três funções e cinco gatilhos só nelas; nenhuma tabela, coluna, função, gatilho ou linha existente muda; as FKs travam empresas, usuarios_administrativos, festas, convites e convite_familias em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 187 e fica atrás de PORTA_FESTA_ENABLED, desligada por padrão; exige a 016, a 056, a 073 e a 074; aplicação só pelo registro',
+    arquivos: [['precheck', 'database/checks/20261229_187_precheck.sql', 'afe1992af9e37e7e6e92609edb9c0c8cb71ccfd6732a6fc23fbddd12f0623158'],
+      ['migration', 'database/migrations/20261229_187_porta_festa.sql', 'f0c4ae659401e2db777d53a9c43a725dffe67e9145d95482667a258ed85d3b8b'],
+      ['postcheck', 'database/checks/20261229_187_postcheck.sql', '092c1d8b50a130a1089543391b84a9f0ec4d90cbee933581355df3298d7261ca']],
+    criados: [tabela('porta_regras_empresa'), tabela('festa_porta_regras'), tabela('festa_chegadas'), funcao('kidmais187_festa_da_empresa()'), funcao('kidmais187_chegada_guardar()'), funcao('kidmais187_so_acrescimo()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES nas cinco tabelas citadas. Os gatilhos (SECURITY INVOKER) só leem festas, contratos,
+    // fechamentos e convites com o papel de quem escreve nas tabelas novas, em execução. Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'festas', 'convites', 'convite_familias']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1252,7 +1260,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

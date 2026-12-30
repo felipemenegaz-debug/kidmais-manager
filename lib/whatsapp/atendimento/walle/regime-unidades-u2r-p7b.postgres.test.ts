@@ -503,8 +503,10 @@ test('U2r 7b V4: worker real no regime grava só a passagem, mantém o interesse
       const e = esperado(ctx, texto);
       assert.equal(linha.estado, 'AGUARDANDO_HUMANO', `${rotulo}: conversa com a equipe`);
       assert.deepEqual(linha.interesse, INTERESSE_RELIDO, `${rotulo}: interesse relido sob a trava (nada recalculado)`);
-      const { avisoEquipe, ...contexto } = linha.contexto as Record<string, unknown> & { avisoEquipe?: Record<string, unknown> };
+      const { avisoEquipe, silencio, ...contexto } = linha.contexto as Record<string, unknown> & { avisoEquipe?: Record<string, unknown> };
       assert.deepEqual(contexto, e.contexto, `${rotulo}: memória = contexto anterior, pendente nulo e sem ultimoEntendimento`);
+      // F2 do Essencial: entrou na fila com motivo na passagem; a causa fica nula.
+      assert.deepEqual(silencio, { causa: null }, `${rotulo}: sem causa própria`);
       for (const k of ['data', 'turno', 'convidados', 'pacote', 'unidade', 'tema'] as const) assert.equal(contexto[k], ctx[k], `${rotulo}: campo da festa anterior ${k}`);
       assert.equal(contexto.pendente, null, `${rotulo}: pendente limpo`);
       assert.equal('ultimoEntendimento' in contexto, false, `${rotulo}: sem ultimoEntendimento`);
