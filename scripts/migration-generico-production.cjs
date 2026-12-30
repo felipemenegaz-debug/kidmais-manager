@@ -766,7 +766,7 @@ const MIGRATIONS = Object.freeze({
   '189': congelar({escopo: 'visita e degustação marcadas pelo cliente: cinco tabelas novas vazias, visita_configuracoes (horários por unidade, um para visita e outro para degustação), visita_periodos, visita_dias_fechados, visitas (o pedido, a resposta e o resultado, sem nome nem telefone) e visita_links (só o hash de cada link), sem função nem gatilho; oportunidades_acoes ganha só a UNIQUE (empresa_id, id), que a trava em ACCESS EXCLUSIVE até o COMMIT; nenhuma coluna, função, gatilho ou linha existente muda; as FKs travam empresas, estabelecimentos, usuarios_administrativos, marketing_contatos e fechamentos em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 189 e fica atrás de VISITAS_ENABLED, desligada por padrão; exige a 043, a 085, a 122 e a 147; aplicação só pelo registro',
     arquivos: [['precheck', 'database/checks/20261230_189_precheck.sql', '71c563cf290a6becb421ffe69217771c1340dc49a15de3e15cbccbedb9c76828'],
       ['migration', 'database/migrations/20261230_189_visitas.sql', '01d3be24d0130f0f4526683e99085fb9e99fcd5e24968740fd2776b8cdaab224'],
-      ['postcheck', 'database/checks/20261230_189_postcheck.sql', '730df4b13ce14fcf19d4574ca0cb1884711ca7939498ccc022dda85ba4b9f9ad']],
+      ['postcheck', 'database/checks/20261230_189_postcheck.sql', 'a0febb637be3349b63de3759bd56dc2910b0575d819cbf65f6baed9b776a226e']],
     criados: [tabela('visita_configuracoes'), tabela('visita_periodos'), tabela('visita_dias_fechados'), tabela('visitas'), tabela('visita_links'),
       restricaoNaTabela('oportunidades_acoes', 'kidmais189_acoes_empresa_id_uk')],
     // CREATE TABLE no schema e REFERENCES nas seis tabelas citadas; oportunidades_acoes ganha a UNIQUE por empresa. Sem GRANT.

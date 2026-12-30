@@ -4,6 +4,8 @@ DO $$
 DECLARE
   achado text;
   tabelas oid[];
+  chave oid;
+  indice oid;
 BEGIN
   SET LOCAL search_path = public, pg_catalog;
   SET LOCAL quote_all_identifiers = off;
@@ -32,12 +34,13 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = ANY(tabelas) AND NOT tgisinternal) THEN
     RAISE EXCEPTION '189: gatilho inesperado';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais189_acoes_empresa_id_uk' AND conrelid = to_regclass('public.oportunidades_acoes')
-                   AND contype = 'u' AND pg_get_constraintdef(oid) = 'UNIQUE (empresa_id, id)') THEN
+  SELECT oid, conindid INTO chave, indice FROM pg_constraint WHERE conname = 'kidmais189_acoes_empresa_id_uk' AND conrelid = to_regclass('public.oportunidades_acoes')
+     AND contype = 'u' AND pg_get_constraintdef(oid) = 'UNIQUE (empresa_id, id)';
+  IF chave IS NULL OR indice IS NULL THEN
     RAISE EXCEPTION '189: chave de oportunidades_acoes ausente ou divergente';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname LIKE 'kidmais189\_%' AND conrelid <> ALL(tabelas) AND conname <> 'kidmais189_acoes_empresa_id_uk')
-     OR EXISTS (SELECT 1 FROM pg_class c WHERE c.relname LIKE 'kidmais189\_%' AND c.relname <> 'kidmais189_acoes_empresa_id_uk'
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname LIKE 'kidmais189\_%' AND conrelid <> ALL(tabelas) AND oid <> chave)
+     OR EXISTS (SELECT 1 FROM pg_class c WHERE c.relname LIKE 'kidmais189\_%' AND c.oid <> indice
                   AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = c.oid AND i.indrelid = ANY(tabelas))) THEN
     RAISE EXCEPTION '189: objeto kidmais189_* fora das tabelas de visita';
   END IF;

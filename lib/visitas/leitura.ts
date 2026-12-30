@@ -21,7 +21,7 @@ export async function exigirInstalada(tx: DbExecutor) {
 /** Hora do banco em Brasília. */
 export async function lerAgora(tx: DbExecutor): Promise<Agora> {
   const r = (await tx.query<{ data: string; hora: string; epoch: string }>(`SELECT to_char(t AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS data,
-    to_char(t AT TIME ZONE 'America/Sao_Paulo','HH24:MI') AS hora, floor(extract(epoch FROM date_trunc('minute',t))*1000)::text AS epoch FROM (SELECT clock_timestamp() AS t) x`)).rows[0];
+    to_char(t AT TIME ZONE 'America/Sao_Paulo','HH24:MI') AS hora, floor(extract(epoch FROM t)*1000)::text AS epoch FROM (SELECT clock_timestamp() AS t) x`)).rows[0];
   return { data: r.data, minutos: minutos(r.hora), epoch: Number(r.epoch) };
 }
 
@@ -62,6 +62,8 @@ export const CARTAO = `(CASE WHEN v.fechamento_id IS NOT NULL THEN vf.status <> 
   ELSE k.status <> ALL(ARRAY['DESCARTADO',${STATUS_REMOVIDOS.map(s => `'${s}'`).join(',')}]) AND coalesce(kf.status,'') <> 'CANCELADO' END)`;
 const JUNCOES = `LEFT JOIN marketing_contatos k ON k.empresa_id=v.empresa_id AND k.id=v.contato_id LEFT JOIN fechamentos kf ON kf.empresa_id=v.empresa_id AND kf.id=k.fechamento_id
   LEFT JOIN fechamentos vf ON vf.empresa_id=v.empresa_id AND vf.id=v.fechamento_id`;
+/** O cliente da negociação, venha ela direto na visita ou pelo contato que virou negociação. */
+const CLIENTE = 'LEFT JOIN clientes cl ON cl.empresa_id=v.empresa_id AND cl.id=coalesce(vf.cliente_id,kf.cliente_id)';
 const SEGURA_ATUAL = `${CARTAO} AND (v.situacao='CONFIRMADA' OR (v.situacao='PEDIDA' AND v.nova_por IS NULL AND v.vence_em > clock_timestamp()))`;
 const SEGURA_NOVA = `${CARTAO} AND v.nova_vence_em > clock_timestamp()`;
 
@@ -78,11 +80,12 @@ export async function lerOcupacao(tx: DbExecutor, empresaId: string, c: Configur
 
 /** Regra 12: este telefone já tem visita confirmada que não passou, ou horário oferecido pelo buffet ainda valendo, sem contar `semVisita`. Chamar com a
  *  empresa em FOR UPDATE. Pedido que só espera resposta não conta: ele segura a vaga dele até o buffet escolher. */
-export async function telefoneReservado(tx: DbExecutor, empresaId: string, telefone: string, semVisita: string) {
-  return (await tx.query(`SELECT 1 FROM visitas v ${JUNCOES} LEFT JOIN clientes cl ON cl.empresa_id=v.empresa_id AND cl.id=vf.cliente_id
+export async function telefoneReservado(tx: DbExecutor, empresaId: string, telefones: readonly string[], semVisita: string) {
+  if (!telefones.length) return false;
+  return (await tx.query(`SELECT 1 FROM visitas v ${JUNCOES} ${CLIENTE}
      WHERE v.empresa_id=$1::uuid AND v.id<>$3::uuid AND (k.telefone=ANY($2::text[]) OR cl.telefone=ANY($2::text[]) OR cl.whatsapp=ANY($2::text[]))
        AND ${CARTAO} AND ((v.situacao='CONFIRMADA' AND (v.data+v.fim) AT TIME ZONE 'America/Sao_Paulo' > clock_timestamp()) OR (v.nova_por='BUFFET' AND v.nova_vence_em > clock_timestamp())) LIMIT 1`,
-    [empresaId, variantesTelefone(telefone), semVisita])).rows.length > 0;
+    [empresaId, telefones.flatMap(variantesTelefone), semVisita])).rows.length > 0;
 }
 
 export type VisitaLida = {
@@ -90,6 +93,8 @@ export type VisitaLida = {
   festaData: string | null; festaConvidados: number | null; venceEm: Date | null; novaData: string | null; novaInicio: string | null; novaFim: string | null;
   novaPor: 'BUFFET' | 'FAMILIA' | null; novaVenceEm: Date | null; novaAcaoId: string | null; recebidaPor: string | null; acaoId: string | null; funilPendente: boolean; recado: string | null; encerradaPor: string | null; resultado: string | null;
   avisoPendente: boolean; revisao: number; criadaEm: Date; atualizadaPor: string | null; alvo: Alvo; cartaoAberto: boolean; cartaoStatus: string; nome: string | null; telefone: string | null;
+  /** Todos os números da família neste cartão, só dígitos: contato, telefone e WhatsApp do cliente. */
+  telefones: string[];
 };
 type LinhaVisita = Omit<VisitaLida, 'alvo'> & { contatoId: string | null; fechamentoId: string | null };
 /** O alvo é o cartão de hoje: contato que virou negociação leva a visita junto. */
@@ -99,8 +104,9 @@ export async function lerVisitas(tx: DbExecutor, empresaId: string, corte: strin
       v.vence_em AS "venceEm", v.nova_data::text AS "novaData", to_char(v.nova_inicio,'HH24:MI') AS "novaInicio", to_char(v.nova_fim,'HH24:MI') AS "novaFim", v.nova_por AS "novaPor", v.nova_vence_em AS "novaVenceEm", v.nova_acao_id::text AS "novaAcaoId", v.funil_pendente AS "funilPendente",
       v.recebida_por::text AS "recebidaPor", v.acao_id::text AS "acaoId", v.recado, v.encerrada_por AS "encerradaPor", v.resultado, v.aviso_pendente AS "avisoPendente", v.revisao, v.criada_em AS "criadaEm",
       v.atualizada_por::text AS "atualizadaPor", k.id::text AS "contatoId", coalesce(v.fechamento_id,k.fechamento_id)::text AS "fechamentoId", ${CARTAO} AS "cartaoAberto",
-      coalesce(vf.status,kf.status,k.status) AS "cartaoStatus", coalesce(k.nome,cl.nome_completo) AS nome, coalesce(k.telefone,cl.whatsapp,cl.telefone) AS telefone
-    FROM visitas v ${JUNCOES} LEFT JOIN clientes cl ON cl.empresa_id=v.empresa_id AND cl.id=vf.cliente_id
+      coalesce(vf.status,kf.status,k.status) AS "cartaoStatus", coalesce(k.nome,CASE WHEN k.id IS NULL THEN cl.nome_completo END) AS nome, coalesce(k.telefone,CASE WHEN k.id IS NULL THEN coalesce(cl.whatsapp,cl.telefone) END) AS telefone,
+      ARRAY(SELECT DISTINCT regexp_replace(n,'\\D','','g') FROM unnest(ARRAY[k.telefone,cl.telefone,cl.whatsapp]) n WHERE n ~ '\\d') AS telefones
+    FROM visitas v ${JUNCOES} ${CLIENTE}
     WHERE v.empresa_id=$1::uuid AND ${corte}${travar ? ' FOR UPDATE OF v' : ''}`, [empresaId, ...valores])).rows
     .map(({ contatoId, fechamentoId, ...v }) => ({ ...v, alvo: fechamentoId ? { tipo: 'FECHAMENTO' as const, id: fechamentoId } : { tipo: 'CONTATO' as const, id: contatoId! } }));
 }

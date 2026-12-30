@@ -5,7 +5,7 @@ import { adicionarDiasIso } from '../disponibilidade/services/horario.utils.ts';
  */
 export const TIPOS_VISITA = ['VISITA', 'DEGUSTACAO'] as const;
 export type TipoVisita = (typeof TIPOS_VISITA)[number];
-/** `epoch` em milissegundos; data e minutos do dia em Brasília. */
+/** `epoch` em milissegundos, o instante real; data e minutos do dia em Brasília. */
 export type Agora = { data: string; minutos: number; epoch: number };
 export type Horario = { data: string; inicio: string; fim: string };
 /** `id`: a mesma visita pode ocupar dois horários (o atual e a troca pedida) e conta uma vez onde eles se encontram. */
@@ -29,8 +29,8 @@ export const minutos = (hora: string) => Number(hora.slice(0, 2)) * 60 + Number(
 export const hora = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 export const diaDaSemana = (data: string) => new Date(`${data}T12:00:00Z`).getUTCDay();
 const dias = (de: string, ate: string) => Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / (24 * HORA));
-/** Instante do horário, contado a partir do agora do banco. */
-export const instante = (agora: Agora, data: string, m: number) => agora.epoch + (dias(agora.data, data) * 1440 + m - agora.minutos) * 60_000;
+/** Instante do horário, contado a partir do minuto do agora do banco (os segundos ficam de fora da conta). */
+export const instante = (agora: Agora, data: string, m: number) => agora.epoch - agora.epoch % 60_000 + (dias(agora.data, data) * 1440 + m - agora.minutos) * 60_000;
 export const passou = (agora: Agora, h: Pick<Horario, 'data' | 'inicio'>) => instante(agora, h.data, minutos(h.inicio)) <= agora.epoch;
 export const prazoDeResposta = (agora: Agora, h: Pick<Horario, 'data' | 'inicio'>) =>
   new Date(Math.min(agora.epoch + PRAZO_RESPOSTA_H * HORA, instante(agora, h.data, minutos(h.inicio)) - RESPOSTA_ANTES_H * HORA));

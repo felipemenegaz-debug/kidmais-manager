@@ -85,6 +85,7 @@ test("189: o postcheck acusa objeto adulterado", { skip: !opt(), timeout: 300_00
       ["CREATE TRIGGER intruso BEFORE INSERT ON visitas FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()", /gatilho inesperado/],
       ["ALTER TABLE visitas DROP CONSTRAINT kidmais189_visita_acao_fk, DROP CONSTRAINT kidmais189_visita_nova_acao_fk", /restrições divergentes/],
       ["ALTER TABLE oportunidades_acoes RENAME CONSTRAINT kidmais189_acoes_empresa_id_uk TO outra_uk", /chave de oportunidades_acoes/],
+      ["ALTER TABLE festas ADD CONSTRAINT kidmais189_acoes_empresa_id_uk CHECK (true)", /fora das tabelas de visita/],
       ["ALTER TABLE festas ADD CONSTRAINT kidmais189_intrusa CHECK (true)", /fora das tabelas de visita/],
     ] as Array<[string, RegExp]>) {
       await a.query("BEGIN");
