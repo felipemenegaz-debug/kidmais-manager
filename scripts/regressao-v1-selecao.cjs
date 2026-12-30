@@ -226,6 +226,8 @@ const ESTADO_POSTGRES = {
   "lib/ia-persistencia/audio-transcrito.postgres.test.ts": { descartavel: "082" },
   "lib/whatsapp/atendimento/migration-144.postgres.test.ts": { descartavel: "131" },
   // 26/11 ecos do app WhatsApp Business (F1): 131 (082+117), 112 (082 sem a 117), 079 (sem a 082: eco não grava); a 135 é aplicada pela suíte no 131.
+  // F3 do Wall-e no Essencial (30/12): silêncio depois da resposta pelo celular e volta na virada do mês; a suíte aplica a 135 e a 144.
+  "lib/whatsapp/atendimento/silencio-celular.postgres.test.ts": { descartavel: "131" },
   "lib/whatsapp/atendimento/ecos.postgres.test.ts": { descartavel: "131", tambem: ["112", "079"] },
   // Modelo 082: o "atual" não tem as tabelas do atendimento nem ia_uso_modelo (055a).
   "lib/whatsapp/atendimento/resultado.postgres.test.ts": { descartavel: "082" },
