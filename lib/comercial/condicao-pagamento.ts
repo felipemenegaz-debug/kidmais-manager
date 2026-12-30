@@ -54,6 +54,9 @@ export type DecisaoCondicaoPagamento = CondicaoPagamento & {
 
 export class CondicaoPagamentoError extends Error {}
 
+/** numeric(12,2): o maior valor em dinheiro que o banco guarda. */
+export const LIMITE_CENTAVOS = 999_999_999_999;
+
 export function centavosComerciais(valor: unknown, permiteZero = false): number {
   if (typeof valor === "string") {
     if (!/^\d+(?:\.\d{1,2})?$/.test(valor)) {
@@ -65,7 +68,7 @@ export function centavosComerciais(valor: unknown, permiteZero = false): number 
     throw new CondicaoPagamentoError("Valor monetário inválido.");
   }
   const centavos = Math.round(valor * 100);
-  if (!Number.isSafeInteger(centavos) || centavos > 999999999999 ||
+  if (!Number.isSafeInteger(centavos) || centavos > LIMITE_CENTAVOS ||
     centavos < (permiteZero ? 0 : 1) || valor !== centavos / 100) {
     throw new CondicaoPagamentoError("O valor deve respeitar a precisão de centavos e o limite monetário.");
   }

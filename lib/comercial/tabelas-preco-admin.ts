@@ -410,7 +410,18 @@ export async function consultarQuadroTabelaAdmin(tx: DbExecutor, empresaId: stri
     [tabelaId, empresaId],
   );
   const lacunas = await tx.query<{ codigo: string; detalhe: string }>(
-    `SELECT codigo, detalhe FROM kidmais_047_lacunas_escopo($1::uuid)`,
+    // Só as pendências dos pacotes visíveis. A função devolve o código do pacote no começo do detalhe; como revisões podem
+    // repetir o código, a pendência só sai quando nenhum pacote visível desta tabela responde por ela. A publicação confere tudo.
+    `WITH da_tabela AS (
+       SELECT p.codigo, ${sqlPacoteExcluido("p")} AS excluido
+         FROM pacotes p
+        WHERE p.id IN (SELECT e.pacote_id FROM tabela_preco_escopos e WHERE e.tabela_preco_id = $1::uuid
+                       UNION SELECT pp.pacote_id FROM precos_pacote pp WHERE pp.tabela_preco_id = $1::uuid)
+     )
+     SELECT l.codigo, l.detalhe
+       FROM kidmais_047_lacunas_escopo($1::uuid) l
+      WHERE COALESCE((SELECT bool_or(NOT d.excluido) FROM da_tabela d
+                       WHERE l.detalhe = d.codigo OR starts_with(l.detalhe, d.codigo || ' · ')), true)`,
     [tabelaId],
   );
   return {
