@@ -7,8 +7,10 @@ import { travarConfiguracaoAgenda } from "../../agenda/trava-configuracao.ts";
 import { saloesQueServemNoDestino } from "../../agenda/salao-festa.ts";
 import { escopoEUnidadesDaEmpresa } from "../../disponibilidade/escopo.ts";
 import { ehDonaDaConfigLegada } from "../../disponibilidade/config-legada.ts";
-import { revalidarHorarioSelecionado } from "../../disponibilidade/services/availability.service.ts";
-import { isAvailabilityServiceError } from "../../disponibilidade/services/errors.ts";
+import {
+  consultarDisponibilidadeData, DURACAO_PADRAO_MINUTOS, duracaoDoPacoteDaEmpresa, revalidarHorarioSelecionado,
+} from "../../disponibilidade/services/availability.service.ts";
+import { AvailabilityServiceError, isAvailabilityServiceError } from "../../disponibilidade/services/errors.ts";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "../../comercial/repositories/index.ts";
 import { codigoDoPacoteDoPainel } from "../../comercial/pacotes-v1.ts";
 import { obterContextoComercial, precificarAdicionais } from "../../comercial/services/pricing.service.ts";
@@ -22,11 +24,15 @@ import { prazoQuitacaoDaEmpresa } from "../../pagamentos/pix/prazo-quitacao-leit
 import { avisoPrazoVencido, limiteQuitacaoPix } from "../../pagamentos/services/prazo-quitacao.ts";
 import { PagamentoServiceError } from "../../pagamentos/services/errors.ts";
 import { comporProposta, type Composicao } from "./composicao.ts";
+import {
+  conjuntoDaVersao, exigirOpcoes, gravarOpcoes, LETRAS, naOpcao, opcoesDaProposta, opcoesInstaladas, soltarOpcoesDoRascunho, type LinhaOpcao,
+} from "./conjunto.ts";
 import { PropostaError } from "./erros.ts";
 import { situacaoPosConclusao, type EstadoPosConclusao } from "./situacao-pos-conclusao.ts";
 import {
-  cancelarSchema, daDataSchema, FILTRO_PRINCIPAL, entradaPropostaSchema, listarSchema, novoLinkSchema, prepararSchema, publicarSchema, salvarRascunhoSchema,
-  type EntradaProposta, type EntradaPublicacao, type EstadoEsperado, type FiltrosLista,
+  cancelarSchema, daDataSchema, FILTRO_PRINCIPAL, entradaConjuntoSchema, entradaPropostaSchema, listarSchema, novoLinkSchema, prepararConjuntoSchema,
+  prepararSchema, publicarConjuntoSchema, publicarSchema, salvarConjuntoSchema, salvarRascunhoSchema, temOpcoes,
+  type EntradaConjunto, type EntradaProposta, type EstadoEsperado, type FiltrosLista,
 } from "./esquemas.ts";
 
 /**
@@ -458,6 +464,112 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Orçamento com opções (186): resolve cada opção pelo MESMO `resolverProposta` da proposta de um pacote
+
+/** Opção resolvida: `entrada` já no formato da proposta de um pacote (com o término calculado). `nome` null = um pacote só. */
+type Parte = { nome: string | null; recomendada: boolean; entrada: EntradaProposta; r: Resolvido };
+
+/**
+ * Assinatura das condições do conjunto: uma por opção, em sequência (64 caracteres cada), com o nome, a recomendada e TODO o
+ * conteúdo que será congelado e mostrado à família, inclusive os inclusos e o cardápio do pacote. Ficam separadas para a
+ * publicação dizer qual opção mudou. A de um pacote só continua a de sempre.
+ */
+function assinaturaDasPartes(partes: Parte[]): string {
+  if (partes.length === 1) return assinaturaCondicoes(partes[0].r.conteudo);
+  return partes.map((p) => sha256Hex(serializacaoEstavel({ nome: p.nome, recomendada: p.recomendada, conteudo: p.r.conteudo }))).join("");
+}
+
+/** Publicação do conjunto presa à prévia: diferença = 409 com a prévia nova e as opções que mudaram, antes de gravar (regra 9). */
+function conferirAssinaturaDasPartes(partes: Parte[], conferida: string) {
+  const atual = assinaturaDasPartes(partes);
+  if (atual === conferida) return;
+  // Por posição: a opção acrescentada depois da prévia também aparece; a retirada não tem mais nome, só a letra.
+  const mudaram = partes.flatMap((_, i) => atual.slice(i * 64, i * 64 + 64) === conferida.slice(i * 64, i * 64 + 64) ? [] : [i]);
+  const quais = mudaram.map((i) => `${LETRAS[i]}, ${partes[i].nome}`);
+  const retiradas = LETRAS.slice(partes.length, conferida.length / 64);
+  const frases = [
+    ...(quais.length ? [`${quais.length === 1 ? "Opção" : "Opções"} ${quais.join("; ")}: as condições mudaram desde a prévia.`] : []),
+    ...retiradas.map((letra) => `Opção ${letra}: retirada depois da prévia.`),
+  ];
+  recusar("CONDICOES_MUDARAM", `${frases.join(" ")} Confira os valores novos e confirme de novo.`, 409,
+    { previa: previaDasPartes(partes), ...(mudaram.length ? { opcao: mudaram[0], opcoes: mudaram } : {}) });
+}
+
+/** Entre as versões em preparação, a recomendada representa o conjunto (criação repetida, lista e detalhe). */
+const RECOMENDADA_PRIMEIRO = (v: "v" | "x") => `EXISTS (SELECT 1 FROM proposta_fechamento_opcoes o WHERE o.versao_id = ${v}.id AND o.recomendada) DESC, `;
+const recomendadaDe = (partes: Parte[]) => partes.find((p) => p.recomendada) ?? partes[0];
+
+export type PreviaProposta =
+  | { horario: { situacao: "LIVRE"; mensagem: null }; conteudo: ConteudoProposta; assinaturaCondicoes: string; avisoPrazoPix: string | null;
+      opcoes?: Array<{ nome: string | null; recomendada: boolean; conteudo: ConteudoProposta }> }
+  | { horario: { situacao: "OCUPADO"; mensagem: string }; conteudo: null; assinaturaCondicoes: null; avisoPrazoPix?: undefined; opcoes?: undefined };
+
+/** Prévia conferida: um pacote = os campos de sempre; opções = os campos da recomendada e, em `opcoes`, cada uma. */
+function previaDasPartes(partes: Parte[]): PreviaProposta {
+  const { r } = recomendadaDe(partes);
+  return {
+    horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo, assinaturaCondicoes: assinaturaDasPartes(partes), avisoPrazoPix: r.avisoPrazoPix,
+    ...(partes.length > 1 ? { opcoes: partes.map((p) => ({ nome: p.nome, recomendada: p.recomendada, conteudo: p.r.conteudo })) } : {}),
+  };
+}
+
+/** Término da festa na opção: o do horário escolhido (mesma configuração, início e ajuste) com a duração do pacote dela. */
+async function fimDoPacote(tx: DbExecutor, empresaId: string, codigo: string, entrada: EntradaConjunto, escopo: Parameters<typeof consultarDisponibilidadeData>[3]) {
+  const duracaoMinutos = (await duracaoDoPacoteDaEmpresa(tx, empresaId, codigo)) ?? DURACAO_PADRAO_MINUTOS;
+  const dia = await consultarDisponibilidadeData(entrada.data, tx, undefined, escopo, { duracaoMinutos, incluirCombinados: true, convidados: entrada.convidados });
+  const horario = dia.periodos.find((p) => p.configuracaoId === entrada.configuracaoId)?.horarios
+    .find((h) => h.inicio === entrada.inicio && h.ajusteMinutos === entrada.ajusteMinutos);
+  if (!horario) throw new AvailabilityServiceError("HORARIO_NAO_DISPONIVEL", "Este horário não está disponível para o pacote. Escolha outro início.", 409);
+  return horario.fim;
+}
+
+/**
+ * As opções, na ordem da tela. O salão é um só (regra 3): sem escolha da equipe, o primeiro que serve a TODAS as opções.
+ * Qualquer recusa diz a opção (regra 9) e nada é gravado.
+ */
+async function resolverConjunto(tx: DbExecutor, empresaId: string, entrada: EntradaConjunto): Promise<Parte[]> {
+  const { opcoes, recomendada, ...comum } = entrada;
+  const { escopo } = await escopoEUnidadesDaEmpresa(tx, empresaId, comum.unidadeId, { exigirUnidade: true });
+  const dona = await ehDonaDaConfigLegada(tx, empresaId);
+  const entradas: EntradaProposta[] = [];
+  let comuns: Array<{ id: string }> | null = null, semComum = -1;
+  for (const [i, o] of opcoes.entries()) {
+    await naOpcao(i, o.nome, async () => {
+      const codigo = codigoDoPacoteDoPainel(o.pacote, dona);
+      const pacote = codigo ? await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigo, tx) : null;
+      if (!codigo || !pacote) recusar("PACOTE_INVALIDO", "Pacote não disponível nesta empresa.", 404);
+      const fim = await fimDoPacote(tx, empresaId, codigo, entrada, escopo);
+      entradas.push({ ...comum, fim, pacote: o.pacote, cobranca: o.cobranca, adicionais: o.adicionais });
+      if (comum.salaoId) return;
+      const servem = await saloesQueServemNoDestino(tx, { data: comum.data, inicio: comum.inicio, fim, configuracaoId: comum.configuracaoId, pacoteId: pacote.id,
+        empresaId, estabelecimentoId: escopo.estabelecimentoId, convidados: comum.convidados }, null);
+      // Lista vazia: a recusa da própria opção (sem salão para os convidados) sai do resolverProposta, abaixo.
+      if (servem?.length) comuns = comuns === null ? servem : comuns.filter((s) => servem.some((x) => x.id === s.id));
+      if (comuns?.length === 0 && semComum < 0) semComum = i;
+    });
+  }
+  const salaoComum = (comuns as Array<{ id: string }> | null)?.[0]?.id ?? null;
+  const partes: Parte[] = [];
+  for (const [i, o] of opcoes.entries()) {
+    const daOpcao = salaoComum ? { ...entradas[i], salaoId: salaoComum } : entradas[i];
+    const r = await naOpcao(i, o.nome, () => resolverProposta(tx, empresaId, daOpcao));
+    // O rascunho guarda o que a equipe escolheu; o salão automático não vira escolha dela.
+    partes.push({ nome: o.nome, recomendada: i === recomendada, entrada: entradas[i], r });
+  }
+  // A opção apontada é a que eliminou o último salão comum às anteriores.
+  if (semComum >= 0) {
+    await naOpcao(semComum, opcoes[semComum].nome, async () =>
+      recusar("SEM_SALAO_COMUM", "Nenhum salão livre neste horário serve a ela e às opções anteriores. Troque o pacote dela ou o horário.", 409));
+  }
+  return partes;
+}
+
+async function resolverPartes(tx: DbExecutor, empresaId: string, entrada: EntradaProposta | EntradaConjunto): Promise<Parte[]> {
+  if ("opcoes" in entrada) return resolverConjunto(tx, empresaId, entrada);
+  return [{ nome: null, recomendada: true, entrada, r: await resolverProposta(tx, empresaId, entrada) }];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Proposta e versões
 
 type LinhaProposta = { id: string; situacao: string; versao_vigente_id: string | null; nome_referencia: string; token_emitido_em: string | null };
@@ -502,17 +614,23 @@ export async function estadoDaProposta(tx: DbExecutor, empresaId: string, propos
        FROM propostas_fechamento WHERE id = $1::uuid AND empresa_id = $2::uuid`,
     [propostaId, empresaId])).rows[0];
   if (!p) return null;
-  const r = (await tx.query<{ id: string; numero: number; conteudo: unknown; estabelecimento_id: string | null; valida_ate: string | null;
+  const rascunhos = (await tx.query<{ id: string; numero: number; conteudo: unknown; estabelecimento_id: string | null; valida_ate: string | null;
     motivo_interno: string | null; versao_base_id: string | null }>(
     `SELECT id::text AS id, numero, conteudo, estabelecimento_id::text AS estabelecimento_id,
             to_char(valida_ate AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS valida_ate, motivo_interno, versao_base_id::text AS versao_base_id
        FROM proposta_fechamento_versoes
-      WHERE empresa_id = $1::uuid AND proposta_id = $2::uuid AND NOT publicada ORDER BY numero DESC LIMIT 1`, [empresaId, propostaId])).rows[0];
+      WHERE empresa_id = $1::uuid AND proposta_id = $2::uuid AND NOT publicada ORDER BY numero`, [empresaId, propostaId])).rows;
+  const linhas = rascunhos.map((r) => ({ id: r.id, numero: r.numero, conteudo: r.conteudo, estabelecimentoId: r.estabelecimento_id,
+    validaAte: r.valida_ate, motivoInterno: r.motivo_interno, versaoBaseId: r.versao_base_id }));
+  // Com opções (2 ou 3 versões em preparação), a marca cobre todas, os nomes, a ordem e a recomendada; com um pacote, é a de sempre.
+  const daMarca = linhas.length > 1
+    ? { versoes: linhas, opcoes: (await opcoesDaProposta(tx, empresaId, propostaId)).filter((o) => linhas.some((l) => l.id === o.versaoId))
+      .map((o) => ({ versaoId: o.versaoId, ordem: o.ordem, nome: o.nome, recomendada: o.recomendada })) }
+    : linhas[0] ?? null;
   return {
     situacao: p.situacao,
     versaoVigenteId: p.versao_vigente_id ?? null,
-    marcaRascunho: r ? sha256Hex(serializacaoEstavel({ id: r.id, numero: r.numero, conteudo: r.conteudo, estabelecimentoId: r.estabelecimento_id,
-      validaAte: r.valida_ate, motivoInterno: r.motivo_interno, versaoBaseId: r.versao_base_id })) : null,
+    marcaRascunho: daMarca ? sha256Hex(serializacaoEstavel(daMarca)) : null,
     geracaoLink: p.link_emitido_em ? sha256Hex(`geracao-link:${propostaId}:${p.link_emitido_em}`) : null,
   };
 }
@@ -546,6 +664,32 @@ async function novaVersao(tx: DbExecutor, tenant: TenantComprovado, propostaId: 
      SELECT $1::uuid, $2::uuid, COALESCE(max(numero), 0) + 1, $3::uuid, $4::uuid
        FROM proposta_fechamento_versoes WHERE proposta_id = $2::uuid
      RETURNING id::text AS id, numero`, [tenant.empresaComprovada, propostaId, base, tenant.usuarioId])).rows[0];
+}
+
+/**
+ * As versões em preparação para `partes`, na ordem das opções e com a base na vigente: reaproveita as que existem, cria as que
+ * faltam e apaga as que sobram (opção retirada, ou volta para um pacote só). O conjunto do rascunho é sempre regravado.
+ */
+async function versoesEmPreparacao(tx: DbExecutor, tenant: TenantComprovado, propostaId: string, vigenteId: string | null, partes: Parte[]) {
+  const empresaId = tenant.empresaComprovada;
+  const existentes = (await rascunhoDaProposta(tx, empresaId, propostaId)).reverse();
+  if (existentes.length > 1) await soltarOpcoesDoRascunho(tx, empresaId, propostaId);
+  const sobras = existentes.slice(partes.length).map((v) => v.id);
+  if (sobras.length) await tx.query(`DELETE FROM proposta_fechamento_versoes WHERE empresa_id = $1::uuid AND id = ANY($2::uuid[]) AND NOT publicada`, [empresaId, sobras]);
+  const versoes: Array<{ id: string; numero: number }> = [];
+  for (let i = 0; i < partes.length; i++) {
+    const existente = existentes[i];
+    // Base do rascunho = a vigente conferida (a tela viu as duas); corrige rascunho antigo com base diferente.
+    if (existente && (existente.versao_base_id ?? null) !== (vigenteId ?? null)) {
+      await tx.query(`UPDATE proposta_fechamento_versoes SET versao_base_id = $3::uuid WHERE id = $1::uuid AND empresa_id = $2::uuid AND NOT publicada`,
+        [existente.id, empresaId, vigenteId]);
+    }
+    versoes.push(existente ?? await novaVersao(tx, tenant, propostaId, vigenteId));
+  }
+  if (partes.length > 1) {
+    await gravarOpcoes(tx, empresaId, propostaId, partes.map((p, i) => ({ versaoId: versoes[i].id, nome: p.nome!, recomendada: p.recomendada })));
+  }
+  return versoes;
 }
 
 /** Grava o rascunho na versão em preparação (conteúdo para a tela, unidade, validade e motivo; sem trio e sem filhos). */
@@ -585,12 +729,14 @@ async function propostaDaIntencao(tx: DbExecutor, tenant: TenantComprovado, inte
   if (linha.resumo !== intencao.resumo) {
     recusar("INTENCAO_JA_USADA", "Esta chave de criação já foi usada em outro pedido.", 409);
   }
+  // A vigente; sem ela, a do rascunho, com a mesma escolha da criação e do detalhe (com opções, a recomendada).
+  const com186 = await opcoesInstaladas(tx);
   const atual = (await tx.query<{ situacao: string; versao_id: string; numero: number; conteudo: ConteudoProposta }>(
     `SELECT p.situacao, v.id::text AS versao_id, v.numero, v.conteudo - 'entrada' AS conteudo
        FROM propostas_fechamento p
        JOIN proposta_fechamento_versoes v ON v.proposta_id = p.id AND v.empresa_id = p.empresa_id
       WHERE p.id = $1::uuid AND p.empresa_id = $2::uuid
-      ORDER BY (v.id = p.versao_vigente_id) DESC, v.numero DESC LIMIT 1`, [linha.id, tenant.empresaComprovada])).rows[0];
+      ORDER BY (v.id = p.versao_vigente_id) DESC NULLS LAST, ${com186 ? RECOMENDADA_PRIMEIRO("v") : ""}v.numero DESC LIMIT 1`, [linha.id, tenant.empresaComprovada])).rows[0];
   if (!atual) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
   const estado = await estadoDaProposta(tx, tenant.empresaComprovada, linha.id);
   if (!estado) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
@@ -599,57 +745,65 @@ async function propostaDaIntencao(tx: DbExecutor, tenant: TenantComprovado, inte
 }
 
 export async function prepararProposta(tx: DbExecutor, tenant: TenantComprovado, raw: unknown, ctx: ContextoProposta): Promise<RespostaRascunho> {
-  const { chaveIntencao, ...entrada } = prepararSchema.parse(raw);
+  const { chaveIntencao, ...entrada } = temOpcoes(raw) ? prepararConjuntoSchema.parse(raw) : prepararSchema.parse(raw);
   await entrar(tx, tenant);
+  if ("opcoes" in entrada) await exigirOpcoes(tx);
   // Criação idempotente (etapa 3): depois das travas de entrar (empresa e agenda), duas repetições simultâneas se enfileiram.
   const intencao = chaveIntencao ? { chave: sha256Hex(chaveIntencao), resumo: sha256Hex(serializacaoEstavel(entrada)) } : null;
   if (intencao) {
     const repetida = await propostaDaIntencao(tx, tenant, intencao);
     if (repetida) return repetida;
   }
-  const resolvido = await resolverProposta(tx, tenant.empresaComprovada, entrada);
+  const partes = await resolverPartes(tx, tenant.empresaComprovada, entrada);
   const proposta = (await tx.query<{ id: string }>(
     `INSERT INTO propostas_fechamento (empresa_id, nome_referencia, criado_por) VALUES ($1::uuid, $2, $3::uuid) RETURNING id::text AS id`,
     [tenant.empresaComprovada, entrada.nomeReferencia, tenant.usuarioId])).rows[0];
-  const versao = await novaVersao(tx, tenant, proposta.id, null);
-  await gravarRascunho(tx, tenant.empresaComprovada, versao.id, entrada, resolvido);
+  const versoes = await versoesEmPreparacao(tx, tenant, proposta.id, null, partes);
+  for (const [i, p] of partes.entries()) await gravarRascunho(tx, tenant.empresaComprovada, versoes[i].id, p.entrada, p.r);
+  const principal = recomendadaDe(partes);
+  const versao = versoes[partes.indexOf(principal)];
   const estado = await estadoDaProposta(tx, tenant.empresaComprovada, proposta.id);
   if (!estado) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
   await auditar(tx, tenant, ctx, "PROPOSTA_FECHAMENTO_PREPARADA", proposta.id, null, { situacao: "RASCUNHO", versaoId: versao.id, numero: versao.numero,
-    marcaRascunho: estado.marcaRascunho, ...(intencao ? { chaveIntencao: intencao.chave, resumoPedido: intencao.resumo } : {}) });
-  return { propostaId: proposta.id, versaoId: versao.id, numero: versao.numero, situacao: "RASCUNHO", conteudo: resolvido.conteudo,
+    marcaRascunho: estado.marcaRascunho, ...opcoesNaAuditoria(partes, versoes), ...(intencao ? { chaveIntencao: intencao.chave, resumoPedido: intencao.resumo } : {}) });
+  return { propostaId: proposta.id, versaoId: versao.id, numero: versao.numero, situacao: "RASCUNHO", conteudo: principal.r.conteudo,
     estado, marcaCriacao: estado.marcaRascunho };
+}
+
+/** Só com opções: quais versões e nomes foram gravados (a auditoria da proposta de um pacote não muda). */
+function opcoesNaAuditoria(partes: Parte[], versoes: Array<{ id: string; numero: number }>) {
+  return partes.length > 1
+    ? { opcoes: partes.map((p, i) => ({ versaoId: versoes[i].id, numero: versoes[i].numero, nome: p.nome, recomendada: p.recomendada,
+      valorContratoCentavos: p.r.conteudo.composicao.valorContratoCentavos })) }
+    : {};
 }
 
 /** Edita a versão em preparação. Proposta EMITIDA: o rascunho é a próxima versão (base = vigente). Um único rascunho. */
 export async function salvarRascunho(tx: DbExecutor, tenant: TenantComprovado, propostaId: string, raw: unknown, ctx: ContextoProposta): Promise<RespostaRascunho> {
   propostaId = idCanonico(propostaId);
-  const { estadoEsperado, ...entrada } = salvarRascunhoSchema.parse(raw);
+  const { estadoEsperado, ...entrada } = temOpcoes(raw) ? salvarConjuntoSchema.parse(raw) : salvarRascunhoSchema.parse(raw);
   await entrar(tx, tenant);
+  if ("opcoes" in entrada) await exigirOpcoes(tx);
   const proposta = await travarProposta(tx, tenant.empresaComprovada, propostaId);
   // Etapa 3 r4: o estado que a tela viu (situação, vigente e marca do rascunho), sob a trava, antes de qualquer UPDATE.
   await conferirEstado(tx, tenant.empresaComprovada, propostaId, estadoEsperado);
   if (proposta.situacao !== "RASCUNHO" && proposta.situacao !== "EMITIDA") {
     recusar("PROPOSTA_SITUACAO_INVALIDA", "Esta proposta não aceita mais alterações.", 409, { situacao: proposta.situacao });
   }
-  const resolvido = await resolverProposta(tx, tenant.empresaComprovada, entrada);
-  const rascunhos = await rascunhoDaProposta(tx, tenant.empresaComprovada, propostaId);
-  const versao = rascunhos[0] ?? await novaVersao(tx, tenant, propostaId, proposta.versao_vigente_id);
-  // Base do rascunho = a vigente conferida acima (a tela viu as duas); corrige rascunho antigo com base diferente.
-  if (rascunhos[0] && (rascunhos[0].versao_base_id ?? null) !== (proposta.versao_vigente_id ?? null)) {
-    await tx.query(`UPDATE proposta_fechamento_versoes SET versao_base_id = $3::uuid WHERE id = $1::uuid AND empresa_id = $2::uuid AND NOT publicada`,
-      [versao.id, tenant.empresaComprovada, proposta.versao_vigente_id]);
-  }
-  await gravarRascunho(tx, tenant.empresaComprovada, versao.id, entrada, resolvido);
+  const partes = await resolverPartes(tx, tenant.empresaComprovada, entrada);
+  const versoes = await versoesEmPreparacao(tx, tenant, propostaId, proposta.versao_vigente_id, partes);
+  for (const [i, p] of partes.entries()) await gravarRascunho(tx, tenant.empresaComprovada, versoes[i].id, p.entrada, p.r);
+  const principal = recomendadaDe(partes);
+  const versao = versoes[partes.indexOf(principal)];
   if (proposta.situacao === "RASCUNHO" && proposta.nome_referencia !== entrada.nomeReferencia) {
     await tx.query(`UPDATE propostas_fechamento SET nome_referencia = $3 WHERE id = $1::uuid AND empresa_id = $2::uuid`,
       [propostaId, tenant.empresaComprovada, entrada.nomeReferencia]);
   }
   await auditar(tx, tenant, ctx, "PROPOSTA_FECHAMENTO_RASCUNHO_SALVO", propostaId, null,
-    { situacao: proposta.situacao, versaoId: versao.id, numero: versao.numero });
+    { situacao: proposta.situacao, versaoId: versao.id, numero: versao.numero, ...opcoesNaAuditoria(partes, versoes) });
   const estado = await estadoDaProposta(tx, tenant.empresaComprovada, propostaId);
   if (!estado) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
-  return { propostaId, versaoId: versao.id, numero: versao.numero, situacao: proposta.situacao, conteudo: resolvido.conteudo, estado };
+  return { propostaId, versaoId: versao.id, numero: versao.numero, situacao: proposta.situacao, conteudo: principal.r.conteudo, estado };
 }
 
 export type RespostaPublicacao = {
@@ -663,9 +817,10 @@ export type RespostaPublicacao = {
 
 async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: string, raw: unknown, ctx: ContextoProposta, operacao: "PUBLICAR" | "REVISAR"): Promise<RespostaPublicacao> {
   propostaId = idCanonico(propostaId);
-  const entradaPub: EntradaPublicacao = publicarSchema.parse(raw);
+  const entradaPub = temOpcoes(raw) ? publicarConjuntoSchema.parse(raw) : publicarSchema.parse(raw);
   exigirGestaoNoTenant(tenant, operacao === "PUBLICAR" ? "Só a Gestão publica a proposta." : "Só a Gestão publica a revisão da proposta.");
   await entrar(tx, tenant);
+  if ("opcoes" in entradaPub) await exigirOpcoes(tx);
   const proposta = await travarProposta(tx, tenant.empresaComprovada, propostaId);
   // r3: a assinatura das condições conferidas fica fora do resumo da repetição (a repetição pela chave continua vindo antes).
   const { chavePublicacao, estadoEsperado, assinaturaCondicoes: conferida, ...entrada } = entradaPub;
@@ -700,10 +855,26 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
     recusar("PROPOSTA_NAO_PUBLICADA", "Só proposta publicada recebe revisão.", 409, { situacao: proposta.situacao });
   }
 
-  const r = await resolverProposta(tx, tenant.empresaComprovada, entrada);
+  const partes = await resolverPartes(tx, tenant.empresaComprovada, entrada);
+  const principal = recomendadaDe(partes);
+  const { r } = principal;
   // r3 (Astra r2 P1): o que é publicado é o que a Gestão conferiu na prévia (regra de pagamento, preços, salão), antes de gravar.
-  conferirAssinaturaCondicoes(r.conteudo, conferida, r.avisoPrazoPix);
-  const { versao, conteudoHash } = await gravarVersaoPublicada(tx, tenant, propostaId, proposta.versao_vigente_id, r, chaveHash, resumo);
+  if (partes.length > 1) {
+    conferirAssinaturaDasPartes(partes, conferida);
+  } else {
+    conferirAssinaturaCondicoes(r.conteudo, conferida, r.avisoPrazoPix);
+  }
+  // Tudo ou nada: as versões, as opções e a vigente mudam na mesma transação. A recomendada leva a chave da publicação (a
+  // repetição a encontra) e as outras uma derivada dela, com `|`, que o esquema da chave não aceita: nenhuma chave enviada pela
+  // tela cai nela. A vigente é a recomendada até a família escolher.
+  const versoes = await versoesEmPreparacao(tx, tenant, propostaId, proposta.versao_vigente_id, partes);
+  const hashes: string[] = [];
+  for (const [i, p] of partes.entries()) {
+    const chave = p === principal ? chaveHash : sha256Hex(`${chaveHash}|opcao|${i + 1}`);
+    hashes.push((await gravarVersaoPublicada(tx, tenant, propostaId, proposta.versao_vigente_id, p.r, chave, resumo, versoes[i])).conteudoHash);
+  }
+  const versao = versoes[partes.indexOf(principal)];
+  const conteudoHash = hashes[partes.indexOf(principal)];
 
   let token: string | null = null;
   if (operacao === "PUBLICAR") {
@@ -721,7 +892,7 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
   await auditar(tx, tenant, ctx, operacao === "PUBLICAR" ? "PROPOSTA_FECHAMENTO_PUBLICADA" : "PROPOSTA_FECHAMENTO_REVISADA", propostaId,
     { situacao: proposta.situacao, versaoVigenteId: proposta.versao_vigente_id },
     { situacao: "EMITIDA", versaoVigenteId: versao.id, numero: versao.numero, conteudoHash, validaAte: r.validaAte,
-      valorContratoCentavos: r.conteudo.composicao.valorContratoCentavos });
+      valorContratoCentavos: r.conteudo.composicao.valorContratoCentavos, ...opcoesNaAuditoria(partes, versoes) });
   const estado = await estadoDaProposta(tx, tenant.empresaComprovada, propostaId);
   if (!estado) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
   return { propostaId, versaoId: versao.id, numero: versao.numero, conteudoHash, situacao: "EMITIDA", token, repetida: false, estado };
@@ -734,9 +905,8 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
  * atual → publicada (hash, autor, chave e resumo). A proposta NÃO é atualizada aqui: cada chamador troca a vigente.
  */
 export async function gravarVersaoPublicada(tx: DbExecutor, tenant: TenantComprovado, propostaId: string, vigenteId: string | null, r: Resolvido,
-  chaveHash: string, resumo: string) {
-  const rascunhos = await rascunhoDaProposta(tx, tenant.empresaComprovada, propostaId);
-  const versao = rascunhos[0] ?? await novaVersao(tx, tenant, propostaId, vigenteId);
+  chaveHash: string, resumo: string, emPreparacao: { id: string; numero: number } | null = null) {
+  const versao = emPreparacao ?? (await rascunhoDaProposta(tx, tenant.empresaComprovada, propostaId))[0] ?? await novaVersao(tx, tenant, propostaId, vigenteId);
   const conteudoHash = sha256Hex(serializacaoEstavel(r.conteudo));
 
   // Ordem da 151: versão (ainda não publicada) com trio, unidade, conteúdo e validade → filhos → publicada → proposta.
@@ -829,12 +999,12 @@ export async function cancelarProposta(tx: DbExecutor, tenant: TenantComprovado,
 // Leituras
 
 /** Prévia SÓ LEITURA no tenant: as mesmas validações da publicação; horário indisponível vira OCUPADO. */
-export async function previaNoTenant(tx: DbExecutor, tenant: Tenant, raw: unknown) {
-  const entrada = entradaPropostaSchema.parse(raw);
+export async function previaNoTenant(tx: DbExecutor, tenant: Tenant, raw: unknown): Promise<PreviaProposta> {
+  const entrada = temOpcoes(raw) ? entradaConjuntoSchema.parse(raw) : entradaPropostaSchema.parse(raw);
   await exigirPropostasInstaladas(tx);
+  if ("opcoes" in entrada) await exigirOpcoes(tx);
   try {
-    const r = await resolverProposta(tx, tenant.empresaComprovada, entrada);
-    return { horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo, assinaturaCondicoes: assinaturaCondicoes(r.conteudo), avisoPrazoPix: r.avisoPrazoPix };
+    return previaDasPartes(await resolverPartes(tx, tenant.empresaComprovada, entrada));
   } catch (erro) {
     if (!isAvailabilityServiceError(erro) && !(erro instanceof PropostaError)) throw erro;
     if (!HORARIO_INDISPONIVEL.has(erro.code)) throw erro;
@@ -855,17 +1025,20 @@ export async function previaProposta(raw: unknown, credencial: CredencialLeitura
 type LinhaLista = {
   id: string; situacao: string; nome_referencia: string; criado_em: string; cancelado_em: string | null;
   versao_id: string | null; numero: number | null; publicada: boolean | null; estabelecimento_id: string | null; valida_ate: string | null;
-  expirada: boolean; conteudo: Partial<ConteudoProposta> | null; tem_rascunho: boolean;
+  expirada: boolean; conteudo: Partial<ConteudoProposta> | null; tem_rascunho: boolean; opcoes: number;
 };
 
-/** Versão que representa a proposta: RASCUNHO (e cancelada sem publicação) → a em preparação; demais → a vigente. */
-const VERSAO_DA_LISTA = `
+/**
+ * Versão que representa a proposta: RASCUNHO (e cancelada sem publicação) → a em preparação (com opções, a recomendada); demais
+ * → a vigente (a recomendada até a família escolher; depois, a escolhida). `com186`: a tabela das opções existe.
+ */
+const VERSAO_DA_LISTA = (com186: boolean) => `
   LEFT JOIN LATERAL (
     SELECT x.id, x.numero, x.publicada, x.estabelecimento_id, x.valida_ate, x.conteudo
       FROM proposta_fechamento_versoes x
      WHERE x.empresa_id = p.empresa_id AND x.proposta_id = p.id
        AND ((p.versao_vigente_id IS NULL AND NOT x.publicada) OR x.id = p.versao_vigente_id)
-     ORDER BY x.numero DESC LIMIT 1) v ON true`;
+     ORDER BY ${com186 ? RECOMENDADA_PRIMEIRO("x") : ""}x.numero DESC LIMIT 1) v ON true`;
 
 function itemDaLista(l: LinhaLista) {
   const c = l.conteudo ?? {};
@@ -877,6 +1050,8 @@ function itemDaLista(l: LinhaLista) {
     canceladoEm: l.cancelado_em,
     versao: l.versao_id ? { id: l.versao_id, numero: l.numero, publicada: l.publicada } : null,
     temRascunho: l.tem_rascunho,
+    /** Quantas opções o orçamento tem (2 ou 3); 0 = um pacote só. */
+    opcoes: l.opcoes,
     unidade: c.unidade ?? null,
     data: c.data ?? null, inicio: c.inicio ?? null, fim: c.fim ?? null,
     salao: c.salao ?? null,
@@ -887,11 +1062,12 @@ function itemDaLista(l: LinhaLista) {
   };
 }
 
-const COLUNAS_LISTA = `p.id::text AS id, p.situacao, p.nome_referencia, p.criado_em::text AS criado_em, p.cancelado_em::text AS cancelado_em,
+const COLUNAS_LISTA = (com186: boolean) => `p.id::text AS id, p.situacao, p.nome_referencia, p.criado_em::text AS criado_em, p.cancelado_em::text AS cancelado_em,
        v.id::text AS versao_id, v.numero, v.publicada, v.estabelecimento_id::text AS estabelecimento_id,
        to_char(v.valida_ate AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS valida_ate,
        (p.situacao = 'EMITIDA' AND v.valida_ate <= statement_timestamp()) AS expirada, v.conteudo - 'entrada' AS conteudo,
-       EXISTS (SELECT 1 FROM proposta_fechamento_versoes r WHERE r.empresa_id = p.empresa_id AND r.proposta_id = p.id AND NOT r.publicada) AS tem_rascunho`;
+       EXISTS (SELECT 1 FROM proposta_fechamento_versoes r WHERE r.empresa_id = p.empresa_id AND r.proposta_id = p.id AND NOT r.publicada) AS tem_rascunho,
+       ${com186 ? "(SELECT count(*)::int FROM proposta_fechamento_opcoes o WHERE o.conjunto_id = (SELECT d.conjunto_id FROM proposta_fechamento_opcoes d WHERE d.versao_id = v.id))" : "0"} AS opcoes`;
 
 /**
  * Filtro de unidade das leituras (R1 P2-5), pela regra da agenda (`escopoEUnidadesDaEmpresa`, como ocupantes-do-dia):
@@ -919,10 +1095,11 @@ export async function listarPropostas(tx: DbExecutor, tenant: Tenant, filtros: u
   const f: FiltrosLista = listarSchema.parse(filtros);
   await exigirPropostasInstaladas(tx);
   const unidade = await filtroDeUnidade(tx, tenant.empresaComprovada, f.unidadeId);
+  const com186 = await opcoesInstaladas(tx);
   const busca = f.busca ? `%${f.busca.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
   const linhas = (await tx.query<LinhaLista>(
-    `SELECT ${COLUNAS_LISTA}
-       FROM propostas_fechamento p ${VERSAO_DA_LISTA}
+    `SELECT ${COLUNAS_LISTA(com186)}
+       FROM propostas_fechamento p ${VERSAO_DA_LISTA(com186)}
       WHERE p.empresa_id = $1::uuid
         AND ($2::text IS NULL
              OR ($2 = 'EXPIRADA' AND p.situacao = 'EMITIDA' AND v.valida_ate <= statement_timestamp())
@@ -953,9 +1130,10 @@ export async function propostasDaData(tx: DbExecutor, tenant: Tenant, filtros: u
   const f = daDataSchema.parse(filtros);
   await exigirPropostasInstaladas(tx);
   const unidade = await filtroDeUnidade(tx, tenant.empresaComprovada, f.unidadeId);
+  const com186 = await opcoesInstaladas(tx);
   const linhas = (await tx.query<LinhaLista>(
-    `SELECT ${COLUNAS_LISTA}
-       FROM propostas_fechamento p ${VERSAO_DA_LISTA}
+    `SELECT ${COLUNAS_LISTA(com186)}
+       FROM propostas_fechamento p ${VERSAO_DA_LISTA(com186)}
       WHERE p.empresa_id = $1::uuid
         AND p.situacao IN ('RASCUNHO', 'EMITIDA')
         AND v.conteudo->>'data' = $2
@@ -983,13 +1161,30 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
     publicado_por_nome: string | null }>(
     `SELECT v.id::text AS id, v.numero, v.publicada, v.versao_base_id::text AS versao_base_id, v.conteudo, v.conteudo_hash,
             to_char(v.valida_ate AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS valida_ate, v.motivo_interno,
-            v.publicado_em::text AS publicado_em, v.estabelecimento_id::text AS estabelecimento_id, u.nome AS publicado_por_nome
+            v.publicado_em::text AS publicado_em,
+            v.estabelecimento_id::text AS estabelecimento_id, u.nome AS publicado_por_nome
        FROM proposta_fechamento_versoes v
        LEFT JOIN usuarios_administrativos u ON u.id = v.publicado_por
       WHERE v.proposta_id = $1::uuid AND v.empresa_id = $2::uuid ORDER BY v.numero`,
     [propostaId, tenant.empresaComprovada])).rows;
   const vigente = versoes.find((v) => v.id === p.versao_vigente_id) ?? null;
-  const rascunho = versoes.find((v) => !v.publicada) ?? null;
+  const opcoes = await opcoesDaProposta(tx, tenant.empresaComprovada, propostaId);
+  const opcaoDe = new Map(opcoes.map((o) => [o.versaoId, o]));
+  const emPreparacao = versoes.filter((v) => !v.publicada);
+  const rascunho = emPreparacao.find((v) => opcaoDe.get(v.id)?.recomendada) ?? emPreparacao[0] ?? null;
+  // Opção escolhida pela família: a versão que a CONCLUSÃO gravou no próprio evento (a revisão do pedido troca a vigente depois, e
+  // os horários são os do início de cada transação, então não servem para ordenar). O conjunto mostrado é o dela.
+  const daConclusao = p.situacao === "CONCLUIDA" && opcoes.length
+    ? (await tx.query<{ versao: string | null }>(
+      `SELECT dados_depois->>'versaoVigenteId' AS versao FROM auditoria
+        WHERE entidade_tipo = 'PROPOSTA_FECHAMENTO' AND entidade_id = $1::uuid AND acao = 'PROPOSTA_FECHAMENTO_CONCLUIDA'
+          AND dados_antes->>'empresaId' = $2 ORDER BY criado_em LIMIT 1`, [propostaId, tenant.empresaComprovada])).rows[0]?.versao ?? null
+    : null;
+  const escolhidaId = p.situacao === "CONCLUIDA" ? daConclusao ?? vigente?.id ?? null : null;
+  const detalhar = (conjunto: LinhaOpcao[] | null) => conjunto?.map((o) => {
+    const v = versoes.find((x) => x.id === o.versaoId)!;
+    return { versaoId: o.versaoId, numero: v.numero, nome: o.nome, recomendada: o.recomendada, conteudo: v.conteudo };
+  }) ?? null;
   let composicaoConferida: boolean | null = null;
   let composicao: Composicao | null = null;
   if (vigente) {
@@ -1036,6 +1231,8 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
     canceladoEm: p.cancelado_em,
     linkEmitidoEm: p.token_emitido_em,
     fechamentoId,
+    /** Orçamento com opções em vigor (publicado): as opções na ordem e, depois da conclusão, a escolhida. null = um pacote só. */
+    conjunto: ((opcoesDele) => opcoesDele ? { escolhidaId, opcoes: opcoesDele } : null)(detalhar(conjuntoDaVersao(opcoes, escolhidaId ?? p.versao_vigente_id))),
     vigente: vigente ? {
       id: vigente.id, numero: vigente.numero, versaoBaseId: vigente.versao_base_id, publicadoEm: vigente.publicado_em,
       validaAte: vigente.valida_ate, motivoInterno: vigente.motivo_interno, conteudoHash: vigente.conteudo_hash,
@@ -1043,7 +1240,7 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
     } : null,
     rascunho: rascunho ? {
       id: rascunho.id, numero: rascunho.numero, versaoBaseId: rascunho.versao_base_id, validaAte: rascunho.valida_ate,
-      motivoInterno: rascunho.motivo_interno, conteudo: rascunho.conteudo,
+      motivoInterno: rascunho.motivo_interno, conteudo: rascunho.conteudo, opcoes: detalhar(conjuntoDaVersao(opcoes, rascunho.id)),
     } : null,
     // Etapa 3 (histórico só leitura): quem publicou, validade e valor do contrato de cada versão publicada.
     versoes: versoes.map((v) => ({
@@ -1051,6 +1248,7 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
       publicadoPor: v.publicada ? v.publicado_por_nome : null,
       validaAte: v.publicada ? v.valida_ate : null,
       valorContratoCentavos: v.publicada ? (v.conteudo?.composicao?.valorContratoCentavos ?? null) : null,
+      opcao: opcaoDe.has(v.id) ? { conjuntoId: opcaoDe.get(v.id)!.conjuntoId, nome: opcaoDe.get(v.id)!.nome, recomendada: opcaoDe.get(v.id)!.recomendada } : null,
     })),
   };
 }
