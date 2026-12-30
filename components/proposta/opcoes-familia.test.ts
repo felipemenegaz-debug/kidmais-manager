@@ -106,6 +106,8 @@ test("186: abre com a recomendada marcada, compara os pacotes, troca de opção 
     await clicar(await t.desenhar(), "Enviar pedido");
     a = await t.desenhar();
     assert.match(texto(a), /Você escolheu Essencial, por R\$\s?5\.890,00\./);
+    t.revisar();
+    assert.match(texto(await t.desenhar()), /Você escolheu Essencial, por R\$\s?5\.890,00\./, "a frase fica com o protocolo");
     assert.deepEqual(t.enviados.map((e) => [e.versaoId, e.conteudoHash]), [["versao-2", "hash-2"], ["versao-1", "hash-1"]]);
     assert.deepEqual(t.enviados.map((e) => e.buffet), [{ modo: "AGORA", escolhas: ["s1"] }, { modo: "DEPOIS" }], "o cardápio da outra opção não vai junto");
     assert.notEqual(t.enviados[0].chaveIntencao, t.enviados[1].chaveIntencao);
@@ -147,4 +149,33 @@ test("186: pacotes com duração diferente mostram o horário em cada opção", 
     assert.match(a, /Horário: 11:00 às 15:00/);
     assert.match(a, /Horário: 11:00 às 16:00/);
   } finally { t.fim(); }
+});
+
+test("186: resposta perdida e outra opção marcada: a página diz qual opção virou pedido", async () => {
+  let aberta: unknown = conjunto([essencial(), completa()]);
+  const t = montar(() => aberta);
+  try {
+    clicar(await t.desenhar(), "Continuar com Completa");
+    await ateAFesta(t);
+    clicar(await t.desenhar(), "Conferir");
+    t.responder(() => { throw new Error("queda"); });
+    await clicar(await t.desenhar(), "Enviar pedido");
+    clicar(await t.desenhar(), "Trocar de opção");
+    (radios(await t.desenhar())[0].props.onChange as () => void)();
+    clicar(await t.desenhar(), "Continuar com Essencial");
+    clicar(await t.desenhar(), "Continuar");
+    clicar(await t.desenhar(), "Conferir");
+    aberta = { situacao: "CONCLUIDA", protocolo: "KM-1", opcao: { nome: "Completa", valorContratoCentavos: 845500 } };
+    t.responder(() => Response.json({ codigo: "PROPOSTA_JA_CONCLUIDA", erro: "x" }, { status: 409 }));
+    await clicar(await t.desenhar(), "Enviar pedido");
+    assert.match(texto(await t.desenhar()), /já foi concluída com a opção Completa, por R\$\s?8\.455,00 \(protocolo KM-1\)/);
+  } finally { t.fim(); }
+});
+
+test("186: a mesma categoria do cardápio com quantidades diferentes é um item só, com a quantidade de cada opção", () => {
+  const cardapio = (n: number, ...inclusos: string[]) => ({ pacoteComposicao: { inclusos: inclusos.map((nome) => ({ nome })), itensEspecificos: [], buffet: [{ nome: "Salgados", escolhasMax: n }] }, adicionais: [] });
+  const r = dados.compararOpcoes([cardapio(2, "Decoração"), cardapio(4, "Decoração", "Bolo")]);
+  assert.deepEqual(r.comuns, ["Decoração", "Salgados (até 2 escolhas)"]);
+  assert.deepEqual(r.aMais, [[], ["Bolo", "Salgados (até 4 escolhas)"]]);
+  assert.deepEqual(r.linhas, [{ item: "Salgados", celulas: ["até 2 escolhas", "até 4 escolhas"] }, { item: "Bolo", celulas: ["Não", "Sim"] }]);
 });

@@ -27,10 +27,13 @@ O desconto da forma de pagamento entra na conta. O desconto por dia da semana n�
 Se o botão **Oferecer 2 ou 3 opções** aparece na tela, a família pode comparar pacotes e escolher um. O valor de cada pacote já vem com o preço da tabela para aquela data e aqueles convidados. Você pode mudar, e **Usar este preço** volta para o da tabela.
 
 1. Clique em **Oferecer 2 ou 3 opções**. O pacote que você já montou vira a opção A.
-2. Toque em cada opção para ajustar o **Nome que a família vê**, o pacote, a cobrança, o valor e os adicionais.
-3. Data, horário de início, convidados, salão, pagamento e validade valem para todas.
-4. Use **Marcar como recomendada** na opção que deve vir já marcada para a família.
-5. Clique em **Ver prévia**, confira o total de cada uma e publique. Se uma opção tiver problema, a tela diz qual, e nada é publicado.
+2. Para a terceira, clique em **+ Adicionar opção**.
+3. Toque em cada opção para ajustar o **Nome que a família vê**, o pacote, a cobrança, o valor e os adicionais.
+4. Data, horário de início, convidados, mínimo faturável, salão, pagamento e validade valem para todas.
+5. Use **Marcar como recomendada** na opção que deve vir já marcada para a família.
+6. Clique em **Ver prévia**, confira o total de cada uma e publique. Se uma opção tiver problema, a tela diz qual, e nada é publicado.
+
+**Retirar esta opção** tira a que está aberta. Quando sobra só uma, a proposta volta a ter um pacote só.
 
 O link é um só. A família vê as opções, com o que cada pacote tem a mais, e pode trocar até enviar. Só a escolhida vira pedido. As outras ficam no histórico como **Não escolhida**.
 

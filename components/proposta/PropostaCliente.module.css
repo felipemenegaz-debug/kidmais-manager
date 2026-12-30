@@ -55,6 +55,9 @@
 
 /* Orçamento com 2 ou 3 opções: cartões empilhados no celular e lado a lado a partir de 900px; a escolha fica na barra de baixo. */
 .larga { padding-bottom: 130px; }
+/* A barra fixa não cobre o que recebe o foco pelo teclado. */
+.larga :is(input, button, summary) { scroll-margin-bottom: 140px; }
+.larga label { scroll-margin-bottom: 140px; }
 .escolhas { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 12px; }
 .cartaoOpcao {
   position: relative; display: grid; gap: 8px; align-content: start; min-width: 0; padding: 16px; border-radius: 16px;

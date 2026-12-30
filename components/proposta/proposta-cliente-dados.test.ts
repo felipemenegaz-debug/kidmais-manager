@@ -207,9 +207,9 @@ test("186: o que é igual em todas, o que cada opção tem a mais e a comparaç�
     pacoteDe(["Decoração", "Monitores"], [["Salgados", 1]], ["Bolo decorado"]),
     pacoteDe(["Decoração", "Monitores", "Bolo decorado"], [["Salgados", 2]]),
   ]);
-  assert.deepEqual(r.comuns, ["Decoração", "Monitores"]);
-  assert.deepEqual(r.aMais, [["Salgados (1 escolha)"], ["Bolo decorado", "Salgados (até 2 escolhas)"]]);
-  assert.deepEqual(r.linhas, [{ item: "Salgados (1 escolha)", tem: [true, false] }, { item: "Salgados (até 2 escolhas)", tem: [false, true] }],
+  assert.deepEqual(r.comuns, ["Decoração", "Monitores", "Salgados (1 escolha)"]);
+  assert.deepEqual(r.aMais, [[], ["Bolo decorado", "Salgados (até 2 escolhas)"]]);
+  assert.deepEqual(r.linhas, [{ item: "Salgados", celulas: ["1 escolha", "até 2 escolhas"] }],
     "bolo pago numa e incluído na outra não aparece como falta");
   assert.deepEqual(compararOpcoes([pacoteDe(["A"]), pacoteDe(["A"])]), { comuns: ["A"], aMais: [[], []], linhas: [] });
 });
