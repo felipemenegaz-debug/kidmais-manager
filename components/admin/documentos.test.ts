@@ -54,7 +54,7 @@ test('Documentos: tabela e contrato de festa abrem a tela de sempre, com "← Do
 });
 
 test('Configurações: um cartão "Documentos"; os endereços antigos redirecionam para o mesmo documento', () => {
-  const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
+  const hub = readFileSync('components/admin/HubConfiguracoes.tsx', 'utf8');
   assert.match(hub, /route:'documentos', title:'Documentos'/);
   assert.match(hub, /contrato antigo de uma festa/);
   assert.doesNotMatch(hub, /route:'importar-tabela'|route:'modelo-contrato'|route:'importar-documentos'/);

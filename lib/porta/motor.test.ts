@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { contar, REGRA_SUGERIDA, type Marcacao, type Regra } from './domain.ts';
+import { chaveDaFila, lerFila, type Chegada, type Guarda } from './fila.ts';
+import { criarMotor, montarVisao, type DadosDaPorta, type Pedidos, type Resposta } from './motor.ts';
+
+const FESTA = '00000000-0000-4000-8000-0000000000f1', FAMILIA = '00000000-0000-4000-8000-0000000000a1';
+const MIN = 60_000;
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const espera = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
+
+/** Servidor de mentira com a regra que importa: o mesmo id grava uma vez, com hora própria e rede que cai antes ou depois de gravar. */
+function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['regra']['situacao'], desvio = 0 }: { regra?: Partial<Regra>; situacaoRegra?: DadosDaPorta['regra']['situacao']; desvio?: number } = {}) {
+  let agora = Date.parse('2027-01-16T18:00:00Z'), proximo = 1;
+  const abre = new Date(agora - 60 * MIN).toISOString(), fecha = new Date(agora + 600 * MIN).toISOString();
+  const s = { rede: 'ok' as 'ok' | 'caida' | 'perde-resposta', usuario: 'u1' as string | null, recusas: [] as Array<{ codigo: string; erro: string }>, gravadas: [] as Array<Marcacao & { id: string; chave: string | null; nome: string | null; aparelho: string; em: number }>,
+    desfeitas: new Map<string, string | null>(), pedidos: [] as Array<Record<string, unknown>>, situacaoRegra, regra: { ...REGRA_SUGERIDA, ...regra }, guardaFalha: false };
+  const guardado = new Map<string, string>();
+  const guarda: Guarda = { chaves: () => [...guardado.keys()], ler: k => guardado.get(k) ?? null, gravar: (k, v) => { if (s.guardaFalha) return false; guardado.set(k, v); return true; }, apagar: k => { guardado.delete(k); } };
+  const dados = (): DadosDaPorta => {
+    const validas = s.gravadas.filter(g => !s.desfeitas.has(g.id));
+    return { festaId: FESTA, agora: new Date(agora + desvio).toISOString(), festa: { nome: 'Festa', data: '2027-01-16', inicio: '15:00', fim: '19:00', salao: null },
+      porta: { situacao: 'ABERTA', abre, fecha }, pode: { marcar: true, definirRegra: false }, temConvite: true, regra: { situacao: s.situacaoRegra, regra: s.regra, revisao: 1 }, idadeTravada: false,
+      contagem: contar(validas, s.regra, 30), itens: [{ chave: `f:${FAMILIA}`, nome: 'Família Castro', situacao: 'CONFIRMADA', adultos: 2, criancas: 2 }],
+      chegadas: s.gravadas.map(({ em, ...g }) => ({ ...g, marcadoEm: new Date(em).toISOString(), desfeita: s.desfeitas.has(g.id) ? { em: new Date(agora).toISOString(), motivo: s.desfeitas.get(g.id)! } : null })), repetidas: [] };
+  };
+  const rede = <T,>(fazer: () => Resposta<T>): Resposta<T> => { if (s.rede === 'caida') return { tipo: 'rede' }; const r = s.usuario ? fazer() : { tipo: 'sessao' as const }; return s.rede === 'perde-resposta' ? { tipo: 'rede' } : r; };
+  const pedidos: Pedidos = {
+    sessao: async () => s.rede === 'caida' ? { tipo: 'rede' } : s.usuario ? { tipo: 'ok', data: { usuarioId: s.usuario } } : { tipo: 'sessao' },
+    ler: async () => rede(() => ({ tipo: 'ok', data: structuredClone(dados()) })),
+    comandar: async corpo => rede(() => {
+      s.pedidos.push(corpo);
+      const recusa = s.recusas.shift();
+      if (recusa) return { tipo: 'recusa', ...recusa };
+      const c = corpo as unknown as Chegada & { id: string; aparelho: string; haSegundos: number; chegadaId: string; motivo: string | null };
+      if ((corpo.acao) === 'desfazer') { s.desfeitas.set(c.chegadaId, c.motivo); return { tipo: 'ok', data: null }; }
+      if (!s.gravadas.some(g => g.id === c.id)) s.gravadas.push({ tipo: c.tipo, adultos: c.adultos, criancas: c.criancas, criancasGratis: 'criancasGratis' in c ? c.criancasGratis : 0, babas: 'babas' in c ? c.babas : 0,
+        aniversariantes: c.tipo === 'CASA' ? c.aniversariantes : 0, id: c.id, aparelho: c.aparelho, chave: c.tipo === 'FAMILIA' ? `f:${c.familiaId}` : null, nome: c.tipo === 'SEM_CONVITE' ? c.nome : null, em: agora + desvio - c.haSegundos * 1000 });
+      return { tipo: 'ok', data: null };
+    }),
+  };
+  const abrir = () => criarMotor({ festaId: FESTA, pedidos, guarda, agora: () => agora, uuid: () => id(proximo++) });
+  return { s, guardado, guarda, abrir, passar: (ms: number) => { agora += ms; }, agora: () => agora,
+    ver: (m: ReturnType<typeof abrir>) => montarVisao(m.estado(), m.estado().dados!, m.aparelho, agora), filaGuardada: () => [...guardado.keys()].filter(k => k.startsWith('kidmais-porta:')) };
+}
+const familia = (parte: Partial<Extract<Chegada, { tipo: 'FAMILIA' }>> = {}): Chegada => ({ acao: 'marcar', tipo: 'FAMILIA', familiaId: FAMILIA, adultos: 2, criancas: 2, criancasGratis: 1, babas: 0, criancaGratisMeses: 71, ...parte });
+
+test('com internet: marca, envia uma vez, some da fila e o total não muda no caminho', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  const totais: number[] = []; m.assinar(() => totais.push(c.ver(m).contagem.pagantes));
+  m.marcar(familia());
+  assert.equal(c.ver(m).contagem.pagantes, 3, 'conta na hora, antes da resposta');
+  await espera();
+  assert.deepEqual([...new Set(totais)], [3]);
+  assert.deepEqual([c.s.gravadas.length, m.estado().fila.length, c.filaGuardada().length, c.ver(m).aEnviar], [1, 0, 0, 0]);
+});
+
+test('30 minutos sem internet: nada se perde, nem reabrindo a página; cada marcação entra uma vez, com a hora certa', async () => {
+  const c = cenario({ desvio: 5 * MIN }); let m = c.abrir(); await m.atualizar();
+  c.s.rede = 'caida'; const inicio = c.agora();
+  for (let n = 0; n < 30; n++) { m.marcar(familia({ criancas: 0, criancasGratis: 0, adultos: 1 })); await espera(); c.passar(MIN); await m.atualizar(); }
+  assert.deepEqual([m.estado().rede, c.ver(m).aEnviar, c.ver(m).contagem.pagantes, c.s.gravadas.length], ['sem-internet', 30, 30, 0]);
+  assert.equal(c.filaGuardada().length, 30);
+  // A sessão vence, a pessoa entra de novo e a página é outra.
+  c.s.usuario = null; c.s.rede = 'ok'; await m.atualizar();
+  assert.deepEqual([m.estado().rede, c.filaGuardada().length], ['sessao', 30]);
+  c.s.usuario = 'u1'; m = c.abrir(); await m.atualizar(); await espera();
+  assert.deepEqual([c.s.gravadas.length, c.filaGuardada().length, c.ver(m).contagem.pagantes, m.estado().rede], [30, 0, 30, 'ok']);
+  assert.deepEqual(c.s.gravadas.map(g => g.em), Array.from({ length: 30 }, (_, n) => inicio + 5 * MIN + n * MIN));
+});
+
+test('resposta perdida depois de gravar: reenvia o mesmo id e não soma de novo; desfazer vai atrás em vez de sumir', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  c.s.rede = 'perde-resposta'; const a = m.marcar(familia()); await espera();
+  assert.deepEqual([c.s.gravadas.length, c.ver(m).contagem.pagantes, c.ver(m).aEnviar], [1, 3, 1]);
+  m.desfazer(a, 'CONTEI_ERRADO');
+  assert.equal(c.ver(m).contagem.pagantes, 0);
+  c.s.rede = 'ok'; await m.atualizar(); await espera();
+  assert.deepEqual([c.s.gravadas.length, c.s.desfeitas.get(a), c.ver(m).contagem.pagantes, m.estado().fila.length], [1, 'CONTEI_ERRADO', 0, 0]);
+});
+
+test('desfazer: o que nunca saiu é cancelado no aparelho; na hora não pede motivo, depois ou sem internet pede', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  c.s.rede = 'caida'; m.caiu();
+  const a = m.marcar(familia()); await espera();
+  assert.equal(m.precisaDeMotivo(a), false); m.desfazer(a, null);
+  c.s.rede = 'ok'; await m.atualizar();
+  assert.deepEqual([c.s.pedidos.length, c.filaGuardada().length], [0, 0]);
+  const b = m.marcar(familia()); await espera();
+  assert.equal(m.precisaDeMotivo(b), false); m.caiu(); assert.equal(m.precisaDeMotivo(b), true); await m.atualizar();
+  c.passar(55_000); assert.equal(m.precisaDeMotivo(b), true);
+  // Dois toques no Desfazer: um pedido só.
+  m.desfazer(b, 'FAMILIA_ERRADA'); m.desfazer(b, 'FAMILIA_ERRADA'); await espera();
+  assert.equal(c.s.pedidos.filter(p => p.acao === 'desfazer').length, 1); assert.equal(c.ver(m).contagem.pessoas, 0);
+});
+
+test('MOTIVO_OBRIGATORIO volta para a pessoa e a marcação continua contando até ela escolher', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  const a = m.marcar(familia()); await espera();
+  c.s.recusas.push({ codigo: 'MOTIVO_OBRIGATORIO', erro: 'Escolha o motivo.' }); m.desfazer(a, null); await espera();
+  assert.deepEqual([c.ver(m).atencao.map(i => i.situacao), c.ver(m).contagem.pagantes], [['MOTIVO'], 3]);
+  m.desfazer(a, 'CONTEI_ERRADO'); await espera();
+  assert.deepEqual([c.ver(m).atencao.length, c.s.desfeitas.get(a), c.ver(m).contagem.pagantes], [0, 'CONTEI_ERRADO', 0]);
+});
+
+test('idade mudou: a marcação sai da conta, pede conferência e volta com id novo e a hora da primeira', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'A idade mudou.' });
+  const quando = c.agora(), a = m.marcar(familia()); await espera();
+  assert.deepEqual([c.ver(m).atencao.map(i => i.id), c.ver(m).contagem.pessoas], [[a], 0]);
+  c.passar(5 * MIN); const b = m.corrigir(a, familia({ criancaGratisMeses: 59, criancasGratis: 0 })); await espera();
+  assert.notEqual(a, b);
+  assert.deepEqual([c.s.gravadas.map(g => [g.id, g.em]), c.ver(m).atencao.length, c.ver(m).contagem.pagantes], [[[b, quando]], 0, 4]);
+});
+
+test('recusa definitiva sai da conta e fica à vista até ser tirada; o desfazer dela sai junto e o resto da fila segue', async () => {
+  for (const codigo of ['PORTA_FECHADA', 'ENVIO_VENCIDO', 'LIMITE_ATINGIDO', 'CONVIDADO_NAO_ENCONTRADO', 'DADOS_INVALIDOS', 'MARCACAO_JA_USADA']) {
+    const c = cenario(), m = c.abrir(); await m.atualizar();
+    c.s.rede = 'caida'; m.caiu(); const a = m.marcar(familia()); m.marcar(familia({ criancas: 0, criancasGratis: 0 })); await espera();
+    c.s.recusas.push({ codigo, erro: 'Não.' }); c.s.rede = 'ok'; await m.atualizar(); await espera();
+    assert.deepEqual([c.ver(m).atencao.map(i => [i.id, i.situacao]), c.ver(m).contagem.pagantes, c.s.gravadas.length], [[[a, 'RECUSADA']], 2, 1], codigo);
+    m.descartar(a); assert.deepEqual([c.ver(m).atencao.length, c.filaGuardada().length], [0, 0], codigo);
+  }
+});
+
+test('regra pendente, sem permissão, assinatura e recusa sem código: a marcação espera e entra quando o servidor aceitar', async () => {
+  for (const codigo of ['REGRA_PENDENTE', 'SEM_PERMISSAO', 'ACESSO_COMERCIAL', '']) {
+    const c = cenario(), m = c.abrir(); await m.atualizar();
+    c.s.recusas.push({ codigo: codigo || (null as unknown as string), erro: 'Agora não.' }); m.marcar(familia()); await espera();
+    assert.deepEqual([c.ver(m).aEnviar, c.ver(m).contagem.pagantes, m.estado().espera, c.ver(m).atencao.length], [1, 3, codigo ? 'Agora não.' : null, 0], codigo);
+    await m.atualizar(); await espera();
+    assert.deepEqual([c.ver(m).aEnviar, c.s.gravadas.length, m.estado().espera], [0, 1, null], codigo);
+  }
+});
+
+test('já desfeita em outro aparelho encerra o pedido; chegada que não existe é descartada', async () => {
+  for (const codigo of ['JA_DESFEITA', 'CHEGADA_NAO_ENCONTRADA']) {
+    const c = cenario(), m = c.abrir(); await m.atualizar();
+    const a = m.marcar(familia()); await espera();
+    c.s.recusas.push({ codigo, erro: 'x' }); m.desfazer(a, null); await espera();
+    assert.deepEqual([m.estado().fila.length, c.filaGuardada().length], [0, 0], codigo);
+  }
+});
+
+test('nome de quem veio sem convite nunca é gravado no aparelho; fila de outra pessoa não é enviada nem mostrada', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  c.s.rede = 'caida'; m.marcar({ acao: 'marcar', tipo: 'SEM_CONVITE', nome: 'Rosa Sigilosa', adultos: 1, criancas: 0, criancasGratis: 0, babas: 0, criancaGratisMeses: 71 }); await espera();
+  assert.equal(c.ver(m).marcas[0].nome, 'Rosa Sigilosa');
+  assert.doesNotMatch(JSON.stringify([...c.guardado]), /Rosa|Castro/);
+  c.s.rede = 'ok'; c.s.usuario = 'u2'; const outra = c.abrir(); await outra.atualizar(); await espera();
+  assert.deepEqual([c.s.gravadas.length, outra.estado().fila.length, outra.estado().deOutraPessoa, c.filaGuardada().length], [0, 0, 1, 1]);
+  await m.atualizar(); assert.deepEqual([m.estado().rede, c.s.gravadas.length], ['sessao', 0], 'a página antiga não envia com o login novo');
+});
+
+test('duas abas: item enviado ou cancelado na outra sai daqui; item novo de lá aparece aqui', async () => {
+  const c = cenario(), a = c.abrir(), b = c.abrir(); await a.atualizar(); await b.atualizar();
+  c.s.rede = 'caida'; const x = a.marcar(familia()); await espera();
+  const chave = chaveDaFila(FESTA, 'u1', x);
+  b.outraAba(chave, c.guardado.get(chave)!); assert.equal(c.ver(b).contagem.pagantes, 3);
+  a.desfazer(x, null); b.outraAba(chave, null); assert.deepEqual([c.ver(b).contagem.pagantes, b.estado().fila.length], [0, 0]);
+  b.outraAba('outra-chave', 'x'); b.outraAba(null, null);
+});
+
+test('navegador que não guarda avisa e continua marcando; item estragado é apagado; marcação antiga de outra festa sai em 7 dias', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  c.s.guardaFalha = true; c.s.rede = 'caida'; m.marcar(familia()); await espera();
+  assert.deepEqual([m.estado().semGuarda, c.ver(m).aEnviar], [true, 1]);
+  const d = cenario(); d.guardado.set(`kidmais-porta:${FESTA}:u1:x`, '{'); d.guardado.set('de-outra-tela', 'fica');
+  const velho = { id: id(900), aparelho: id(901), em: d.agora() - 8 * 24 * 60 * MIN, comando: familia(), situacao: 'ESPERA', tentada: false, erro: null };
+  d.guardado.set(chaveDaFila(id(77), 'u1', velho.id), JSON.stringify(velho));
+  assert.deepEqual([lerFila(d.guarda, FESTA, 'u1', d.agora()).itens.length, [...d.guardado.keys()]], [0, ['de-outra-tela']]);
+});
+
+test('sistema fora do ar não vira sem internet nem perde a tela; primeira leitura sem rede explica e tenta de novo', async () => {
+  const c = cenario(); c.s.rede = 'caida'; const m = c.abrir(); await m.atualizar();
+  assert.match(m.estado().erro!.texto, /Sem internet/); assert.equal(m.estado().dados, null);
+  c.s.rede = 'ok'; await m.atualizar();
+  assert.deepEqual([m.estado().erro, m.estado().rede, Boolean(m.estado().dados)], [null, 'ok', true]);
+});

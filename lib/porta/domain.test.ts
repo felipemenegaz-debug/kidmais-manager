@@ -79,3 +79,24 @@ test('entrada: recusa ninguém, isenção maior que a chegada, campo a mais e re
   assert.ok(salvarRegraSchema.safeParse(r).success);
   for (const troca of [{ limiteFixo: 3 }, { limiteTipo: 'FIXO' }, { criancaGratisMeses: 0 }, { limiteTipo: 'FIXO', limiteFixo: 501 }]) assert.ok(!salvarRegraSchema.safeParse({ ...r, ...troca }).success, JSON.stringify(troca));
 });
+
+test('nome de quem veio sem convite: 2 a 100 caracteres contados como no banco, sem controle nem par quebrado', () => {
+  const base = { acao: 'marcar', tipo: 'SEM_CONVITE', id: '00000000-0000-4000-8000-000000000001', aparelho: '00000000-0000-4000-8000-000000000002', haSegundos: 0, adultos: 1, criancas: 0, criancasGratis: 0, babas: 0, criancaGratisMeses: 71 };
+  const vale = (nome: unknown) => comandoPortaSchema.safeParse({ ...base, nome }).success;
+  for (const nome of [null, 'Jô', ' Ana ', '\u{1F600}\u{1F600}', 'a'.repeat(100), '\u{1F600}'.repeat(100)]) assert.ok(vale(nome), JSON.stringify(nome));
+  for (const nome of ['', 'A', ' A ', '\u{1F600}', 'a'.repeat(101), '\u{1F600}'.repeat(101), 'A\u0000na', 'Ana\ud83d']) assert.ok(!vale(nome), JSON.stringify(nome));
+});
+
+test('rotas da porta: estrutura incompleta responde INDISPONIVEL; dado inválido, DADOS_INVALIDOS; o resto segue o da equipe', async () => {
+  const { carregarComponente } = await import('../../components/admin/teste-componente.ts');
+  const { FestaError } = await import('../festas/domain.ts');
+  const { ZodError } = await import('zod');
+  class PortaError extends Error { code: string; httpStatus: number; constructor(m: string, code: string, httpStatus = 409) { super(m); this.code = code; this.httpStatus = httpStatus; } }
+  type E = { message: string; code?: string; httpStatus?: number; status?: number };
+  const { respostaDaPorta } = carregarComponente('lib/porta/http.ts', { zod: { ZodError }, '../festas/domain': { FestaError }, './service': { PortaError },
+    '../equipe/http': { json: (corpo: unknown, status: number) => ({ corpo, status }), respostaDeErro: (e: E) => ({ corpo: { ok: false, erro: e.message, codigo: e.code }, status: e.httpStatus ?? e.status }) } }).modulo as { respostaDaPorta(e: unknown): unknown };
+  assert.deepEqual(respostaDaPorta(new FestaError('Fora do ar.', 503)), { corpo: { ok: false, erro: 'Fora do ar.', codigo: 'INDISPONIVEL' }, status: 503 });
+  assert.deepEqual(respostaDaPorta(new FestaError('Não achei.', 404)), { corpo: { ok: false, erro: 'Não achei.', codigo: undefined }, status: 404 });
+  assert.deepEqual(respostaDaPorta(new SyntaxError('x')), { corpo: { ok: false, erro: 'Dados inválidos. Confira os campos.', codigo: 'DADOS_INVALIDOS' }, status: 400 });
+  assert.deepEqual(respostaDaPorta(new PortaError('Fechou.', 'PORTA_FECHADA')), { corpo: { ok: false, erro: 'Fechou.', codigo: 'PORTA_FECHADA' }, status: 409 });
+});

@@ -165,6 +165,7 @@ test('D-RC-10: /admin/conexoes-ia renderiza com a empresa bloqueada e sem empres
         '@/lib/admin/navegacao': { itemAtivo: () => false, itensNavegacao: () => [] },
         './sair': { lembrarCsrf() {}, sairDaSessao: async () => {} },
         './PermissoesAdmin': { PermissoesAdminContext: contextoFalso() },
+        './tela-inteira': { TelaInteiraContext: contextoFalso() },
         './inteligencia/PerguntarKidmais': { BotaoPerguntarKidmais: marca('BotaoPerguntarKidmais'), PerguntarKidmaisProvider: marca('PerguntarKidmaisProvider') },
         './LogoEmpresa': { default: marca('LogoEmpresa'), LogoEmpresaContext: contextoFalso(), MarcaEmpresa: marca('MarcaEmpresa'), useLogoEmpresa: () => null },
         './AvisoContexto': { default: marca('AvisoContexto') },
