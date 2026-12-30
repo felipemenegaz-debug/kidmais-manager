@@ -8,7 +8,11 @@
 import type { DisponibilidadeDataPublica, HorarioCandidatoPublico, PeriodoDisponibilidadePublica } from "../../lib/disponibilidade/services/models.ts";
 import { codigoServidorDoPacoteDaMarca, type FatosPacote, type PacoteExibido } from "../fechamento/pacotes-tela.ts";
 
-/** D-AG-2: no fluxo do cliente, o início muda no máximo 30 minutos em relação ao horário configurado. */
+/**
+ * D-AG-2, revista por Felipe em 30/12/2026: vale a margem do cadastro ("a Noite começa às 17:00 e aceita até as 19:00").
+ * Os 30 minutos são a troca livre em volta de cada botão; mais longe que isso, o início só vale no horário configurado
+ * a que ele pertence (`inicioPublico`), para a Noite 2 não vender às 17:00 um pacote que a Noite não vende.
+ */
 export const LIMITE_TROCA_INICIO_MINUTOS = 30;
 const HORARIO_LIVRE = "HORARIO_LIVRE";
 
@@ -30,7 +34,7 @@ export type PacoteDaData = {
   nome: string;
   descricao: string;
   destaque: string | null;
-  /** Um por horário configurado, em ordem; no horário livre, todos os inícios. */
+  /** Os botões, em ordem: o padrão de cada horário configurado e os inícios a mais de 30 minutos; no horário livre, todos. */
   inicios: InicioDoPacote[];
   /** true = o buffet deixa o cliente escolher qualquer início (lista, não botões). */
   livre: boolean;
@@ -40,15 +44,28 @@ export type PacoteDaData = {
 };
 export type PacoteForaDaData = { id: string; codigo: string; nome: string; motivo: string; sobConsulta: boolean; proximaData: string | null };
 
-/** O início pode ser oferecido ao cliente (o horário livre não tem início padrão: o ajuste é a própria hora). */
-export function inicioPublico(codigoPeriodo: string, ajusteMinutos: number) {
-  return codigoPeriodo === HORARIO_LIVRE || Math.abs(ajusteMinutos) <= LIMITE_TROCA_INICIO_MINUTOS;
+/** Distância do início até o padrão do horário, quando esse horário configurado o alcança; null = não alcança. */
+function distancia(p: PeriodoDisponibilidadePublica, inicio: string): number | null {
+  if (p.horarioInicioPadrao === inicio) return 0;
+  const h = p.horarios.find((x) => x.inicio === inicio);
+  return h ? Math.abs(h.ajusteMinutos) : null;
+}
+
+/**
+ * O início pode ser oferecido ao cliente: a até 30 minutos do padrão, ou mais longe quando nenhum outro horário
+ * configurado do dia está mais perto dele (livre ou não, vendendo o pacote ou não). `periodos`: o dia como o servidor
+ * devolveu. O horário livre não tem início padrão: o ajuste é a própria hora.
+ */
+export function inicioPublico(periodos: readonly PeriodoDisponibilidadePublica[], p: PeriodoDisponibilidadePublica, h: Pick<HorarioCandidatoPublico, "inicio" | "ajusteMinutos">) {
+  const longe = Math.abs(h.ajusteMinutos);
+  if (p.codigo === HORARIO_LIVRE || longe <= LIMITE_TROCA_INICIO_MINUTOS) return true;
+  return periodos.every((outro) => outro.configuracaoId === p.configuracaoId || (distancia(outro, h.inicio) ?? Infinity) >= longe);
 }
 
 /** Dia só com os inícios que o cliente pode escolher; período que fica sem nenhum deixa de contar como disponível. */
 export function diaComInicioPublico(dia: DisponibilidadeDataPublica): DisponibilidadeDataPublica {
   return { ...dia, periodos: dia.periodos.map((p) => {
-    const horarios = p.horarios.filter((h) => inicioPublico(p.codigo, h.ajusteMinutos));
+    const horarios = p.horarios.filter((h) => inicioPublico(dia.periodos, p, h));
     return { ...p, horarios, status: p.status === "DISPONIVEL" && horarios.some((h) => h.status === "DISPONIVEL") ? "DISPONIVEL" as const : "INDISPONIVEL" as const };
   }) };
 }
@@ -72,7 +89,32 @@ const melhor = (a: InicioDoPacote, b: InicioDoPacote) =>
 type Precos = Readonly<Record<string, Preco | null | undefined>> | undefined;
 
 /**
- * Inícios de um pacote na data: em cada horário configurado, o padrão (ou o mais perto dele que estiver livre). Início
+ * Botões de um horário configurado: o padrão (ou o mais perto dele que estiver livre) e, para antes e para depois, cada
+ * início a mais de 30 minutos do último botão. Assim todo início à venda é um botão ou está a até 30 minutos de um.
+ */
+function botoesDoHorario(vendidos: readonly InicioDoPacote[]): InicioDoPacote[] {
+  const [padrao, ...resto] = [...vendidos].sort((a, b) => melhor(a, b) || a.inicio.localeCompare(b.inicio));
+  if (!padrao) return [];
+  const botoes = [padrao];
+  for (const lado of [-1, 1]) {
+    let ultimo = padrao.ajusteMinutos;
+    for (const i of resto.filter((x) => (x.ajusteMinutos - padrao.ajusteMinutos) * lado > 0).sort((a, b) => (a.ajusteMinutos - b.ajusteMinutos) * lado)) {
+      if (Math.abs(i.ajusteMinutos - ultimo) <= LIMITE_TROCA_INICIO_MINUTOS) continue;
+      botoes.push(i);
+      ultimo = i.ajusteMinutos;
+    }
+  }
+  return botoes;
+}
+
+/** O botão a que um início pertence: o mais perto no mesmo horário configurado; no empate, o mais cedo. */
+export function botaoDoInicio(inicios: readonly InicioDoPacote[], escolhido: InicioDoPacote): InicioDoPacote | null {
+  const longe = (i: InicioDoPacote) => Math.abs(i.ajusteMinutos - escolhido.ajusteMinutos);
+  return inicios.filter((i) => i.configuracaoId === escolhido.configuracaoId).sort((a, b) => longe(a) - longe(b) || a.ajusteMinutos - b.ajusteMinutos)[0] ?? null;
+}
+
+/**
+ * Inícios de um pacote na data: os botões de cada horário configurado. Início
  * sem preço publicado não é oferecido: a cotação da etapa seguinte o recusaria.
  */
 export function iniciosDoPacote(dia: DisponibilidadeDataPublica, codigo: string, precos: Precos): InicioDoPacote[] {
@@ -81,7 +123,7 @@ export function iniciosDoPacote(dia: DisponibilidadeDataPublica, codigo: string,
     const preco = precos?.[p.configuracaoId];
     if (!preco) continue;
     const vendidos = p.horarios.filter((h) => vende(h, codigo)).map((h) => comoInicio(p, h, preco));
-    const oferecidos = p.codigo === HORARIO_LIVRE ? vendidos : [...vendidos].sort((a, b) => melhor(a, b) || a.inicio.localeCompare(b.inicio)).slice(0, 1);
+    const oferecidos = p.codigo === HORARIO_LIVRE ? vendidos : botoesDoHorario(vendidos);
     for (const i of oferecidos) {
       const atual = porInicio.get(i.inicio);
       if (!atual || melhor(i, atual) < 0) porInicio.set(i.inicio, i);
@@ -90,13 +132,14 @@ export function iniciosDoPacote(dia: DisponibilidadeDataPublica, codigo: string,
   return [...porInicio.values()].sort((a, b) => a.inicio.localeCompare(b.inicio));
 }
 
-/** Troca de início em até 30 minutos, dentro do mesmo horário configurado; início que já é outro botão não se repete. */
+/** Troca de início em até 30 minutos em volta do botão escolhido, no mesmo horário configurado; início de outro botão não se repete. */
 export function ajustesDoInicio(dia: DisponibilidadeDataPublica, codigo: string, escolhido: InicioDoPacote, inicios: readonly InicioDoPacote[]): InicioDoPacote[] {
   const p = dia.periodos.find((x) => x.configuracaoId === escolhido.configuracaoId);
   if (!p || p.codigo === HORARIO_LIVRE) return [];
+  const botao = botaoDoInicio(inicios, escolhido);
   const outros = new Set(inicios.filter((i) => i.configuracaoId !== p.configuracaoId).map((i) => i.inicio));
   const lista = p.horarios.filter((h) => vende(h, codigo) && !outros.has(h.inicio))
-    .map((h) => comoInicio(p, h, escolhido.preco)).sort((a, b) => a.inicio.localeCompare(b.inicio));
+    .map((h) => comoInicio(p, h, escolhido.preco)).filter((i) => botaoDoInicio(inicios, i) === botao).sort((a, b) => a.inicio.localeCompare(b.inicio));
   return lista.length > 1 ? lista : [];
 }
 

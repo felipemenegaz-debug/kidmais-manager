@@ -9,7 +9,8 @@
  *   - quinta com 60 convidados: Essencial às 11:00 e 18:00, nunca às 17:00; todo horário mostrado é aceito pela cotação
  *     com o MESMO preço do cartão; pacote + horário → orçamento direto nos extras; voltar mantém data, pacote e início;
  *   - pacote que mudou entre a agenda e o orçamento: nada avança em silêncio;
- *   - endereço antigo sem pacote abre a etapa Pacote; endereço com início a mais de 30 minutos volta para a agenda;
+ *   - endereço antigo sem pacote abre a etapa Pacote; endereço com início que pertence a outro horário volta para a agenda;
+ *   - cadastro com dois horários e a Noite (17:00) até as 19:00: 17:00, 18:00 e 19:00 à venda, com o orçamento aceitando;
  *   - /saloes recebe o pacote (só os salões em que ele é vendido) e o leva ao orçamento;
  *   - selo do dia e cartões com o Pix à vista somado: até 25% na quinta, até 10% no sábado, sem cobrir o número do dia;
  *   - teclado, 390 px, sem rolagem lateral.
@@ -322,7 +323,7 @@ async function principal() {
       await page.goto(antigo.href);
       const volta = new URL(await page.getByRole('link', { name: 'Voltar para disponibilidade' }).getAttribute('href'), base);
       assert.deepEqual([volta.searchParams.get('convidados'), volta.searchParams.get('data')], ['60', Q], 'a volta não perde convidados nem data');
-      resultados.push(`${nome}: pacote não vendido no horário ou endereço sem pacote → etapa Pacote; início a 60 minutos → volta à agenda`);
+      resultados.push(`${nome}: pacote não vendido no horário ou endereço sem pacote → etapa Pacote; início de outro horário → volta à agenda`);
       await contexto.close();
     }
 
@@ -375,6 +376,46 @@ async function principal() {
       await page.waitForURL((u) => u.pathname === `${prefixo}/orcamento` && u.searchParams.get('salao') === medio && u.searchParams.get('pacote') === 'SD_COMPACTA');
       await naEtapaExtras(page);
       resultados.push(`${nome}: buffet com salões → Compacta mostra só o Médio e o orçamento abre nos extras`);
+      await contexto.close();
+    }
+
+    // ===== Só dois horários, a Noite de 16:30 a 19:00 (production em 30/12/2026): vale a margem do cadastro =====
+    await client.query('UPDATE configuracao_agenda SET ativo = false WHERE id = ANY($1::uuid[])', [[h3, h4]]);
+    await client.query('UPDATE configuracao_agenda SET tolerancia_inicio_depois_minutos = 120 WHERE id = $1', [h2]);
+    await client.query("UPDATE regras_disponibilidade_pacote SET estado = 'DISPONIVEL' WHERE configuracao_agenda_id = $1 AND pacote_id = (SELECT id FROM pacotes WHERE codigo = 'ESSENCIAL' AND empresa_id = $2)", [h2, dona.id]);
+    for (const [nome, viewport] of [['desktop', { width: 1440, height: 1000 }], ['celular', { width: 390, height: 844 }]]) {
+      const { contexto, page } = await pagina(viewport);
+      await abrirDia(page, '', 60, quinta);
+      const essencial = cartao(page, 'Festa Essencial');
+      const botoes = essencial.getByRole('group', { name: /Horários de início/ }).getByRole('button');
+      assert.deepEqual((await botoes.allInnerTexts()).map((t) => t.slice(0, 5)), ['11:00', '17:00', '18:00', '19:00']);
+      const ajuste = page.getByRole('group', { name: 'Ajustar o início em até 30 minutos' });
+      await essencial.getByRole('button', { name: /início às 18:00/ }).click();
+      assert.deepEqual(await ajuste.getByRole('button').allInnerTexts(), ['18:00', '18:30']);
+      await ajuste.getByRole('button', { name: '18:30' }).click();
+      assert.deepEqual((await botoes.allInnerTexts()).map((t) => t.slice(0, 5)), ['11:00', '17:00', '18:30', '19:00']);
+      assert.equal(await botoes.and(page.locator('[aria-pressed="true"]')).count(), 1, 'um botão marcado');
+      await foto(page, `${nome}-8-margem`);
+      await essencial.getByRole('button', { name: /início às 19:00/ }).click();
+      await page.getByText('19:00 às 23:00', { exact: true }).waitFor();
+      assert.equal(await ajuste.count(), 0);
+      await semRolagemLateral(page, `${nome} margem`);
+      const precoNaTela = reais(/R\$[\s\u00a0][\d.,]+/.exec(await page.locator('[aria-live="polite"]').innerText())[0]);
+      const dia = (await (await fetch(`${base}/api/disponibilidade?data=${Q}&convidados=60`)).json()).data;
+      const noite = dia.periodos.find((p) => p.configuracaoId === h2);
+      for (const inicio of ['16:30', '17:00', '17:30', '18:00', '18:30', '19:00']) {
+        const h = noite.horarios.find((x) => x.inicio === inicio);
+        const r = await fetch(`${base}/api/fechamentos/cotacao`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pacote: 'essencial', dataFesta: Q, configuracaoId: h2,
+          ajusteHorario: String(h.ajusteMinutos), horarioInicio: h.inicio, horarioFim: h.fim, convidados: 60, adicionaisSelecionados: [], adicionaisQuantidades: {} }) });
+        const corpo = await r.json();
+        assert.deepEqual([r.status, corpo.data?.valor], [200, precoNaTela], `${inicio}: ${JSON.stringify(corpo)}`);
+      }
+      await page.getByRole('button', { name: /^Continuar para extras/ }).click();
+      await page.waitForURL((u) => u.pathname === '/fechamento' && u.searchParams.get('inicio') === '19:00' && u.searchParams.get('ajuste') === '120');
+      await naEtapaExtras(page);
+      await page.goBack();
+      await page.getByText('19:00 às 23:00', { exact: true }).waitFor();
+      resultados.push(`${nome}: Noite até as 19:00 → 17:00, 18:00 e 19:00 à venda; seis inícios aceitos na cotação; 19:00 abre os extras e a volta mantém`);
       await contexto.close();
     }
     // Horário global com regra e preço: sem preço depois de substituído pelos do buffet; com preço enquanto é herdado.
