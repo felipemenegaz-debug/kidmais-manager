@@ -212,7 +212,7 @@ test("CEP na proposta: busca com 8 números, preenche o endereço e só a últim
   } finally { t.fim(); }
 });
 
-test("CEP na proposta: sem resposta ou não encontrado, avisa e mantém o que a pessoa escreveu", async () => {
+test("CEP na proposta: sem resposta ou não encontrado, avisa e mantém o que a pessoa escreveu; outro CEP pede o endereço de novo", async () => {
   let status = 503;
   const t = montar(() => ({ ...vista(1), contextoIdentificacao: null }), async () => Response.json({}, { status }));
   try {
@@ -221,10 +221,37 @@ test("CEP na proposta: sem resposta ou não encontrado, avisa e mantém o que a 
     preencher(await t.desenhar(), "CEP", "70390045");
     let a = await t.desenhar();
     assert.match(texto(a), /Não deu para buscar o CEP agora/);
+    assert.equal(campo(a, "Endereço"), "Rua A");
     status = 404;
     preencher(a, "CEP", "70390046");
     a = await t.desenhar();
     assert.match(texto(a), /CEP não encontrado/);
-    assert.equal(campo(a, "Endereço"), "Rua A");
+    assert.equal(campo(a, "Endereço"), "", "a rua era do CEP anterior");
+    preencher(a, "Endereço", "Rua B");
+    assert.equal(campo(await t.desenhar(), "Endereço"), "Rua B");
+  } finally { t.fim(); }
+});
+
+test("CEP na proposta: trocar de CEP com a busca falhando não deixa seguir com o endereço do anterior; resposta depois de Continuar não muda nada", async () => {
+  let responder: (r: Response) => void = () => undefined;
+  const t = montar(() => ({ ...vista(1), contextoIdentificacao: null }), (c) => c === "01001000" ? Promise.resolve(Response.json({ logradouro: "Praça da Sé", bairro: "Sé", cidade: "São Paulo", uf: "SP" }))
+    : c === "70390046" ? Promise.resolve(Response.json({}, { status: 404 })) : new Promise((ok) => { responder = ok; }));
+  const continuar = (a: unknown) => botao(a, "Continuar").props.disabled;
+  try {
+    await ateOsDados(t);
+    for (const [r, v] of [["Nome completo", "Cliente de Exemplo"], ["E-mail", "e@example.invalid"], ["WhatsApp", "11999998888"], ["CEP", "01001000"]]) preencher(await t.desenhar(), r, v);
+    preencher(await t.desenhar(), "Número", "1");
+    assert.equal(continuar(await t.desenhar()), false);
+    preencher(await t.desenhar(), "CEP", "70390046");
+    let a = await t.desenhar();
+    assert.deepEqual([campo(a, "Endereço"), campo(a, "Cidade"), campo(a, "Número"), continuar(a)], ["", "", "1", true]);
+    preencher(a, "CEP", "70390045");
+    for (const [r, v] of [["Endereço", "Quadra 713"], ["Bairro", "Asa Sul"], ["Cidade", "Brasília"], ["UF", "DF"]]) preencher(await t.desenhar(), r, v);
+    clicar(await t.desenhar(), "Continuar");
+    await t.desenhar();
+    responder(Response.json({ logradouro: "Outra rua", bairro: "Outro", cidade: "Outra", uf: "GO" }));
+    clicar(await t.desenhar(), "Voltar");
+    a = await t.desenhar();
+    assert.deepEqual(["Endereço", "Bairro", "Cidade", "UF"].map((r) => campo(a, r)), ["Quadra 713", "Asa Sul", "Brasília", "DF"]);
   } finally { t.fim(); }
 });
