@@ -4,6 +4,8 @@ set -euo pipefail
 VERSAO=2.339.1
 SHA=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 [ "$(id -u)" = 0 ] && [ "${WSL_DISTRO_NAME:-}" = ci-iafest ] || { echo "recusado: rode como root no ci-iafest"; exit 1; }
+id -u ci >/dev/null 2>&1 && [ -x /usr/lib/postgresql/18/bin/postgres ] && systemctl is-system-running --wait >/dev/null 2>&1 \
+  || { echo "recusado: rode antes o preparar.sh e reinicie o ci-iafest"; exit 1; }
 aqui=$(cd "$(dirname "$0")" && pwd)
 pacote=$(mktemp); trap 'rm -f "$pacote"' EXIT
 curl -fsSL -o "$pacote" "https://github.com/actions/runner/releases/download/v$VERSAO/actions-runner-linux-x64-$VERSAO.tar.gz"
