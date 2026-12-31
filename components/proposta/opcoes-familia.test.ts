@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as dados from "./proposta-cliente-dados.ts";
+import * as cep from "../../lib/equipe-app/cep.ts";
 import { carregarComponente, cssFalso, elementos, texto, type Elemento } from "../admin/teste-componente.ts";
 
 /**
@@ -21,7 +22,7 @@ nome: "Completa", recomendada: true, ...extra });
 const conjunto = (opcoes: Array<Record<string, unknown>>) => ({ ...opcoes.find((o) => o.recomendada), opcoes, contextoIdentificacao: null });
 
 const tique = () => new Promise((ok) => setImmediate(ok));
-function montar(abertura: () => unknown) {
+function montar(abertura: () => unknown, consultaCep: (cep: string) => Promise<Response> = async () => Response.json({}, { status: 503 })) {
   const guardado = new Map<string, string>();
   const enviados: Array<Record<string, unknown>> = [];
   let conferir = () => undefined as unknown, resposta = () => Response.json({ protocolo: "KM-1" });
@@ -35,6 +36,7 @@ function montar(abertura: () => unknown) {
   const buscar = async (url: string, init?: { body?: string }) => {
     if (url.includes("/abrir")) return Response.json(abertura());
     if (url.includes("/concluir")) { enviados.push(JSON.parse(String(init?.body))); return resposta(); }
+    if (url === "/api/endereco/consultar-cep") return consultaCep(JSON.parse(String(init?.body)).cep);
     throw new Error(url);
   };
   const g = globalThis as unknown as Record<string, unknown>;
@@ -45,7 +47,7 @@ function montar(abertura: () => unknown) {
     "@/lib/clientes/utils": { cpfValido: () => true, somenteDigitos: (v: string) => v.replace(/\D/g, "") },
     "@/lib/cadastro/cnpj": { cnpjRaizPlaceholder: () => false, cnpjValido: () => false, normalizarCnpj: (v: string) => v.replace(/\W/g, "") },
     "@/lib/fechamentos/propostas/contexto-identificacao-nome": { CABECALHO_CONTEXTO_PROPOSTA: "x" },
-    "@/components/identidade/reserva-email": {}, "./proposta-cliente-dados": dados, "./PropostaCliente.module.css": cssFalso,
+    "@/components/identidade/reserva-email": {}, "./proposta-cliente-dados": dados, "@/lib/equipe-app/cep": cep, "./PropostaCliente.module.css": cssFalso,
   });
   const desenhar = async () => { let a: unknown; for (let i = 0; i < 4; i += 1) { a = tela.render("default", { empresa: "x" }); tela.efeitos(); await tique(); } a = tela.render("default", { empresa: "x" }); return expandir(a); };
   return { desenhar, enviados, revisar: () => conferir(), responder: (f: () => Response) => { resposta = f; }, fim: () => { Object.assign(g, antes); } };
@@ -178,4 +180,79 @@ test("186: a mesma categoria do cardápio com quantidades diferentes é um item 
   assert.deepEqual(r.comuns, ["Decoração", "Salgados (até 2 escolhas)"]);
   assert.deepEqual(r.aMais, [[], ["Bolo", "Salgados (até 4 escolhas)"]]);
   assert.deepEqual(r.linhas, [{ item: "Salgados", celulas: ["até 2 escolhas", "até 4 escolhas"] }, { item: "Bolo", celulas: ["Não", "Sim"] }]);
+});
+
+const campo = (a: unknown, rotulo: string) => {
+  const l = elementos(a).find((e) => e.type === "label" && texto(e).startsWith(rotulo)); assert.ok(l, rotulo);
+  return elementos(l.props.children).find((e) => e.type === "input")!.props.value;
+};
+async function ateOsDados(t: ReturnType<typeof montar>) {
+  clicar(await t.desenhar(), "Conferi, quero continuar");
+  preencher(await t.desenhar(), "CPF ou CNPJ", "52998224725");
+  await clicar(await t.desenhar(), "Continuar");
+}
+
+test("CEP na proposta: busca com 8 números, preenche o endereço e só a última consulta vale", async () => {
+  const espera = new Map<string, (r: Response) => void>();
+  const t = montar(() => ({ ...vista(1), contextoIdentificacao: null }), (c) => new Promise((ok) => { espera.set(c, ok); }));
+  try {
+    await ateOsDados(t);
+    preencher(await t.desenhar(), "CEP", "7039004");
+    assert.equal(espera.size, 0, "incompleto não consulta");
+    preencher(await t.desenhar(), "CEP", "01001000");
+    preencher(await t.desenhar(), "CEP", "70390045");
+    let a = await t.desenhar();
+    assert.match(texto(a), /Buscando o endereço/);
+    espera.get("70390045")!(Response.json({ logradouro: "SHCS 713", bairro: "Asa Sul", cidade: "Brasília", uf: "DF" }));
+    await t.desenhar();
+    espera.get("01001000")!(Response.json({ logradouro: "Praça da Sé", bairro: "Sé", cidade: "São Paulo", uf: "SP" }));
+    a = await t.desenhar();
+    assert.deepEqual(["CEP", "Endereço", "Bairro", "Cidade", "UF"].map((r) => campo(a, r)), ["70390-045", "SHCS 713", "Asa Sul", "Brasília", "DF"]);
+    assert.match(texto(a), /Endereço encontrado/);
+  } finally { t.fim(); }
+});
+
+test("CEP na proposta: sem resposta ou não encontrado, avisa e mantém o que a pessoa escreveu; outro CEP pede o endereço de novo", async () => {
+  let status = 503;
+  const t = montar(() => ({ ...vista(1), contextoIdentificacao: null }), async () => Response.json({}, { status }));
+  try {
+    await ateOsDados(t);
+    preencher(await t.desenhar(), "Endereço", "Rua A");
+    preencher(await t.desenhar(), "CEP", "70390045");
+    let a = await t.desenhar();
+    assert.match(texto(a), /Não deu para buscar o CEP agora/);
+    assert.equal(campo(a, "Endereço"), "Rua A");
+    status = 404;
+    preencher(a, "CEP", "70390046");
+    a = await t.desenhar();
+    assert.match(texto(a), /CEP não encontrado/);
+    assert.equal(campo(a, "Endereço"), "", "a rua era do CEP anterior");
+    preencher(a, "Endereço", "Rua B");
+    assert.equal(campo(await t.desenhar(), "Endereço"), "Rua B");
+  } finally { t.fim(); }
+});
+
+test("CEP na proposta: trocar de CEP com a busca falhando não deixa seguir com o endereço do anterior; resposta depois de Continuar não muda nada", async () => {
+  let responder: (r: Response) => void = () => undefined;
+  const t = montar(() => ({ ...vista(1), contextoIdentificacao: null }), (c) => c === "01001000" ? Promise.resolve(Response.json({ logradouro: "Praça da Sé", bairro: "Sé", cidade: "São Paulo", uf: "SP" }))
+    : c === "70390046" ? Promise.resolve(Response.json({}, { status: 404 })) : new Promise((ok) => { responder = ok; }));
+  const continuar = (a: unknown) => botao(a, "Continuar").props.disabled;
+  try {
+    await ateOsDados(t);
+    for (const [r, v] of [["Nome completo", "Cliente de Exemplo"], ["E-mail", "e@example.invalid"], ["WhatsApp", "11999998888"], ["CEP", "01001000"]]) preencher(await t.desenhar(), r, v);
+    preencher(await t.desenhar(), "Número", "1");
+    assert.equal(continuar(await t.desenhar()), false);
+    preencher(await t.desenhar(), "CEP", "70390046");
+    let a = await t.desenhar();
+    assert.deepEqual([campo(a, "Endereço"), campo(a, "Cidade"), campo(a, "Número"), continuar(a)], ["", "", "1", true]);
+    preencher(a, "CEP", "70390045");
+    for (const [r, v] of [["Endereço", "Quadra 713"], ["Bairro", "Asa Sul"], ["Cidade", "Brasília"], ["UF", "DF"]]) preencher(await t.desenhar(), r, v);
+    clicar(await t.desenhar(), "Continuar");
+    await t.desenhar();
+    responder(Response.json({ logradouro: "Outra rua", bairro: "Outro", cidade: "Outra", uf: "GO" }));
+    clicar(await t.desenhar(), "Voltar");
+    a = await t.desenhar();
+    assert.deepEqual(["Endereço", "Bairro", "Cidade", "UF"].map((r) => campo(a, r)), ["Quadra 713", "Asa Sul", "Brasília", "DF"]);
+    assert.doesNotMatch(texto(a), /Endereço encontrado|Buscando/, "a resposta tardia foi descartada");
+  } finally { t.fim(); }
 });
