@@ -1,4 +1,4 @@
-import { contar, DESFAZER_SEM_MOTIVO_S, idadeTravada, situacaoDaPorta, type Contagem, type Marcacao, type Regra, type SituacaoPortaria, type TipoChegada } from './domain.ts';
+import { contar, DESFAZER_SEM_MOTIVO_S, idadeTravada, repetidas, situacaoDaPorta, type Contagem, type Marcacao, type Regra, type SituacaoPortaria, type TipoChegada } from './domain.ts';
 import { canceladas, chaveDaCancelada, chaveDaFila, desfazerGuardado, gravarItem, idDoAparelho, idDoCancelamento, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
 import type { ItemPorta } from '../convites/lista-porta.ts';
 
@@ -339,6 +339,8 @@ export type Visao = {
   situacao: SituacaoPortaria; contagem: Contagem; marcas: Marca[]; validas: Marca[];
   chegaram: ReadonlyMap<string, { adultos: number; criancas: number; total: number }>;
   casa: { total: number; aniversariantes: number };
+  /** Famílias marcadas em mais de um aparelho acima do confirmado, já com o que este aparelho marcou ou desfez sem enviar. */
+  repetidas: ReadonlySet<string>;
   faltam: number; aEnviar: number; atencao: ItemDaFila[]; idadeTravada: boolean;
 };
 
@@ -373,10 +375,12 @@ export function montarVisao(e: Estado, dados: DadosDaPorta, aparelho: string, ag
     const j = chegaram.get(m.chave) ?? { adultos: 0, criancas: 0, total: 0 };
     chegaram.set(m.chave, { adultos: j.adultos + m.adultos, criancas: j.criancas + m.criancas, total: j.total + m.adultos + m.criancas });
   }
+  const origem = new Map(dados.chegadas.map(c => [c.id, c.aparelho]));
   const { abre, fecha } = dados.porta;
   return {
     situacao: situacaoDaPorta(abre && fecha ? { abre: new Date(abre), fecha: new Date(fecha) } : null, new Date(agora + e.desvio)),
     contagem: contar(validas, dados.regra.regra, dados.contagem.contratados), marcas, validas, chegaram, casa,
+    repetidas: new Set(repetidas(dados.itens, validas.map(m => ({ chave: m.chave, aparelho: origem.get(m.id) ?? aparelho, adultos: m.adultos, criancas: m.criancas })))),
     faltam: dados.itens.filter(i => i.situacao !== 'NAO_VAI' && !chegaram.has(i.chave)).length,
     aEnviar: e.fila.filter(i => i.situacao === 'ESPERA').length,
     atencao: e.fila.filter(i => ['IDADE', 'MOTIVO', 'RECUSADA'].includes(i.situacao)),
