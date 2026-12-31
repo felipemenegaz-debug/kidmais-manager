@@ -239,7 +239,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // 07/11/2026: rótulo do botão "Aprovar e assinar pelo buffet"; Felipe: "pode fazer todos."
   // 08/12/2026 (Felipe: "Sim, aprovar artigos"): modelo de contrato em Configurações › Documentos, com Criar do zero.
   contratos: { versao: 3, sha256: "09a19a1c98a4a18b3ef104faae2bd1d837024fb95b89b400d0fe39ece72092e5", em: "2026-12-08" },
-  "saloes-pacotes-e-itens": { versao: 1, sha256: "5b727b2aa6b81a533adb326ff425f2daf13b062b54ab19fba0ce059617a71797", em: "2026-11-02" },
+  // 31/12/2026 (Felipe: "Pode colocar"): editar, preencher preços e excluir pacote.
+  "saloes-pacotes-e-itens": { versao: 2, sha256: "2304b5705b036ec4094b5fcd1933e5ce5f1b3db3b82fe0c5d1f3737d25b86c47", em: "2026-12-31" },
 };
 
 test("corpus versionado do repositório: íntegro, só da plataforma e APROVADO só com aprovação registrada", () => {

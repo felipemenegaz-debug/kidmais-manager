@@ -304,14 +304,14 @@
       "arquivo": "saloes-pacotes-e-itens.md",
       "id": "saloes-pacotes-e-itens",
       "titulo": "Salões, pacotes e itens do buffet",
-      "versao": 1,
-      "vigenteDesde": "2026-11-01",
+      "versao": 2,
+      "vigenteDesde": "2026-12-31",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "5b727b2aa6b81a533adb326ff425f2daf13b062b54ab19fba0ce059617a71797"
+      "sha256": "2304b5705b036ec4094b5fcd1933e5ce5f1b3db3b82fe0c5d1f3737d25b86c47"
     },
     {
       "arquivo": "area-da-familia.md",
