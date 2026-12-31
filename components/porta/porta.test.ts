@@ -183,6 +183,11 @@ test('repetida em dois aparelhos: avisa na linha, no filtro e no painel, e some 
   const outra = dadosDe({ chegadas: [chegada({ ...dela, aparelho: id(98) })] });
   const marcou = estadoDe({ dados: outra, fila: [{ ...item, id: id(72), comando: { acao: 'marcar', tipo: 'FAMILIA', familiaId: id(11), adultos: 1, criancas: 1, criancasGratis: 0, babas: 0, criancaGratisMeses: 71 } }] });
   assert.deepEqual([...visaoDe(outra, marcou).repetidas], [farias], 'marcada aqui, ainda sem enviar');
+  assert.equal(motorReal.montarVisao({ ...marcou, dados: uma }, uma, id(97), AGORA).repetidas.size, 0, 'identificador recriado: as duas são do mesmo aparelho');
+  const lida = estadoDe({ dados: uma, fila: [{ ...item, id: id(50), situacao: 'ENVIADA', comando: marcou.fila[0].comando }] });
+  assert.equal(visaoDe(uma, lida).repetidas.size, 0, 'enviada e já lida conta uma vez');
+  const geral = `g:${'a'.repeat(32)}`, link = { tipo: 'LINK_GERAL' as const, chave: geral, adultos: 1, criancas: 0, criancasGratis: 0 };
+  assert.deepEqual([...visaoDe(dadosDe({ chegadas: [chegada({ ...link }), chegada({ ...link, id: id(51), aparelho: id(98) })] })).repetidas], [geral], 'link geral');
 });
 
 test('atenção: recusada explica e sai com um toque; idade reabre; motivo escolhe', () => {

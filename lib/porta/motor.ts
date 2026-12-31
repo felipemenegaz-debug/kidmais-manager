@@ -375,7 +375,8 @@ export function montarVisao(e: Estado, dados: DadosDaPorta, aparelho: string, ag
     const j = chegaram.get(m.chave) ?? { adultos: 0, criancas: 0, total: 0 };
     chegaram.set(m.chave, { adultos: j.adultos + m.adultos, criancas: j.criancas + m.criancas, total: j.total + m.adultos + m.criancas });
   }
-  const origem = new Map(dados.chegadas.map(c => [c.id, c.aparelho]));
+  // Cada marcação com o aparelho que a fez: o da fila vale mesmo que o identificador deste navegador tenha sido recriado.
+  const origem = new Map([...e.fila, ...dados.chegadas].map(x => [x.id, x.aparelho]));
   const { abre, fecha } = dados.porta;
   return {
     situacao: situacaoDaPorta(abre && fecha ? { abre: new Date(abre), fecha: new Date(fecha) } : null, new Date(agora + e.desvio)),
