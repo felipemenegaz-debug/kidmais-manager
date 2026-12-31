@@ -25,6 +25,27 @@ export const CADASTRO_VAZIO = {
 };
 export type Cadastro = typeof CADASTRO_VAZIO;
 
+/** O que a consulta do CEP preenche. Número e complemento são sempre da pessoa. */
+const CAMPOS_DO_CEP = ["logradouro", "bairro", "cidade", "uf"] as const;
+export type CampoDoCep = (typeof CAMPOS_DO_CEP)[number];
+
+/**
+ * Junta o endereço achado ao formulário. Fica o que a pessoa escreveu durante a busca (`mexidos`). Com o mesmo CEP que já
+ * era o do endereço na tela (`dono`), completa só o que está vazio; com outro, o endereço anterior sai inteiro.
+ */
+export function aplicarCep(
+  atual: Cadastro, achado: Record<CampoDoCep | "cep", string>, dono: string, mexidos: ReadonlySet<CampoDoCep>,
+): Cadastro {
+  if (somenteDigitos(atual.cep) !== achado.cep) return atual;
+  const novo = { ...atual };
+  for (const k of CAMPOS_DO_CEP) {
+    if (mexidos.has(k)) continue;
+    if (dono === achado.cep) novo[k] = atual[k].trim() ? atual[k] : achado[k];
+    else novo[k] = achado[k] || (dono ? "" : atual[k]);
+  }
+  return novo;
+}
+
 /** Cadastro do contexto da identidade (cliente existente) no formato do formulário. */
 export function cadastroDoContexto(c: Record<string, string | null | undefined>): Cadastro {
   const t = (v: string | null | undefined) => v ?? "";
