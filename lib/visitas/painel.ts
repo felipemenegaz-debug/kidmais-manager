@@ -46,12 +46,12 @@ export async function precisamNoMenu(tx: DbExecutor, empresaId: string): Promise
     const lidas = await lerParaContar(tx, empresaId, EM_ABERTO);
     if (!lidas.length) return 0;
     // Festa que entrou depois: só das visitas que ainda não contam por outro motivo.
-    const agora = await lerAgora(tx), futuras = lidas.filter(v => !motivos(v, agora).precisa && v.festaImpede && confirmadaPelaFrente(v, agora)), festas = await festasPertoDe(tx, empresaId, futuras);
-    return lidas.filter(v => motivos(v, agora).precisa).length + futuras.filter(v => festaNoHorario(v, v, festas.get(v.unidadeId)!)).length;
+    const agora = await lerAgora(tx), resto = lidas.filter(v => !motivos(v, agora).precisa), futuras = resto.filter(v => v.festaImpede && confirmadaPelaFrente(v, agora)), festas = await festasPertoDe(tx, empresaId, futuras);
+    return lidas.length - resto.length + futuras.filter(v => festaNoHorario(v, v, festas.get(v.unidadeId)!)).length;
   } catch { return null; }
 }
 
-const confirmadaPelaFrente = (v: VisitaContada, agora: Agora) => v.situacao === 'CONFIRMADA' && !passou(agora, v);
+const confirmadaPelaFrente = (v: VisitaContada, agora: Agora) => v.situacao === 'CONFIRMADA' && v.cartaoAberto && !passou(agora, v);
 /** Por que a visita pede resposta, menos a festa que entrou depois. A mesma conta serve à lista e ao número do menu. */
 function motivos(v: VisitaContada, agora: Agora) {
   const situacao = real(v, agora), comoFoi = v.situacao === 'CONFIRMADA' && v.cartaoAberto && passou(agora, v), semResposta = v.situacao === 'PEDIDA' && situacao === 'NAO_MARCADA' && v.cartaoAberto, funilPendente = v.funilPendente && noFunil(v);

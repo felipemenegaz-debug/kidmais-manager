@@ -417,7 +417,8 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
       exigir(pode.resultado);
       await gravar(tx, v, g.usuarioId, { resultado: i.acao === 'fechou' ? 'FECHOU' : i.acao === 'pensando' ? 'PENSANDO' : 'NAO_FECHOU' });
       if (i.acao === 'nao-fechou') {
-        if (!noFunil(v)) break;
+        // Veio motivo: a tela ainda via o cartão no funil e prometeu encerrar a oportunidade. Atualiza antes de registrar só a visita.
+        if (!noFunil(v)) { if (i.perda) recusar('VISITA_MUDOU', MSG_MUDOU); break; }
         if (!i.perda) return recusar('MOTIVO_OBRIGATORIO', 'Escolha o motivo da perda.', 400);
         await perder(tx, g, v, i.perda);
         break;

@@ -126,6 +126,10 @@ test("festa impede visita com a margem; visita nunca barra festa e o conflito ap
   assert.equal((await linha(pedida.visitaId)).situacao, "PEDIDA");
   await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 1, festaImpede: false, periodos: [0, 1, 2, 3, 4, 5, 6].map(dia => ({ dia, inicio: "09:00", fim: "21:00" })) })));
   assert.equal(await livre(e, mais(3), "17:00"), true, "o buffet pode permitir visita durante a festa"); assert.equal(await numero(), 1, "sem o impedimento, só o pedido");
+  // Contato arquivado: a visita não vale mais, então a festa por cima não pede nada, na lista nem no menu.
+  await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 2, periodos: [0, 1, 2, 3, 4, 5, 6].map(dia => ({ dia, inicio: "09:00", fim: "21:00" })) }))); assert.equal(await numero(), 2);
+  await a.query("UPDATE marketing_contatos SET status='ARQUIVADO' WHERE id=$1::uuid", [(await linha(visitaId)).contato_id]);
+  assert.equal((await naFila(e, visitaId)).conflitoComFesta, false); assert.equal(await numero(), 1); assert.equal((await painel(e, tx => v.listarVisitas(tx, e, true))).precisam, 1);
 });
 
 test("outra empresa e outra unidade são recusadas, também pelo banco", { timeout: 180_000 }, async t => {
@@ -553,6 +557,7 @@ test("painel: cartão que saiu do funil depois da presença registra só a respo
   const contato = String((await linha(id)).contato_id);
   await a.query("UPDATE marketing_contatos SET status='ARQUIVADO' WHERE id=$1::uuid", [contato]);
   const item = (await painel(e, tx => v.listarVisitas(tx, e, true, true))).itens.find(i => i.id === id)!; assert.equal(item.pode!.perder, "SO_VISITA"); assert.equal(item.pode!.resultado, true);
+  await recusa(comandar({ acao: "nao-fechou", id, revisao: (await linha(id)).revisao, perda: { motivo: "Preço" } }), "VISITA_MUDOU"); assert.equal((await linha(id)).resultado, null, "janela aberta antes: nada é gravado");
   await semMotivo(); assert.equal((await linha(id)).resultado, "NAO_FECHOU");
   assert.equal((await a.query("SELECT status FROM marketing_contatos WHERE id=$1::uuid", [contato])).rows[0].status, "ARQUIVADO");
 });
