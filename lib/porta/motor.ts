@@ -1,5 +1,5 @@
 import { contar, DESFAZER_SEM_MOTIVO_S, idadeTravada, repetidas, situacaoDaPorta, type Contagem, type Marcacao, type Regra, type SituacaoPortaria, type TipoChegada } from './domain.ts';
-import { canceladas, chaveDaCancelada, chaveDaFila, desfazerGuardado, gravarItem, idDoAparelho, idDoCancelamento, interpretarItem, lerFila, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
+import { apagarAte, canceladas, chaveDaCancelada, chaveDaFila, desfazerGuardado, gravarItem, idDoAparelho, idDoCancelamento, lerFila, lerGuardado, type Chegada, type ComandoDaFila, type Guarda, type ItemDaFila, type Motivo } from './fila.ts';
 import type { ItemPorta } from '../convites/lista-porta.ts';
 
 /**
@@ -69,8 +69,6 @@ export function criarMotor(d: Dependencias) {
   let estado = INICIAL, usuario: string | null = null, rodando = false, deNovo = false, tentouLerEm = 0;
   /** Sobe quando a tela fecha: leitura pedida antes disso não traz os nomes de volta. */
   let fechamentos = 0;
-  /** Pendências que esta aba corrigiu: se outra aba as apagar ao mesmo tempo, a correção volta para o aparelho. */
-  const corrigidas = new Set<string>();
   // O servidor aceita o endereço com maiúsculas; a fila é uma só.
   const festaId = d.festaId.toLowerCase();
   const ouvintes = new Set<() => void>();
@@ -82,12 +80,19 @@ export function criarMotor(d: Dependencias) {
     if (gravarItem(d.guarda, festaId, usuario, i)) naMemoria(i.id, false); else naMemoria(i.id, true);
   }
   function naMemoria(id: string, so: boolean) {
-    if (!usuario || so === estado.soNaMemoria.has(id)) return;
+    if (!usuario || (!so && !estado.soNaMemoria.has(id))) return;
     const mapa = new Map(estado.soNaMemoria);
-    if (so) mapa.set(id, d.guarda.ler(chaveDaFila(festaId, usuario, id))); else mapa.delete(id);
+    // A cada falha, o que há no lugar é lido de novo.
+    if (so) mapa.set(id, lerGuardado(d.guarda, festaId, usuario, id).texto); else mapa.delete(id);
     mudar({ soNaMemoria: mapa, semGuarda: estado.semGuarda || so });
   }
-  const esquecer = (id: string) => { if (usuario) d.guarda.apagar(chaveDaFila(festaId, usuario, id)); naMemoria(id, false); };
+  const esquecer = (id: string) => { if (usuario) apagarAte(d.guarda, festaId, usuario, id, daFila(id)?.versao ?? 0); naMemoria(id, false); };
+  /**
+   * O navegador não guardou a versão daqui, e no aparelho não há nada mais novo: vale a daqui. Se a outra aba a enviou, repetir o mesmo id não
+   * soma de novo; se a cancelou, há a marca.
+   */
+  const valeADaqui = (i: ItemDaFila, texto: string | null, la: ItemDaFila | null) => estado.soNaMemoria.has(i.id) && !foiCancelada(i.id)
+    && (estado.soNaMemoria.get(i.id) === texto || (i.situacao === 'ESPERA' && (!la || la.versao < i.versao)));
   const foiCancelada = (id: string) => usuario !== null && d.guarda.ler(chaveDaCancelada(festaId, usuario, id)) !== null;
   const incluir = (i: ItemDaFila) => { guardar(i); mudar({ fila: [...estado.fila, i] }); };
   function trocar(id: string, parte: Partial<ItemDaFila>) {
@@ -228,20 +233,18 @@ export function criarMotor(d: Dependencias) {
     } finally { rodando = false; }
   }
 
-  const novoItem = (comando: ComandoDaFila): ItemDaFila => ({ id: d.uuid(), aparelho, em: d.agora(), comando, situacao: 'ESPERA', tentada: false, erro: null });
+  const novoItem = (comando: ComandoDaFila): ItemDaFila => ({ id: d.uuid(), aparelho, em: d.agora(), comando, situacao: 'ESPERA', tentada: false, erro: null, versao: 0 });
   const daFila = (id: string) => estado.fila.find(i => i.id === id);
   /** Lê do aparelho o que outra aba já fez com a marcação, sem esperar o aviso do navegador. */
   function conferirGuardada(id: string) {
     const i = daFila(id);
     if (!usuario || !i || i.situacao === 'ENVIADA') return;
-    const texto = d.guarda.ler(chaveDaFila(festaId, usuario, id));
-    // O navegador não guardou a versão daqui, e ninguém mexeu na antiga: vale a daqui.
-    if (estado.soNaMemoria.has(id) && estado.soNaMemoria.get(id) === texto) return;
-    const la = interpretarItem(texto);
+    const { texto, item: la } = lerGuardado(d.guarda, festaId, usuario, id);
+    if (valeADaqui(i, texto, la)) return;
     naMemoria(id, false);
     // Pendência que sumiu do aparelho foi resolvida na outra aba; marcação que sumiu foi enviada por ela.
     if (!la && i.situacao !== 'ESPERA') tirar(id);
-    else if (!la ? !i.tentada : la.tentada !== i.tentada || la.situacao !== i.situacao) mudar({ fila: estado.fila.map(f => f.id === id ? { ...f, ...(la ? { situacao: la.situacao, comando: comNome(la.comando, f.comando) } : {}), tentada: i.tentada || !la || la.tentada } : f) });
+    else if (!la ? !i.tentada : la.tentada !== i.tentada || la.situacao !== i.situacao || la.versao !== i.versao) mudar({ fila: estado.fila.map(f => f.id === id ? { ...f, ...(la ? { situacao: la.situacao, versao: la.versao, comando: comNome(la.comando, f.comando) } : {}), tentada: i.tentada || !la || la.tentada } : f) });
   }
   const soNoAparelho = (id: string) => { const i = daFila(id); return !!i && (i.situacao === 'RECUSADA' || i.situacao === 'IDADE' || (i.situacao === 'ESPERA' && !i.tentada)); };
   const horaDaMarca = (id: string) => {
@@ -283,9 +286,9 @@ export function criarMotor(d: Dependencias) {
      */
     corrigir(id: string, chegada: Chegada) {
       conferirGuardada(id);
-      if (daFila(id)?.situacao !== 'IDADE') { void atualizar(); return null; }
-      corrigidas.add(id);
-      trocar(id, { comando: chegada, situacao: 'ESPERA', tentada: false, erro: null });
+      const i = daFila(id);
+      if (i?.situacao !== 'IDADE') { void atualizar(); return null; }
+      trocar(id, { comando: chegada, situacao: 'ESPERA', tentada: false, erro: null, versao: i.versao + 1 });
       void atualizar();
       return id;
     },
@@ -314,10 +317,9 @@ export function criarMotor(d: Dependencias) {
       const cancelada = chaveDaCancelada(festaId, usuario, ''), item = chaveDaFila(festaId, usuario, '');
       if (chave.startsWith(cancelada) && valor !== null) { cancelarDeLa(chave.slice(cancelada.length)); void atualizar(); return; }
       if (!chave.startsWith(item)) return;
-      const id = chave.slice(item.length), aqui = daFila(id), texto = d.guarda.ler(chave), novo = interpretarItem(texto);
-      if (aqui && estado.soNaMemoria.has(id) && estado.soNaMemoria.get(id) === texto) return;
-      // Tirada da lista lá enquanto era corrigida aqui. Se na verdade foi enviada, repetir o mesmo id não soma de novo. Só uma vez, para as abas não ficarem se respondendo.
-      if (!novo && aqui?.situacao === 'ESPERA' && !foiCancelada(id) && corrigidas.delete(id)) { guardar(aqui); void atualizar(); return; }
+      const id = chave.slice(item.length).split(':')[0], aqui = daFila(id), { texto, item: novo } = lerGuardado(d.guarda, festaId, usuario, id);
+      // Continua a daqui: tenta guardar de novo, porque a página pode fechar.
+      if (aqui && valeADaqui(aqui, texto, novo)) { guardar(aqui); void atualizar(); return; }
       naMemoria(id, false);
       if (!novo) { if (aqui && aqui.situacao !== 'ENVIADA') { mudar({ fila: estado.fila.filter(i => i.id !== id) }); void atualizar(); } return; }
       if (!aqui) mudar({ fila: [...estado.fila, novo] });
