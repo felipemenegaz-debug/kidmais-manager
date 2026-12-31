@@ -141,6 +141,9 @@ export function criarMotor(d: Dependencias) {
     if (r.tipo === 'ok') { trocar(i.id, { situacao: 'ENVIADA' }); return null; }
     if (r.tipo !== 'recusa') return falhou(r.tipo === 'rede' ? 'sem-internet' : r.tipo);
     const { codigo, erro } = r;
+    // A pessoa corrigiu enquanto esta resposta vinha: a recusa é do pedido antigo, e o corrigido continua na fila.
+    const atual = daFila(i.id);
+    if (atual && atual.versao !== i.versao) return null;
     // Nada foi gravado. Se a pessoa já tinha desfeito, não há o que conferir: saem os dois.
     if (codigo === 'IDADE_MUDOU') { if (desfazerNaFila(i.id)) tirar(i.id); else trocar(i.id, { situacao: 'IDADE', erro }); }
     else if (codigo === 'MOTIVO_OBRIGATORIO') trocar(i.id, { situacao: 'MOTIVO', erro });
@@ -176,7 +179,13 @@ export function criarMotor(d: Dependencias) {
       const { comando } = i;
       if (comando.acao === 'desfazer' && estado.fila.some(f => f.id === comando.chegadaId && f.situacao === 'ESPERA')) { pulados.add(i.id); continue; }
       trocar(i.id, { tentada: true });
-      const r = await d.pedidos.comandar({ ...comando, id: i.id, aparelho: i.aparelho, haSegundos: Math.max(0, Math.floor((d.agora() - i.em) / 1000)) });
+      const antes = fechamentos, r = await d.pedidos.comandar({ ...comando, id: i.id, aparelho: i.aparelho, haSegundos: Math.max(0, Math.floor((d.agora() - i.em) / 1000)) });
+      // A tela fechou enquanto este pedido ia (outro login, por exemplo): o que gravou sai da fila; o resto espera quem abriu a tela voltar.
+      if (antes !== fechamentos) {
+        if (r.tipo === 'ok') trocar(i.id, { situacao: 'ENVIADA' });
+        if (foiCancelada(i.id)) cancelarDeLa(i.id);
+        return 'fechada';
+      }
       const falha = tratar(i, r, pulados);
       if (foiCancelada(i.id)) cancelarDeLa(i.id);
       if (falha) return falha;
@@ -222,13 +231,16 @@ export function criarMotor(d: Dependencias) {
     try {
       do {
         deNovo = false;
+        // Se a tela fechar no meio, esta volta para: ler de novo só depois de conferir quem está logado.
+        const antes = fechamentos;
         // Com fila, confirma a sessão antes de enviar: sem rede, nada chega a sair, e a marcação ainda pode ser cancelada aqui.
         // Tela fechada também: ela só reabre para quem a abriu.
         if ((usuario === null || !estado.dados || temFila()) && !await identificar()) break;
+        if (antes !== fechamentos) continue;
         // A tela abre sem esperar a fila escoar, e nada sai enquanto a leitura não for aceita: recusa da festa não gasta a fila.
         if (!estado.dados && temFila()) { await reler(); if (!estado.dados) break; }
         const falha = await enviar();
-        if (falha !== 'sessao' && falha !== 'fechada') await reler(falha);
+        if (antes === fechamentos && falha !== 'sessao' && falha !== 'fechada') await reler(falha);
       } while (deNovo && estado.rede === 'ok');
     } finally { rodando = false; }
   }

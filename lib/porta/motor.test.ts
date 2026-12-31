@@ -13,7 +13,7 @@ const espera = async () => { for (let i = 0; i < 30; i++) await new Promise(r =>
 function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['regra']['situacao'], desvio = 0 }: { regra?: Partial<Regra>; situacaoRegra?: DadosDaPorta['regra']['situacao']; desvio?: number } = {}) {
   let agora = Date.parse('2027-01-16T18:00:00Z'), proximo = 1;
   const abre = new Date(agora - 60 * MIN).toISOString(), fecha = new Date(agora + 600 * MIN).toISOString();
-  const s = { rede: 'ok' as 'ok' | 'caida' | 'perde-resposta', usuario: 'u1' as string | null, recusas: [] as Array<{ codigo: string; erro: string }>, recusaLeitura: null as { codigo: string; erro: string } | null, postFora: false, sessaoRecusada: false, leituraCai: false, leituras: 0, seguraLeitura: null as Promise<void> | null, noEnvio: null as (() => void) | null, gravadas: [] as Array<Marcacao & { id: string; chave: string | null; nome: string | null; aparelho: string; em: number }>,
+  const s = { rede: 'ok' as 'ok' | 'caida' | 'perde-resposta', usuario: 'u1' as string | null, recusas: [] as Array<{ codigo: string; erro: string }>, recusaLeitura: null as { codigo: string; erro: string } | null, postFora: false, sessaoRecusada: false, leituraCai: false, leituras: 0, seguraLeitura: null as Promise<void> | null, noEnvio: null as (() => void) | null, seguraEnvio: null as Promise<void> | null, gravadas: [] as Array<Marcacao & { id: string; chave: string | null; nome: string | null; aparelho: string; em: number }>,
     desfeitas: new Map<string, string | null>(), pedidos: [] as Array<Record<string, unknown>>, situacaoRegra, regra: { ...REGRA_SUGERIDA, ...regra }, guardaFalha: false };
   /** Como em pedidos.ts: toda leitura e escrita leva a sessão confirmada por último, e o servidor recusa se o login já é outro. */
   let daPagina: string | null = null;
@@ -30,7 +30,7 @@ function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['reg
   const pedidos: Pedidos = {
     sessao: async () => s.sessaoRecusada ? { tipo: 'sessao' } : s.rede === 'caida' ? { tipo: 'rede' } : s.usuario ? { tipo: 'ok', data: { usuarioId: daPagina = s.usuario } } : { tipo: 'sessao' },
     ler: async () => { s.leituras++; if (s.leituraCai) return { tipo: 'rede' }; const r = rede(() => s.recusaLeitura ? { tipo: 'recusa', ...s.recusaLeitura } : { tipo: 'ok', data: structuredClone(dados()) }); await s.seguraLeitura; return r; },
-    comandar: async corpo => { s.noEnvio?.(); return s.postFora ? { tipo: 'fora' } : rede(() => {
+    comandar: async corpo => { s.noEnvio?.(); const segura = s.seguraEnvio, r: Resposta<unknown> = s.postFora ? { tipo: 'fora' } : rede(() => {
       s.pedidos.push(corpo);
       const recusa = s.recusaLeitura ?? s.recusas.shift();
       if (recusa) return { tipo: 'recusa', ...recusa };
@@ -39,7 +39,7 @@ function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['reg
       if (!s.gravadas.some(g => g.id === c.id)) s.gravadas.push({ tipo: c.tipo, adultos: c.adultos, criancas: c.criancas, criancasGratis: 'criancasGratis' in c ? c.criancasGratis : 0, babas: 'babas' in c ? c.babas : 0,
         aniversariantes: c.tipo === 'CASA' ? c.aniversariantes : 0, id: c.id, aparelho: c.aparelho, chave: c.tipo === 'FAMILIA' ? `f:${c.familiaId}` : null, nome: c.tipo === 'SEM_CONVITE' ? c.nome : null, em: agora + desvio - c.haSegundos * 1000 });
       return { tipo: 'ok', data: null };
-    }); },
+    }); await segura; return r; },
   };
   const abrir = (festaId = FESTA) => criarMotor({ festaId, pedidos, guarda, agora: () => agora, uuid: () => id(proximo++) });
   return { s, guardado, guarda, abrir, passar: (ms: number) => { agora += ms; }, agora: () => agora,
@@ -405,4 +405,27 @@ test('duas abas criam o desfazer da mesma marca ao mesmo tempo: mesmo pedido, e 
   assert.deepEqual([c.filaGuardada().length, a.estado().fila[0].id, new Set([...a.estado().fila, ...b.estado().fila].map(i => i.id)).size], [1, b.estado().fila[0].id, 1]);
   assert.match(a.estado().fila[0].id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   a.descartar(a.estado().fila[0].id); assert.equal(c.filaGuardada().length, 0); b.outraAba(chaveDaFila(FESTA, 'u1', b.estado().fila[0].id), null); assert.equal(b.estado().fila.length, 0);
+});
+
+test('resposta de envio que chega depois da troca de login não reabre a tela com os dados da outra pessoa', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  let soltar = () => {}; c.s.seguraEnvio = new Promise(r => { soltar = r; });
+  m.marcar(familia()); await espera(); assert.equal(c.s.gravadas.length, 1, 'gravou, e a resposta ainda não voltou');
+  c.s.usuario = 'u2'; await m.confirmarRegra(REGRA_SUGERIDA, 1); assert.deepEqual([m.estado().dados, m.estado().rede], [null, 'sessao']);
+  soltar(); await espera(); assert.deepEqual([m.estado().dados, m.estado().rede, c.filaGuardada().length], [null, 'sessao', 0]);
+  await m.atualizar(); assert.equal(m.estado().dados, null);
+  c.s.usuario = 'u1'; await m.atualizar(); assert.equal(c.ver(m).contagem.pagantes, 3, 'quem abriu volta e vê a chegada uma vez');
+});
+
+test('recusa de idade atrasada não derruba a chegada que a outra aba já corrigiu', async () => {
+  const c = cenario(), a = c.abrir(), b = c.abrir(); await a.atualizar(); await b.atualizar();
+  c.s.rede = 'caida'; const x = a.marcar(familia()); await espera(); const chave = chaveDaFila(FESTA, 'u1', x);
+  b.outraAba(chave, c.guardado.get(chave)!); await espera(); c.s.rede = 'ok';
+  const idade = { codigo: 'IDADE_MUDOU', erro: 'A idade mudou.' }; c.s.recusas.push(idade, idade);
+  let soltar = () => {}; c.s.seguraEnvio = new Promise(r => { soltar = r; }); const volta = a.atualizar(); await espera(); c.s.seguraEnvio = null;
+  await b.atualizar(); assert.equal(b.estado().fila[0].situacao, 'IDADE');
+  c.s.rede = 'caida'; b.corrigir(x, familia({ criancasGratis: 0 })); await espera();
+  const nova = chaveDaFila(FESTA, 'u1', x, 1); a.outraAba(nova, c.guardado.get(nova)!); a.outraAba(chave, null);
+  soltar(); await volta; await espera(); assert.equal(a.estado().fila[0].situacao, 'ESPERA');
+  c.s.rede = 'ok'; const depois = c.abrir(); await depois.atualizar(); assert.deepEqual([c.s.gravadas.length, c.ver(depois).contagem.pagantes, c.filaGuardada().length], [1, 4, 0]);
 });
