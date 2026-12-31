@@ -5,7 +5,7 @@ import { adicionarDiasIso } from '../disponibilidade/services/horario.utils.ts';
  */
 export const TIPOS_VISITA = ['VISITA', 'DEGUSTACAO'] as const;
 export type TipoVisita = (typeof TIPOS_VISITA)[number];
-/** `epoch` em milissegundos, o instante real; data e minutos do dia em Brasília. */
+/** `epoch` em milissegundos, com a fração do banco: o instante real; data e minutos do dia em Brasília. */
 export type Agora = { data: string; minutos: number; epoch: number };
 export type Horario = { data: string; inicio: string; fim: string };
 /** `id`: a mesma visita pode ocupar dois horários (o atual e a troca pedida) e conta uma vez onde eles se encontram. */

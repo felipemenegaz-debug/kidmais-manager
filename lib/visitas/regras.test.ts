@@ -47,7 +47,7 @@ test('no mesmo dia a família precisa de 4 horas; a equipe só de o horário nã
   const deHoje = (equipe: boolean) => horariosLivres(hoje, agora, vazio, equipe).filter(h => h.data === agora.data).map(h => h.inicio);
   assert.deepEqual(deHoje(false), ['19:00', '20:00'], 'quatro horas exatas valem');
   assert.deepEqual(horariosLivres(hoje, { ...agora, minutos: 901, epoch: agora.epoch + 60_000 }, vazio).filter(h => h.data === agora.data).map(h => h.inicio), ['20:00'], 'um minuto depois, não');
-  assert.deepEqual(horariosLivres(hoje, { ...agora, epoch: agora.epoch + 1 }, vazio).filter(h => h.data === agora.data).map(h => h.inicio), ['20:00'], 'nem um milésimo depois');
+  for (const depois of [1, 0.5]) assert.deepEqual(horariosLivres(hoje, { ...agora, epoch: agora.epoch + depois }, vazio).filter(h => h.data === agora.data).map(h => h.inicio), ['20:00'], `nem ${depois} ms depois`);
   assert.deepEqual(deHoje(true), ['16:00', '17:00', '18:00', '19:00', '20:00']);
 });
 

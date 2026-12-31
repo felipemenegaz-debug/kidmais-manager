@@ -21,7 +21,7 @@ export async function exigirInstalada(tx: DbExecutor) {
 /** Hora do banco em Brasília. */
 export async function lerAgora(tx: DbExecutor): Promise<Agora> {
   const r = (await tx.query<{ data: string; hora: string; epoch: string }>(`SELECT to_char(t AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS data,
-    to_char(t AT TIME ZONE 'America/Sao_Paulo','HH24:MI') AS hora, floor(extract(epoch FROM t)*1000)::text AS epoch FROM (SELECT clock_timestamp() AS t) x`)).rows[0];
+    to_char(t AT TIME ZONE 'America/Sao_Paulo','HH24:MI') AS hora, (extract(epoch FROM t)*1000)::text AS epoch FROM (SELECT clock_timestamp() AS t) x`)).rows[0];
   return { data: r.data, minutos: minutos(r.hora), epoch: Number(r.epoch) };
 }
 

@@ -65,10 +65,10 @@ async function exigirTelefoneLivre(tx: DbExecutor, v: Pick<VisitaLida, 'id' | 'e
 }
 /** Outro horário precisa ser outro: repetir o mesmo não muda nada. */
 const exigirOutroHorario = (v: VisitaLida, h: Horario) => { if (v.situacao === 'CONFIRMADA' && h.data === v.data && h.inicio === v.inicio) recusar('MESMO_HORARIO', 'A visita já está marcada neste horário. Escolha outro.'); };
-/** Na família, repetir o horário que já vale (ou o que ela já pediu) só renovaria o prazo. Pedido vencido pode ser refeito. */
+/** Na família, repetir o horário que já vale, o que ela já pediu ou o que o buffet ofereceu (esse ela aceita) só renovaria o prazo. Pedido vencido pode ser refeito. */
 function mesmoDaFamilia(v: VisitaLida, situacao: ReturnType<typeof real>, h: Pick<Horario, 'data' | 'inicio'>) {
   const atual = h.data === v.data && h.inicio === v.inicio;
-  return (atual && (v.situacao === 'CONFIRMADA' || situacao === 'AGUARDANDO')) || (situacao === 'TROCA_PEDIDA' && h.data === v.novaData && h.inicio === v.novaInicio);
+  return (atual && (v.situacao === 'CONFIRMADA' || situacao === 'AGUARDANDO')) || ((situacao === 'TROCA_PEDIDA' || situacao === 'OUTRO_HORARIO') && h.data === v.novaData && h.inicio === v.novaInicio);
 }
 const configuracaoDe = async (tx: DbExecutor, v: { empresaId: string; unidadeId: string | null; tipo: TipoVisita }) =>
   await lerConfiguracao(tx, v.empresaId, v.unidadeId, v.tipo) ?? recusar('VISITA_INDISPONIVEL', 'As visitas não estão disponíveis.', 404);

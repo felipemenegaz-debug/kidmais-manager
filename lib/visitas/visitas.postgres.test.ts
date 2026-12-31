@@ -261,6 +261,17 @@ test("horários desligados, mesmo horário, link da família, fila cheia, perda 
   const antes = await linha(visitaId); await recusa(publico(tx => v.comandarPelaFamilia(tx, token, { acao: "trocar", revisao: 1, data: mais(3), inicio: "10:00" })), "MESMO_HORARIO");
   assert.deepEqual(await linha(visitaId), antes);
   for (const [tk, dia] of [[token, mais(3)], [aprovada.token, mais(4)]]) { const { horarios: opcoes } = await publico(tx => v.horariosParaTrocar(tx, tk)); assert.ok(opcoes.length > 0 && !opcoes.some(h => h.data === dia && h.inicio === "10:00")); }
+  // O horário que o buffet ofereceu: a família aceita, não pede de novo. Vale no pedido e na visita confirmada.
+  for (const confirmada of [false, true]) {
+    const o = await publico(tx => v.pedirVisita(tx, e, familia({ data: mais(9) }))); let revisao = 1, acaoEsperada: string | null = null;
+    if (confirmada) { await comando({ acao: "aprovar", id: o.visitaId, revisao, ...funilDe }); revisao = 2; acaoEsperada = (await linha(o.visitaId)).acao_id; }
+    await comando({ acao: "sugerir", id: o.visitaId, revisao, data: mais(10), inicio: "11:00", combinado: false, recebidaPor: dona.usuario, acaoEsperada });
+    const oferecida = await linha(o.visitaId);
+    await recusa(publico(tx => v.comandarPelaFamilia(tx, o.token, { acao: "trocar", revisao: revisao + 1, data: mais(10), inicio: "11:00" })), "MESMO_HORARIO");
+    assert.deepEqual(await linha(o.visitaId), oferecida, "vencimento e revisão não mudam");
+    assert.ok(!(await publico(tx => v.horariosParaTrocar(tx, o.token))).horarios.some(h => h.data === mais(10) && h.inicio === "11:00"));
+    assert.equal((await publico(tx => v.comandarPelaFamilia(tx, o.token, { acao: "aceitar", revisao: revisao + 1 }))).situacao, "CONFIRMADA");
+  }
   for (let i = 0; i < 22; i++) await comando({ acao: "link", id: visitaId });
   assert.equal((await publico(tx => v.consultarPedido(tx, token))).situacao, "AGUARDANDO", "o link do pedido não cai");
   assert.equal((await a.query("SELECT count(*)::int AS n FROM visita_links WHERE visita_id=$1", [visitaId])).rows[0].n, 21);
@@ -271,7 +282,7 @@ test("horários desligados, mesmo horário, link da família, fila cheia, perda 
   // 510 visitas encerradas mais à frente não escondem o pedido que espera resposta.
   await a.query(`INSERT INTO visitas(empresa_id,tipo,contato_id,origem,situacao,data,inicio,fim,pessoas,encerrada_por,chave_hash,pedido_hash)
     SELECT empresa_id,tipo,contato_id,origem,'CANCELADA',data+20,inicio,fim,pessoas,'BUFFET',encode(sha256(convert_to('c'||n,'UTF8')),'hex'),pedido_hash FROM visitas,generate_series(1,510) n WHERE id=$1`, [visitaId]);
-  const lista = await painel(e, tx => v.listarVisitas(tx, e, true)); assert.equal(lista.itens.find(i => i.id === visitaId)?.precisa, true); assert.ok(lista.precisam >= 1); assert.equal(lista.itens.length, 502);
+  const lista = await painel(e, tx => v.listarVisitas(tx, e, true)); assert.equal(lista.itens.find(i => i.id === visitaId)?.precisa, true); assert.ok(lista.precisam >= 1); assert.equal(lista.itens.length, 504);
   // O horário pedido já passou, mas o buffet ofereceu outro: a perda cancela mesmo assim.
   await comando({ acao: "sugerir", id: visitaId, revisao: 1, data: mais(6), inicio: "09:00", combinado: false, ...funilDe }); await passar(visitaId);
   await painel(e, async tx => funil.executarOportunidade(tx, e, dona.usuario, { acao: "perder", alvo: { tipo: "CONTATO", id: (await linha(visitaId)).contato_id }, esperada: null, perda: { motivo: "Preço" } } as never, true, dona.membership));
