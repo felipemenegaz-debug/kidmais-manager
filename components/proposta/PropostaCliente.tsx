@@ -7,9 +7,10 @@ import { cnpjRaizPlaceholder, cnpjValido, normalizarCnpj } from "@/lib/cadastro/
 import { CABECALHO_CONTEXTO_PROPOSTA } from "@/lib/fechamentos/propostas/contexto-identificacao-nome";
 import { textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import {
-  acompanharAbertura, CADASTRO_VAZIO, cadastroAlterado, cadastroCompleto, cadastroDoContexto, compararOpcoes, corpoDaConclusao, esquecerAbertura,
-  opcaoEmFoco, provaVencida, rotuloForma, tokenDaAbertura, type Cadastro,
+  acompanharAbertura, aplicarCep, CADASTRO_VAZIO, cadastroAlterado, cadastroCompleto, cadastroDoContexto, compararOpcoes, corpoDaConclusao, esquecerAbertura,
+  opcaoEmFoco, provaVencida, rotuloForma, tokenDaAbertura, type Cadastro, type CampoDoCep,
 } from "./proposta-cliente-dados";
+import { cepAoDigitar, consultarCep } from "@/lib/equipe-app/cep";
 import styles from "./PropostaCliente.module.css";
 
 /**
@@ -88,6 +89,11 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   const [identidade, setIdentidade] = useState<Identidade>({ status: "INICIO" });
   const [codigo, setCodigo] = useState("");
   const [cadastro, setCadastro] = useState<Cadastro>(CADASTRO_VAZIO);
+  const [avisoCep, setAvisoCep] = useState("");
+  /** Consulta do CEP: só a última vale. `dono` é o CEP do endereço na tela; `mexidos`, o que a pessoa escreveu durante a busca. */
+  const cepVez = useRef(0);
+  const cepDono = useRef("");
+  const cepMexidos = useRef(new Set<CampoDoCep>());
   const [aniversarianteId, setAniversarianteId] = useState("");
   const [aniversarianteNome, setAniversarianteNome] = useState("");
   const [idade, setIdade] = useState("");
@@ -171,6 +177,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
     cadastroCarregado.current = false; trocaEmEspera.current = null; setOutraAbertura(null);
     setEstado({ tipo: "CARREGANDO" }); setEtapa("PROPOSTA"); setAviso(""); setErro(""); setOcupado(false);
     setDocumento(""); setIdentidade({ status: "INICIO" }); setCodigo(""); setCadastro(CADASTRO_VAZIO);
+    cepVez.current += 1; cepDono.current = ""; cepMexidos.current.clear(); setAvisoCep("");
     setAniversarianteId(""); setAniversarianteNome(""); setIdade(""); setTema(""); setObservacoes("");
     setMarcada(null); setBuffetAgora(false); setEscolhas({}); setChaveIntencao(null); setProtocolo(null); setEnviada(null); setAtualizar(null);
     void abrir(false);
@@ -212,6 +219,40 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   /** Resposta de uma abertura que já foi trocada (outro fragmento/histórico) não mexe na tela atual. */
   const daVez = (g: number) => g === geracao.current;
 
+  /** Cadastro inteiro novo na tela (outro documento ou o cadastro comprovado): a busca de CEP em andamento não vale mais. */
+  function trocarCadastro(novo: Cadastro) {
+    cepVez.current += 1; cepDono.current = somenteDigitos(novo.cep); cepMexidos.current.clear();
+    setAvisoCep(""); setCadastro(novo);
+  }
+
+  /** CEP com 8 números busca rua, bairro, cidade e UF, como no fechamento público. Sem resposta, a pessoa preenche à mão. */
+  async function mudarCep(texto: string) {
+    const cepNovo = cepAoDigitar(texto, cadastro.cep);
+    const cep = somenteDigitos(cepNovo);
+    setCadastro((atual) => ({ ...atual, cep: cepNovo }));
+    if (cep === somenteDigitos(cadastro.cep)) return;
+    const vez = ++cepVez.current;
+    cepMexidos.current.clear();
+    if (cep.length !== 8) { setAvisoCep(cep.length > 8 ? "O CEP tem 8 números. Confira." : ""); return; }
+    setAvisoCep("Buscando o endereço…");
+    try {
+      const achado = await consultarCep(cep);
+      if (vez !== cepVez.current) return;
+      if (!achado) { setAvisoCep("CEP não encontrado. Confira o número ou preencha o endereço."); return; }
+      const dono = cepDono.current, mexidos = new Set(cepMexidos.current);
+      cepDono.current = cep;
+      setCadastro((atual) => aplicarCep(atual, achado, dono, mexidos));
+      setAvisoCep(achado.logradouro ? "Endereço encontrado. Confira e coloque o número." : "Cidade encontrada. Complete a rua, o número e o bairro.");
+    } catch {
+      if (vez === cepVez.current) setAvisoCep("Não deu para buscar o CEP agora. Preencha o endereço.");
+    }
+  }
+
+  function mudarEndereco(campo: CampoDoCep, valor: string) {
+    cepMexidos.current.add(campo);
+    setCadastro((atual) => ({ ...atual, [campo]: valor }));
+  }
+
   async function consultarDocumento() {
     setErro("");
     if (!doc) { setErro("Informe um CPF ou CNPJ válido."); return; }
@@ -221,7 +262,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
       // Sem selo (sem pepper da identidade; r3 do Astra): nenhuma consulta de existência do documento. A página segue para o
       // formulário de cliente NOVA; a conclusão confere a duplicidade e, se o documento já tiver cadastro, recusa de forma
       // genérica, sem confirmar o vínculo. Com selo, a consulta do fluxo de identidade (presa ao selo e ao limite de taxa).
-      if (!contextoIdentificacao.current) { setCadastro(CADASTRO_VAZIO); setIdentidade({ status: "NOVO" }); return; }
+      if (!contextoIdentificacao.current) { trocarCadastro(CADASTRO_VAZIO); setIdentidade({ status: "NOVO" }); return; }
       const resposta = await fetch(apiIdentidade("/api/identidade/consultar-cpf"), {
         method: "POST", headers: cabecalhosIdentidade(), body: JSON.stringify(doc.corpo),
       });
@@ -229,7 +270,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
       if (!resposta.ok) throw new Error((await erroDa(resposta, "Não foi possível consultar o documento agora.")).mensagem);
       const corpo = await resposta.json() as { situacao: string; canais?: Canal[] };
       if (!daVez(g)) return;
-      if (corpo.situacao === "NOVO_CLIENTE") { setCadastro(CADASTRO_VAZIO); setIdentidade({ status: "NOVO" }); return; }
+      if (corpo.situacao === "NOVO_CLIENTE") { trocarCadastro(CADASTRO_VAZIO); setIdentidade({ status: "NOVO" }); return; }
       const canais = corpo.canais ?? [];
       if (canais.length === 0) throw new Error("Este cadastro não tem um contato para receber o código. Fale com o buffet.");
       setIdentidade({ status: "ENCONTRADO", canais, canal: canais[0].canal });
@@ -312,7 +353,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
       if (!daVez(g)) return;
       const base = cadastroDoContexto(corpo.cliente);
       // Reconfirmação: o que a cliente já preencheu continua na tela (só a base comprovada é renovada).
-      if (!reconfirmando.current) { setCadastro(base); setAtualizar(null); }
+      if (!reconfirmando.current) { trocarCadastro(base); setAtualizar(null); }
       reconfirmando.current = false;
       cadastroCarregado.current = true;
       setIdentidade({ status: "VERIFICADO", provaToken, aniversariantes: corpo.aniversariantes ?? [], base, ...canais });
@@ -546,13 +587,16 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
               ) : <Campo rotulo="Nome completo" valor={cadastro.nomeCompleto} definir={(x) => setCadastro({ ...cadastro, nomeCompleto: x })} />}
               <Campo rotulo="E-mail" tipo="email" valor={cadastro.email} definir={(x) => setCadastro({ ...cadastro, email: x })} />
               <Campo rotulo="WhatsApp" tipo="tel" valor={cadastro.whatsapp} definir={(x) => setCadastro({ ...cadastro, whatsapp: x })} />
-              <Campo rotulo="CEP" valor={cadastro.cep} definir={(x) => setCadastro({ ...cadastro, cep: x })} />
-              <Campo rotulo="Endereço" valor={cadastro.logradouro} definir={(x) => setCadastro({ ...cadastro, logradouro: x })} />
+              <div className={styles.campoComAviso}>
+                <Campo rotulo="CEP" numerico completar="postal-code" valor={cadastro.cep} definir={(x) => void mudarCep(x)} />
+                <p className={styles.miudo} role="status">{avisoCep || "Com o CEP, preenchemos o endereço para você conferir."}</p>
+              </div>
+              <Campo rotulo="Endereço" valor={cadastro.logradouro} definir={(x) => mudarEndereco("logradouro", x)} />
               <Campo rotulo="Número" valor={cadastro.numero} definir={(x) => setCadastro({ ...cadastro, numero: x })} />
               <Campo rotulo="Complemento (opcional)" valor={cadastro.complemento} definir={(x) => setCadastro({ ...cadastro, complemento: x })} />
-              <Campo rotulo="Bairro" valor={cadastro.bairro} definir={(x) => setCadastro({ ...cadastro, bairro: x })} />
-              <Campo rotulo="Cidade" valor={cadastro.cidade} definir={(x) => setCadastro({ ...cadastro, cidade: x })} />
-              <Campo rotulo="UF" valor={cadastro.uf} definir={(x) => setCadastro({ ...cadastro, uf: x.toUpperCase().slice(0, 2) })} />
+              <Campo rotulo="Bairro" valor={cadastro.bairro} definir={(x) => mudarEndereco("bairro", x)} />
+              <Campo rotulo="Cidade" valor={cadastro.cidade} definir={(x) => mudarEndereco("cidade", x)} />
+              <Campo rotulo="UF" valor={cadastro.uf} definir={(x) => mudarEndereco("uf", x.toUpperCase().slice(0, 2))} />
               {alterado ? (
                 <div className={styles.alerta}>
                   <strong>Você alterou dados do seu cadastro.</strong>
@@ -674,7 +718,7 @@ function EtapaCodigo({ envio, codigo, ocupado, definirCodigo, confirmar, reenvia
 }
 
 function Moldura({ children, larga = false }: { children: React.ReactNode; larga?: boolean }) {
-  return <main className={`${styles.pagina}${larga ? ` ${styles.larga}` : ""}`}><div className={styles.coluna}>{children}</div></main>;
+  return <div className={`${styles.coluna}${larga ? ` ${styles.larga}` : ""}`}>{children}</div>;
 }
 
 /** Orçamento com 2 ou 3 opções: o que é igual em todas, um cartão por opção, a comparação e a barra com a escolha. */
@@ -751,8 +795,10 @@ function Aviso({ titulo, texto }: { titulo: string; texto: string }) {
   return <section className={styles.cartao}><h1 className={styles.titulo}>{titulo}</h1><p className={styles.texto}>{texto}</p></section>;
 }
 
-function Campo({ rotulo, valor, definir, tipo = "text" }: { rotulo: string; valor: string; definir: (v: string) => void; tipo?: string }) {
-  return <label className={styles.campo}>{rotulo}<input type={tipo} value={valor} onChange={(e) => definir(e.target.value)} /></label>;
+function Campo({ rotulo, valor, definir, tipo = "text", numerico, completar }: {
+  rotulo: string; valor: string; definir: (v: string) => void; tipo?: string; numerico?: boolean; completar?: string;
+}) {
+  return <label className={styles.campo}>{rotulo}<input type={tipo} inputMode={numerico ? "numeric" : undefined} autoComplete={completar} value={valor} onChange={(e) => definir(e.target.value)} /></label>;
 }
 
 const validade = (v: Vista) => new Date(v.validaAte).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
