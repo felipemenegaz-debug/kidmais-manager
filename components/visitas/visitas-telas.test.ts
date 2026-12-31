@@ -137,15 +137,16 @@ test('pedidos: "Fechou" leva à proposta, criando o cliente do contato ou abrind
 const Janela = 'janela', Escolher = 'escolher', Motivo = 'motivo';
 type Detalhe = { id: string; revisao: number; alvo: unknown; acaoAberta: { id: string; tipo: string; data: string } | null; horariosLigados: boolean; livres: unknown[] };
 const detalhado = (m: Partial<Detalhe> = {}): Detalhe => ({ id: 'v1', revisao: 4, alvo: null, acaoAberta: { id: 'a1', tipo: 'Enviar proposta', data: '2027-01-13' }, horariosLigados: true, livres: [{ data: '2027-01-15', inicio: '10:00', fim: '10:45' }], ...m });
-function janela(tipo: string, v: Visita, detalhe: Detalhe | null = detalhado()) {
+function janela(tipo: string, v: Visita, detalhe: Detalhe | null = detalhado(), m: Record<string, unknown> = {}) {
+  let releituras = 0; const recarregar = () => { releituras++; };
   const gravados: Array<[Record<string, unknown>, unknown]> = [], urls: unknown[] = [];
   const c = carregarComponente('components/visitas/DialogoVisita.tsx', {
     '@/lib/equipe/convites-mensagem': { linkWhatsApp: (t: string, m: string) => `${t}|${m}` }, '../admin/oportunidades/MotivoPerda': { MotivoPerda: Motivo }, './usar-visitas': { API_VISITAS: '/api/admin/visitas' },
-    '../admin/marketing/comum': { useMarketing: (u: unknown) => { urls.push(u); return { dados: u ? detalhe : null, falha: null, carregando: !!u && !detalhe, recarregar() {} }; } },
-    './Janela': { Janela, EscolherHorario: Escolher }, './textos': textos, './visitas.module.css': cssFalso,
+    '../admin/marketing/comum': { useMarketing: (u: unknown) => { urls.push(u); return { dados: u ? detalhe : null, falha: null, carregando: !!u && !detalhe, recarregar }; } },
+    './Janela': { Janela, EscolherHorario: Escolher, chaveDoHorario: (h: { data: string; inicio: string }) => `${h.data} ${h.inicio}` }, './textos': textos, './visitas.module.css': cssFalso,
   });
-  const desenhar = () => c.render('DialogoVisita', { tipo, visita: v, dados: dados([v]), gravando: false, falha: '', aoFechar() {}, aoGravar: (x: Record<string, unknown>, y: unknown) => gravados.push([x, y]) });
-  return { desenhar, gravados, urls, enviar: () => (achar(desenhar(), Janela).props.aoEnviar as () => void)() };
+  const desenhar = () => c.render('DialogoVisita', { tipo, visita: v, dados: dados([v]), gravando: false, falha: '', aoFechar() {}, aoGravar: (x: Record<string, unknown>, y: unknown) => gravados.push([x, y]), ...m });
+  return { desenhar, efeitos: () => c.efeitos(), releituras: () => releituras, gravados, urls, enviar: () => (achar(desenhar(), Janela).props.aoEnviar as () => void)() };
 }
 const escolher = (arvore: unknown, valor: string) => {
   // Os itens de escolha são componentes do arquivo real: chegam como elementos com as props.
@@ -184,6 +185,42 @@ test('perda que a pessoa não pode registrar aparece desativada, com o porquê',
   for (const [perder, porque] of [['GESTAO', /Só a Gestão encerra/], ['CONTRATO', /contrato já foi assinado/]] as const) for (const [tipo, valor] of [['fechou', 'nao-fechou'], ['faltou', 'ENCERRAR']]) {
     const r = elementos(janela(tipo, visita({ pode: { ...PODE, perder } })).desenhar()).find((e) => e.props.valor === valor)!; assert.equal(r.props.desativada, true); assert.match(String(r.props.ajuda), porque);
   }
+});
+
+test('cartão fora do funil: a resposta vale só para a visita, sem motivo nem proposta', () => {
+  const v = visita({ situacao: 'REALIZADA', pode: { ...PODE, resultado: true, perder: 'SO_VISITA' } }), nao = janela('fechou', v); escolher(nao.desenhar(), 'nao-fechou');
+  assert.ok(!elementos(nao.desenhar()).some((e) => e.type === Motivo)); nao.enviar(); assert.deepEqual(nao.gravados[0], [{ acao: 'nao-fechou', id: 'v1', revisao: 4 }, undefined]);
+  for (const e of elementos(nao.desenhar()).filter((x) => typeof x.props.ajuda === 'string')) assert.match(String(e.props.ajuda), /já saiu do funil/);
+  const sim = janela('fechou', v); escolher(sim.desenhar(), 'fechou'); assert.doesNotMatch(texto(sim.desenhar()), /montar proposta/); sim.enviar(); assert.equal(sim.gravados[0][1], undefined);
+});
+
+test('envio recusado: a janela relê a próxima ação e os horários antes do próximo envio', () => {
+  const j = janela('aprovar', visita(), detalhado(), { falha: 'A próxima ação mudou.' }); for (let i = 0; i < 2; i++) { j.desenhar(); j.efeitos(); assert.equal(j.releituras(), 1); }
+  const velho = janela('sugerir', confirmada()); (achar(velho.desenhar(), Escolher).props.aoMudar as (h: string) => void)('2027-01-20 09:00'); velho.enviar(); assert.equal(velho.gravados.length, 0, 'horário que saiu da lista não é enviado');
+});
+
+test('manter horário: a mensagem diz que a mudança não foi possível', () => {
+  assert.equal(textos.mensagem(confirmada(), 'Buffet Exemplo', true), 'Olá, Marina! Não conseguimos mudar o horário. A sua visita continua marcada: quinta, 14/01, às 14h. Se não puder, responda por aqui.');
+});
+
+test('marcar visita: manda o cartão conferido; repetir depois de resposta perdida usa a mesma chave', async () => {
+  const gravados: Array<Record<string, unknown>> = []; let relidos = 0, cartao: unknown = null, props: Record<string, unknown> = {}; const recarregar = () => { relidos++; };
+  const c = carregarComponente('components/visitas/NovaVisita.tsx', {
+    '../admin/marketing/comum': { useMarketing: () => ({ dados: { lista: [{ tipo: 'VISITA', unidade: { id: null }, configuracao: { ativa: true }, livres: [{ data: '2027-01-15', inicio: '10:00', fim: '10:45' }] }] }, falha: null, recarregar }), enviarMarketing: async () => ({ cartao }) },
+    './DialogoVisita': { QuemRecebe: 'quem', acaoEmTexto: () => 'Visita', responsavelInicial: () => 'u1' }, './Janela': { Janela, EscolherHorario: Escolher, chaveDoHorario: (h: { data: string; inicio: string }) => `${h.data} ${h.inicio}` },
+    './usar-visitas': { API_VISITAS: '/api/admin/visitas' }, './textos': textos, './visitas.module.css': cssFalso,
+  });
+  const desenhar = () => c.render('NovaVisita', { dados: dados([]), gravando: false, falha: '', aoFechar() {}, aoGravar: (x: Record<string, unknown>) => gravados.push(x), ...props });
+  const enviar = async () => { (achar(desenhar(), Janela).props.aoEnviar as () => void)(); await tique(); await tique(); };
+  const campos = () => elementos(desenhar()).filter((e) => e.type === 'input'), digitar = (i: number, value: string) => (campos()[i].props.onChange as (e: unknown) => void)({ target: { value } });
+  digitar(0, 'Família Exemplo'); digitar(1, '(11) 90000-0000'); (achar(desenhar(), Escolher).props.aoMudar as (h: string) => void)('2027-01-15 10:00');
+  await enviar(); assert.equal((gravados[0].quem as { cartaoEsperado: unknown }).cartaoEsperado, null);
+  props = { falha: 'Não foi possível confirmar.', incerta: true }; desenhar(); c.efeitos(); assert.equal(relidos, 0);
+  cartao = { nome: 'Família Exemplo', alvo: { tipo: 'CONTATO', id: 'c9' }, acaoAberta: { id: 'a9', tipo: 'Visita', data: '2027-01-15' } };
+  await enviar(); assert.equal(gravados.length, 1, 'cartão encontrado espera a confirmação'); await enviar();
+  assert.equal(gravados[1].chave, gravados[0].chave); assert.equal(gravados[1].acaoEsperada, 'a9'); assert.deepEqual((gravados[1].quem as { cartaoEsperado: unknown }).cartaoEsperado, { tipo: 'CONTATO', id: 'c9' });
+  digitar(0, 'Outro Nome'); await enviar(); await enviar(); assert.notEqual(gravados[2].chave, gravados[0].chave);
+  props = { falha: 'Este horário já foi ocupado.' }; desenhar(); c.efeitos(); assert.equal(relidos, 1);
 });
 
 test('rever próxima ação: trocar só quando o servidor permite', () => {

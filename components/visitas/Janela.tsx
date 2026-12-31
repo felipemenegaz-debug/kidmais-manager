@@ -7,13 +7,15 @@ import styles from './visitas.module.css';
 
 /** Janela das visitas: abre ao montar, Esc fecha (menos durante a gravação) e o foco volta ao botão que abriu. */
 export function Janela({ titulo, ocupada = false, aoFechar, aoEnviar, children }: { titulo: string; ocupada?: boolean; aoFechar: () => void; aoEnviar: () => void; children: ReactNode }) {
-  const caixa = useRef<HTMLDialogElement>(null), id = useId();
+  const caixa = useRef<HTMLDialogElement>(null), montada = useRef(false), id = useId();
   useEffect(() => {
     const origem = document.activeElement as HTMLElement | null, d = caixa.current;
-    d?.showModal();
-    return () => { d?.close(); if (origem?.isConnected) origem.focus(); };
+    montada.current = true; d?.showModal();
+    return () => { montada.current = false; d?.close(); if (origem?.isConnected) origem.focus(); };
   }, []);
-  return <dialog ref={caixa} className={styles.dialogo} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); if (!ocupada) aoFechar(); }}>
+  // O navegador pode fechar sozinho (Esc duas vezes): a tela acompanha, ou reabre se ainda está gravando.
+  const fechouSozinha = () => { if (!montada.current || caixa.current?.open) return; if (ocupada) caixa.current?.showModal(); else aoFechar(); };
+  return <dialog ref={caixa} className={styles.dialogo} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); if (!ocupada) aoFechar(); }} onClose={fechouSozinha}>
     <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (!ocupada) aoEnviar(); }}>
       <h2 id={id}>{titulo}</h2>
       {children}

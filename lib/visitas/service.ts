@@ -318,17 +318,22 @@ export { detalharVisita, listarVisitas } from './painel.ts';
 export async function conferirTelefone(tx: DbExecutor, empresaId: string, entrada: unknown) {
   const { telefone } = conferirTelefoneSchema.parse(entrada);
   await exigirInstalada(tx);
-  const cartao = await cartaoDoTelefone(tx, empresaId, telefone);
-  if (!cartao) return { cartao: null };
-  const lido = 'fechamentoId' in cartao ? { nome: null, fechamentoId: cartao.fechamentoId }
-    : (await tx.query<{ nome: string | null; fechamentoId: string | null }>('SELECT nome,fechamento_id::text AS "fechamentoId" FROM marketing_contatos WHERE empresa_id=$1::uuid AND id=$2::uuid', [empresaId, cartao.contatoId])).rows[0];
-  const alvo: Alvo = lido.fechamentoId ? { tipo: 'FECHAMENTO', id: lido.fechamentoId } : { tipo: 'CONTATO', id: (cartao as { contatoId: string }).contatoId };
-  return { cartao: { nome: lido.nome, acaoAberta: await proximaDoAlvo(tx, empresaId, alvo) } };
+  const lido = await alvoDoCartao(tx, empresaId, await cartaoDoTelefone(tx, empresaId, telefone));
+  return { cartao: lido && { ...lido, acaoAberta: await proximaDoAlvo(tx, empresaId, lido.alvo) } };
+}
+/** O cartão de hoje: contato que virou negociação responde pela negociação. */
+async function alvoDoCartao(tx: DbExecutor, empresaId: string, cartao: Awaited<ReturnType<typeof cartaoDoTelefone>>): Promise<{ nome: string | null; alvo: Alvo } | null> {
+  if (!cartao) return null;
+  if ('fechamentoId' in cartao) return { nome: null, alvo: { tipo: 'FECHAMENTO', id: cartao.fechamentoId } };
+  const { nome, fechamentoId } = (await tx.query<{ nome: string | null; fechamentoId: string | null }>('SELECT nome,fechamento_id::text AS "fechamentoId" FROM marketing_contatos WHERE empresa_id=$1::uuid AND id=$2::uuid', [empresaId, cartao.contatoId])).rows[0];
+  return { nome, alvo: fechamentoId ? { tipo: 'FECHAMENTO', id: fechamentoId } : { tipo: 'CONTATO', id: cartao.contatoId } };
 }
 
 async function marcar(tx: DbExecutor, g: Gestor, i: Extract<ComandoVisita, { acao: 'marcar' }>) {
   await travarVagas(tx, g.empresaId, i.unidadeId, i.tipo);
-  const { recebidaPor, acaoEsperada, ...pedido } = i, hash = hashDoPedido(pedido);
+  const { recebidaPor, acaoEsperada, ...pedido } = i;
+  // O que a tela viu não faz parte do pedido: repetir o envio depois de gravado devolve a mesma visita.
+  const hash = hashDoPedido({ ...pedido, quem: { ...pedido.quem, cartaoEsperado: undefined } });
   const anterior = await pedidoRepetido(tx, g.empresaId, i.chave, hash);
   if (anterior) return { id: anterior, repetido: true };
   const c = await configuracaoDe(tx, { empresaId: g.empresaId, unidadeId: i.unidadeId, tipo: i.tipo }), agora = await lerAgora(tx);
@@ -341,7 +346,9 @@ async function marcar(tx: DbExecutor, g: Gestor, i: Extract<ComandoVisita, { aca
     cartao = tipo === 'CONTATO' ? { contatoId: id } : { fechamentoId: id };
   } else {
     await travarTelefone(tx, g.empresaId, i.quem.telefone);
-    cartao = await cartaoDoTelefone(tx, g.empresaId, i.quem.telefone) ?? await criarContato(tx, g.empresaId, i.unidadeId, i.quem.canal, { ...i.quem, chave: i.chave });
+    const achado = await cartaoDoTelefone(tx, g.empresaId, i.quem.telefone), alvo = (await alvoDoCartao(tx, g.empresaId, achado))?.alvo, visto = i.quem.cartaoEsperado;
+    if (alvo?.tipo !== visto?.tipo || alvo?.id !== visto?.id) conflito('O cartão deste telefone mudou. Toque de novo para conferir.');
+    cartao = achado ?? await criarContato(tx, g.empresaId, i.unidadeId, i.quem.canal, { ...i.quem, chave: i.chave });
   }
   const id = await inserirVisita(tx, { empresaId: g.empresaId, unidadeId: i.unidadeId, tipo: i.tipo, origem: 'EQUIPE', cartao, h, pessoas: i.pessoas, venceEm: null, chave: i.chave, pedidoHash: hash, usuarioId: g.usuarioId });
   const [v] = await lerVisitas(tx, g.empresaId, 'v.id=$2::uuid', [id]);
@@ -409,7 +416,12 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
     case 'fechou': case 'pensando': case 'nao-fechou':
       exigir(pode.resultado);
       await gravar(tx, v, g.usuarioId, { resultado: i.acao === 'fechou' ? 'FECHOU' : i.acao === 'pensando' ? 'PENSANDO' : 'NAO_FECHOU' });
-      if (i.acao === 'nao-fechou') { await perder(tx, g, v, i.perda); break; }
+      if (i.acao === 'nao-fechou') {
+        if (!noFunil(v)) break;
+        if (!i.perda) return recusar('MOTIVO_OBRIGATORIO', 'Escolha o motivo da perda.', 400);
+        await perder(tx, g, v, i.perda);
+        break;
+      }
       if (i.acao === 'pensando' && i.data < agora.data) recusar('DATA_INVALIDA', 'Escolha hoje ou um dia à frente.', 400);
       // "Fechou" é a palavra da família. A venda continua contando só com contrato e sinal.
       await proximaAcao(tx, v, g.usuarioId, i.acao === 'fechou' ? { tipo: 'Enviar proposta', data: agora.data, observacao: 'A família visitou e quer fechar.' }
@@ -447,7 +459,7 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
 }
 
 /** Perda pelas regras do funil: numa negociação aberta, só a Gestão. */
-async function perder(tx: DbExecutor, g: Gestor, v: VisitaLida, perda: Extract<ComandoVisita, { acao: 'nao-fechou' }>['perda']) {
+async function perder(tx: DbExecutor, g: Gestor, v: VisitaLida, perda: NonNullable<Extract<ComandoVisita, { acao: 'nao-fechou' }>['perda']>) {
   if (!noFunil(v)) return;
   await executarOportunidade(tx, g.empresaId, g.usuarioId, { acao: 'perder', alvo: v.alvo, esperada: (await acaoAberta(tx, g.empresaId, v.alvo))?.id ?? null, perda }, g.gestao, g.membershipId);
 }

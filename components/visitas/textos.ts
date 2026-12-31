@@ -93,13 +93,14 @@ export function visitasDoDia(itens: Visita[], data: string, unidadeId: string | 
   ]).sort((a, b) => a.inicio.localeCompare(b.inicio));
 }
 
-/** Mensagem pronta para o WhatsApp do buffet. O sistema não envia. Sem link: a página da família chega na fatia 3. */
-export function mensagem(v: Visita, buffet: string) {
+/** Mensagem pronta para o WhatsApp do buffet. O sistema não envia. Sem link: a página da família chega na fatia 3. `manteve`: a equipe acabou de recusar só a mudança. */
+export function mensagem(v: Visita, buffet: string, manteve = false) {
   const oi = v.nome?.trim() ? `Olá, ${v.nome.trim().split(/\s+/)[0]}!` : 'Olá!';
   const tipo = v.tipo === 'VISITA' ? 'visita' : 'degustação', quem = buffet.trim() || 'Nossa equipe';
   const corpo = v.situacao === 'OUTRO_HORARIO' && v.novoHorario
     ? `${quem} sugere outro horário para a sua ${tipo}: ${quando(v.novoHorario)}. Pode ser?${v.seguraOAtual ? ` Até você responder, continua valendo ${quando(v)}.` : ''}`
-    : v.situacao === 'CONFIRMADA' || v.situacao === 'TROCA_PEDIDA' ? `${quem} confirma a sua ${tipo}: ${quando(v)}. Se precisar mudar, responda por aqui.`
+    : v.situacao === 'CONFIRMADA' && manteve ? `Não conseguimos mudar o horário. A sua ${tipo} continua marcada: ${quando(v)}. Se não puder, responda por aqui.`
+    : v.situacao === 'CONFIRMADA' ? `${quem} confirma a sua ${tipo}: ${quando(v)}. Se precisar mudar, responda por aqui.`
       : v.situacao === 'RECUSADA' ? `Não conseguimos receber vocês em ${quando(v)}. Se quiser outro horário, responda por aqui.`
         : v.situacao === 'CANCELADA' ? `Precisamos cancelar a sua ${tipo} de ${quando(v)}. Se quiser outro horário, responda por aqui.`
           : `A sua ${tipo} não ficou marcada. Se quiser um horário, responda por aqui.`;

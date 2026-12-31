@@ -87,7 +87,7 @@ test("duas vagas, painel e família ao mesmo tempo: nunca passa do limite", { ti
   const p = pular(); if (p) { t.skip(p); return; }
   const { e, dona } = await montar({ vagas: 2 });
   await publico(tx => v.pedirVisita(tx, e, familia()));
-  const marcar = { acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(3), inicio: "10:00", pessoas: 2, recebidaPor: dona.usuario, acaoEsperada: null, quem: { nome: "Por telefone", telefone: fone(), canal: "TELEFONE" } };
+  const marcar = { acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(3), inicio: "10:00", pessoas: 2, recebidaPor: dona.usuario, acaoEsperada: null, quem: { cartaoEsperado: null, nome: "Por telefone", telefone: fone(), canal: "TELEFONE" } };
   const r = await Promise.allSettled([painel(e, tx => v.comandarVisita(tx, dona.g, marcar), a), publico(tx => v.pedirVisita(tx, e, familia()), b)]);
   assert.equal(r.filter(x => x.status === "fulfilled").length, 1, JSON.stringify(r));
   assert.equal((await a.query("SELECT count(*)::int AS n FROM visitas WHERE empresa_id=$1", [e])).rows[0].n, 2);
@@ -101,7 +101,7 @@ test("repetir o envio não duplica e devolve o mesmo link; chave com outros dado
   await recusa(publico(tx => v.pedirVisita(tx, e, { ...corpo, pessoas: 9 })), "PEDIDO_JA_USADO");
   assert.equal((await a.query("SELECT count(*)::int AS n FROM marketing_contatos WHERE empresa_id=$1", [e])).rows[0].n, 1);
   assert.ok(!JSON.stringify((await a.query("SELECT * FROM visita_links WHERE visita_id=$1", [x.visitaId])).rows).includes(x.token), "o banco guarda só o hash");
-  const marcar = { acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(4), inicio: "09:00", pessoas: 2, recebidaPor: dona.usuario, acaoEsperada: null, quem: { nome: "Presencial", telefone: fone(), canal: "PRESENCIAL" } };
+  const marcar = { acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(4), inicio: "09:00", pessoas: 2, recebidaPor: dona.usuario, acaoEsperada: null, quem: { cartaoEsperado: null, nome: "Presencial", telefone: fone(), canal: "PRESENCIAL" } };
   const m1 = await painel(e, tx => v.comandarVisita(tx, dona.g, marcar)), m2 = await painel(e, tx => v.comandarVisita(tx, dona.g, marcar));
   assert.equal(m1.id, m2.id); assert.equal(m2.repetido, true);
 });
@@ -111,19 +111,21 @@ test("festa impede visita com a margem; visita nunca barra festa e o conflito ap
   const { e, dona } = await montar({ periodos: [0, 1, 2, 3, 4, 5, 6].map(dia => ({ dia, inicio: "09:00", fim: "21:00" })) });
   const { visitaId } = await publico(tx => v.pedirVisita(tx, e, familia({ inicio: "15:00" })));
   await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "aprovar", id: visitaId, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null }));
+  await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "avisada", id: visitaId, revisao: 2 }));
   assert.equal((await naFila(e, visitaId)).conflitoComFesta, false);
+  const menu = carregarComBanco("lib/visitas/painel.ts", a, () => sessao, {}, cache) as unknown as typeof import("./painel.ts"), numero = () => publico(tx => menu.precisamNoMenu(tx, e)); assert.equal(await numero(), 0);
   const pedida = await publico(tx => v.pedirVisita(tx, e, familia({ data: mais(4), inicio: "14:00" })));
   // Festas das 14:00 às 18:00 nos dois dias, por cima das visitas.
   const travada = <T,>(f: () => Promise<T>) => painel(e, async tx => { await tx.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('kidmais:agenda-config:' || $1::text, 0))", [e]); return f(); });
   await travada(async () => { const base = await comercial(a, e), cli = await cliente(a, e, "Cliente da festa VI", fone());
     for (const d of [3, 4]) await fechamento(a, e, base, cli, { data: mais(d), status: "CONFIRMADO" }); });
   const item = await naFila(e, visitaId);
-  assert.equal(item.conflitoComFesta, true); assert.equal(item.precisa, true); assert.equal(item.situacao, "CONFIRMADA", "a festa não derruba a visita sozinha");
+  assert.equal(item.conflitoComFesta, true); assert.equal(item.precisa, true); assert.equal(item.situacao, "CONFIRMADA", "a festa não derruba a visita sozinha"); assert.equal(await numero(), 2, "o conflito e o pedido novo");
   for (const [h, esperado] of [["12:00", true], ["13:00", false], ["17:00", false], ["18:00", false], ["19:00", true]] as const) assert.equal(await livre(e, mais(3), h), esperado, h);
   await recusa(painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "aprovar", id: pedida.visitaId, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null })), "HORARIO_OCUPADO");
   assert.equal((await linha(pedida.visitaId)).situacao, "PEDIDA");
   await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 1, festaImpede: false, periodos: [0, 1, 2, 3, 4, 5, 6].map(dia => ({ dia, inicio: "09:00", fim: "21:00" })) })));
-  assert.equal(await livre(e, mais(3), "17:00"), true, "o buffet pode permitir visita durante a festa");
+  assert.equal(await livre(e, mais(3), "17:00"), true, "o buffet pode permitir visita durante a festa"); assert.equal(await numero(), 1, "sem o impedimento, só o pedido");
 });
 
 test("outra empresa e outra unidade são recusadas, também pelo banco", { timeout: 180_000 }, async t => {
@@ -178,6 +180,7 @@ test("segundo pedido do mesmo telefone: segura a vaga como qualquer outro, a res
 
 test("a equipe confirma ou oferece um horário por família; os outros pedidos seguram a vaga até a resposta", { timeout: 180_000 }, async t => {
   const p = pular(); if (p) { t.skip(p); return; }
+  const visto = async () => (await painel(e, tx => v.conferirTelefone(tx, e, { acao: "conferir-telefone", telefone }))).cartao?.alvo ?? null;
   const { e, dona } = await montar(), telefone = fone(), funilDe = { recebidaPor: dona.usuario, acaoEsperada: null };
   const comando = (c: Record<string, unknown>) => painel(e, tx => v.comandarVisita(tx, dona.g, c)), acao = async () => (await abertas(e))[0]?.id ?? null;
   const r1 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone }))), r2 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone: "55" + telefone, data: mais(5) })));
@@ -185,7 +188,7 @@ test("a equipe confirma ou oferece um horário por família; os outros pedidos s
     const f = { recebidaPor: dona.usuario, acaoEsperada: await acao() };
     await recusa(comando({ acao: "aprovar", id: r2.visitaId, revisao: 1, ...f }), "TELEFONE_JA_TEM_VISITA");
     for (const combinado of [false, true]) await recusa(comando({ acao: "sugerir", id: r2.visitaId, revisao: 1, data: mais(6), inicio: "09:00", combinado, ...f }), "TELEFONE_JA_TEM_VISITA");
-    await recusa(comando({ acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(6), inicio: "09:00", pessoas: 2, ...f, quem: { nome: "Por telefone", telefone, canal: "TELEFONE" } }), "TELEFONE_JA_TEM_VISITA");
+    await recusa(comando({ acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(6), inicio: "09:00", pessoas: 2, ...f, quem: { cartaoEsperado: await visto(), nome: "Por telefone", telefone, canal: "TELEFONE" } }), "TELEFONE_JA_TEM_VISITA");
   };
   // Horário oferecido e ainda sem resposta; depois, aceito e confirmado.
   await comando({ acao: "sugerir", id: r1.visitaId, revisao: 1, data: mais(4), inicio: "09:00", combinado: false, ...funilDe }); await segundo();
@@ -291,7 +294,7 @@ test("horários desligados, mesmo horário, link da família, fila cheia, perda 
   const l = await linha(visitaId); assert.deepEqual([l.situacao, l.encerrada_por, l.aviso_pendente, l.nova_data], ["CANCELADA", "FUNIL", true, null]);
   // Desligou: a equipe também não marca nem oferece horário novo.
   await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 1, ativa: false, vagas: 2 })));
-  await recusa(comando({ acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(7), inicio: "09:00", pessoas: 2, ...funilDe, quem: { nome: "Por telefone", telefone: fone(), canal: "TELEFONE" } }), "VISITA_INDISPONIVEL");
+  await recusa(comando({ acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(7), inicio: "09:00", pessoas: 2, ...funilDe, quem: { cartaoEsperado: null, nome: "Por telefone", telefone: fone(), canal: "TELEFONE" } }), "VISITA_INDISPONIVEL");
   await recusa(comando({ acao: "sugerir", id: aprovada.visitaId, revisao: 2, data: mais(7), inicio: "09:00", combinado: true, recebidaPor: dona.usuario, acaoEsperada: (await abertas(e))[0].id }), "VISITA_INDISPONIVEL");
 });
 
@@ -496,7 +499,7 @@ test("painel: o que a tela oferece é o que o comando aceita, com o número do m
   await conferir("pedida");
   await comandar({ acao: "aprovar", id, revisao: await rev(), ...quem }); await conferir("confirmada, sem avisar");
   await comandar({ acao: "avisada", id, revisao: await rev() }); await conferir("confirmada");
-  const aberta = (await abertas(e))[0].id, outro = (await painel(e, tx => v.detalharVisita(tx, e, id))).livres[0];
+  const aberta = (await abertas(e))[0].id, outro = (await painel(e, tx => v.detalharVisita(tx, e, id))).livres.find(h => h.data === mais(2))!; assert.ok(outro, "há horário livre com prazo para a família responder");
   await comandar({ acao: "sugerir", id, revisao: await rev(), data: outro.data, inicio: outro.inicio, combinado: false, recebidaPor: dona.usuario, acaoEsperada: aberta });
   const oferecida = (await todos()).itens[0]; assert.equal(oferecida.situacao, "OUTRO_HORARIO"); assert.equal(oferecida.seguraOAtual, true); assert.deepEqual([oferecida.novoHorario?.data, oferecida.novoHorario?.inicio], [outro.data, outro.inicio]);
   await conferir("outro horário oferecido");
@@ -514,7 +517,8 @@ test("painel: perda de negociação só para a Gestão; telefone conferido devol
   const conferir = (de: string, corpo: unknown = { acao: "conferir-telefone", telefone }) => painel(de, tx => v.conferirTelefone(tx, de, corpo));
   assert.deepEqual(await conferir(e), { cartao: null });
   const { visitaId } = await publico(tx => v.pedirVisita(tx, e, familia({ telefone })));
-  assert.deepEqual(await conferir(e), { cartao: { nome: "Família Sintética", acaoAberta: null } }); assert.deepEqual(await conferir(outra.e), { cartao: null }, "o telefone de uma empresa não aparece na outra");
+  const contato = String((await linha(visitaId)).contato_id), visto = { tipo: "CONTATO", id: contato };
+  assert.deepEqual(await conferir(e), { cartao: { nome: "Família Sintética", alvo: visto, acaoAberta: null } }); assert.deepEqual(await conferir(outra.e), { cartao: null }, "o telefone de uma empresa não aparece na outra");
   await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "aprovar", id: visitaId, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null }));
   assert.equal((await conferir(e)).cartao?.acaoAberta?.id, (await abertas(e))[0].id);
   await assert.rejects(conferir(e, { acao: "conferir-telefone", telefone: "12" })); await assert.rejects(conferir(e, { acao: "conferir-telefone", telefone, empresaId: outra.e }));
@@ -523,4 +527,32 @@ test("painel: perda de negociação só para a Gestão; telefone conferido devol
   const m = await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(6), inicio: "09:00", pessoas: 2, recebidaPor: dona.usuario, acaoEsperada: null, quem: { alvo: { tipo: "FECHAMENTO", id: f } } }));
   for (const [gestao, esperado] of [[false, "GESTAO"], [true, "SIM"]] as const) assert.equal((await painel(e, tx => v.listarVisitas(tx, e, true, gestao))).itens.find(i => i.id === m.id)!.pode!.perder, esperado);
   assert.equal((await painel(e, tx => v.listarVisitas(tx, e, false))).itens.find(i => i.id === m.id)!.pode, undefined, "quem só vê não recebe permissão");
+});
+
+test("painel: marcar só entra no cartão que a tela conferiu, e repetir o envio devolve a mesma visita", { timeout: 180_000 }, async t => {
+  const p = pular(); if (p) { t.skip(p); return; }
+  const { e, dona } = await montar(), telefone = fone();
+  const base = { acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(5), inicio: "10:00", pessoas: 2, recebidaPor: dona.usuario, acaoEsperada: null as string | null };
+  const marcar = (cartaoEsperado: unknown, m: Record<string, unknown> = {}) => painel(e, tx => v.comandarVisita(tx, dona.g, { ...base, ...m, quem: { cartaoEsperado, nome: "Quem ligou", telefone, canal: "TELEFONE" } }));
+  const { visitaId } = await publico(tx => v.pedirVisita(tx, e, familia({ telefone, data: mais(8) }))), a1 = { tipo: "CONTATO", id: String((await linha(visitaId)).contato_id) };
+  await assert.rejects(marcar(null), /cartão deste telefone mudou/, "a tela não viu cartão, mas há um");
+  await assert.rejects(marcar({ tipo: "CONTATO", id: randomUUID() }), /cartão deste telefone mudou/);
+  const m = await marcar(a1); assert.equal((await linha(m.id)).contato_id, a1.id);
+  // Resposta perdida: a tela confere de novo e vê outra próxima ação; a mesma chave devolve a mesma visita.
+  assert.deepEqual(await marcar(a1, { acaoEsperada: (await abertas(e))[0].id }), { id: m.id, repetido: true });
+});
+
+test("painel: cartão que saiu do funil depois da presença registra só a resposta da visita", { timeout: 180_000 }, async t => {
+  const p = pular(); if (p) { t.skip(p); return; }
+  const { e, dona } = await montar(), comandar = (c: Record<string, unknown>) => painel(e, tx => v.comandarVisita(tx, dona.g, c));
+  const { visitaId: id } = await publico(tx => v.pedirVisita(tx, e, familia()));
+  await comandar({ acao: "aprovar", id, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null });
+  await passar(id); await comandar({ acao: "compareceu", id, revisao: (await linha(id)).revisao });
+  const semMotivo = async () => comandar({ acao: "nao-fechou", id, revisao: (await linha(id)).revisao });
+  await assert.rejects(semMotivo(), /motivo da perda/, "no funil, a perda pede motivo");
+  const contato = String((await linha(id)).contato_id);
+  await a.query("UPDATE marketing_contatos SET status='ARQUIVADO' WHERE id=$1::uuid", [contato]);
+  const item = (await painel(e, tx => v.listarVisitas(tx, e, true, true))).itens.find(i => i.id === id)!; assert.equal(item.pode!.perder, "SO_VISITA"); assert.equal(item.pode!.resultado, true);
+  await semMotivo(); assert.equal((await linha(id)).resultado, "NAO_FECHOU");
+  assert.equal((await a.query("SELECT status FROM marketing_contatos WHERE id=$1::uuid", [contato])).rows[0].status, "ARQUIVADO");
 });

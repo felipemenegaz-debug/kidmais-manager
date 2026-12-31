@@ -48,7 +48,8 @@ const funil = { recebidaPor: uuid, acaoEsperada: uuid.nullable() };
 const id = uuid;
 export const comandoVisitaSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('marcar'), chave: z.string().uuid(), unidadeId: uuid.nullable(), tipo: tipoVisita, data, inicio: horaCurta, pessoas, ...funil,
-    quem: z.union([z.object({ alvo }).strict(), z.object({ nome, telefone, canal: z.enum(['TELEFONE', 'PRESENCIAL', 'WHATSAPP']) }).strict()]) }).strict(),
+    // cartaoEsperado: o cartão que a conferência do telefone mostrou; null = nenhum. Se outro assumiu o número, a tela confere de novo.
+    quem: z.union([z.object({ alvo }).strict(), z.object({ cartaoEsperado: alvo.nullable(), nome, telefone, canal: z.enum(['TELEFONE', 'PRESENCIAL', 'WHATSAPP']) }).strict()]) }).strict(),
   z.object({ acao: z.literal('aprovar'), id, revisao, ...funil }).strict(),
   z.object({ acao: z.literal('sugerir'), id, revisao, data, inicio: horaCurta, combinado: z.boolean(), recado, ...funil }).strict(),
   z.object({ acao: z.literal('recusar'), id, revisao, recado }).strict(),
@@ -56,7 +57,7 @@ export const comandoVisitaSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('compareceu'), id, revisao }).strict(),
   z.object({ acao: z.literal('fechou'), id, revisao }).strict(),
   z.object({ acao: z.literal('pensando'), id, revisao, data, contato: z.enum(['Ligar', 'WhatsApp']) }).strict(),
-  z.object({ acao: z.literal('nao-fechou'), id, revisao, perda: perdaSchema }).strict(),
+  z.object({ acao: z.literal('nao-fechou'), id, revisao, perda: perdaSchema.optional() }).strict(),
   z.object({ acao: z.literal('faltou'), id, revisao, depois: z.enum(['OUTRO_HORARIO', 'ENCERRAR']) }).strict(),
   z.object({ acao: z.literal('avisada'), id, revisao }).strict(),
   // A próxima ação não acompanhou a visita: trocar pela "Visita" ou deixar a que está.

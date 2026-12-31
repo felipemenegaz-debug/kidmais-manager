@@ -1,28 +1,31 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { consultarHorarios } from '@/lib/visitas/service';
 import type { TipoVisita } from '@/lib/visitas/regras';
 import { enviarMarketing, useMarketing } from '../admin/marketing/comum';
 import { QuemRecebe, acaoEmTexto, responsavelInicial } from './DialogoVisita';
-import { EscolherHorario, Janela } from './Janela';
+import { chaveDoHorario, EscolherHorario, Janela } from './Janela';
 import { API_VISITAS } from './usar-visitas';
 import { NOMES, type DadosVisitas } from './textos';
 import styles from './visitas.module.css';
 
 type Horarios = Awaited<ReturnType<typeof consultarHorarios>>;
-type Cartao = { nome: string | null; acaoAberta: { id: string; tipo: string; data: string } | null } | null;
+type Cartao = { nome: string | null; alvo: { tipo: 'CONTATO' | 'FECHAMENTO'; id: string }; acaoAberta: { id: string; tipo: string; data: string } | null } | null;
 const CANAIS = [['TELEFONE', 'Telefone'], ['PRESENCIAL', 'Pessoalmente'], ['WHATSAPP', 'WhatsApp']] as const;
 const digitos = (v: string) => v.replace(/\D/g, '');
 
 /** "Marcar visita": quem pediu por telefone ou pessoalmente. Confere o número antes, porque a família pode já ter cartão no funil. */
-export function NovaVisita({ dados, gravando, falha, aoFechar, aoGravar }: { dados: DadosVisitas; gravando: boolean; falha: string; aoFechar: () => void; aoGravar: (c: { acao: string } & Record<string, unknown>) => void }) {
+export function NovaVisita({ dados, gravando, falha, incerta = false, aoFechar, aoGravar }: { dados: DadosVisitas; gravando: boolean; falha: string; incerta?: boolean; aoFechar: () => void; aoGravar: (c: { acao: string } & Record<string, unknown>) => void }) {
   const { dados: horarios, falha: semHorarios, recarregar } = useMarketing<Horarios>(`${API_VISITAS}/horarios`);
   const [tipo, setTipo] = useState<TipoVisita>('VISITA'), [unidade, setUnidade] = useState(dados.unidades[0]?.id ?? '');
   const [nome, setNome] = useState(''), [telefone, setTelefone] = useState(''), [canal, setCanal] = useState('TELEFONE'), [pessoas, setPessoas] = useState('2');
   const [horario, setHorario] = useState(''), [recebidaPor, setRecebidaPor] = useState(responsavelInicial(dados));
   const [conferido, setConferido] = useState<{ telefone: string; cartao: Cartao } | null>(null), [conferindo, setConferindo] = useState(false), [erro, setErro] = useState('');
-  /** A chave acompanha o conteúdo: repetir o mesmo envio não marca duas vezes; mudar algo é outro pedido. */
+  // Recusado: outro pedido pode ter ficado com o horário, então a lista é lida de novo. Resposta perdida não relê: a visita pode ter sido
+  // gravada, e o mesmo envio, com a mesma chave e o mesmo horário, devolve ela.
+  useEffect(() => { if (falha && !incerta) recarregar(); }, [falha, incerta, recarregar]);
+  /** A chave acompanha o que a pessoa pediu: repetir o mesmo envio não marca duas vezes; mudar algo é outro pedido. */
   const envio = useRef({ conteudo: '', chave: '' });
 
   const opcao = horarios?.lista.find((h) => h.tipo === tipo && (h.unidade.id ?? '') === unidade);
@@ -34,8 +37,8 @@ export function NovaVisita({ dados, gravando, falha, aoFechar, aoGravar }: { dad
     const numero = digitos(telefone);
     if (!/^[0-9]{10,15}$/.test(numero)) { setErro('Informe o WhatsApp com DDD.'); return; }
     if (nome.trim().length < 2) { setErro('Informe o nome.'); return; }
-    const [data, inicio] = horario.split(' ');
-    if (!inicio) { setErro('Escolha o horário.'); return; }
+    const escolhido = opcao?.livres.find((h) => chaveDoHorario(h) === horario);
+    if (!escolhido) { setErro('Escolha o horário.'); return; }
     setErro('');
     let atual = cartao;
     if (atual === undefined) {
@@ -47,10 +50,11 @@ export function NovaVisita({ dados, gravando, falha, aoFechar, aoGravar }: { dad
       // Já existe cartão: mostra o aviso e espera a pessoa confirmar.
       if (atual) return;
     }
-    const pedido = { unidadeId: unidade || null, tipo, data, inicio, pessoas: Number(pessoas), recebidaPor, acaoEsperada: atual?.acaoAberta?.id ?? null, quem: { nome: nome.trim(), telefone: numero, canal } };
-    const conteudo = JSON.stringify(pedido);
+    const { data, inicio } = escolhido, pedido = { unidadeId: unidade || null, tipo, data, inicio, pessoas: Number(pessoas) }, quem = { nome: nome.trim(), telefone: numero, canal };
+    // O que a tela conferiu (cartão e próxima ação) e quem recebe não mudam a chave: o servidor reconhece a repetição sem eles.
+    const conteudo = JSON.stringify([pedido, quem]);
     if (envio.current.conteudo !== conteudo) envio.current = { conteudo, chave: crypto.randomUUID() };
-    aoGravar({ acao: 'marcar', chave: envio.current.chave, ...pedido });
+    aoGravar({ acao: 'marcar', chave: envio.current.chave, ...pedido, recebidaPor, acaoEsperada: atual?.acaoAberta?.id ?? null, quem: { ...quem, cartaoEsperado: atual?.alvo ?? null } });
     // Se o servidor recusar porque a próxima ação mudou, o novo envio confere o telefone outra vez.
     setConferido(null);
   }

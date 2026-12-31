@@ -22,7 +22,7 @@ const FEITO: Record<string, string> = {
   fechou: 'Resposta salva. A próxima ação é enviar a proposta.', pensando: 'Resposta salva, com data para voltar a falar.', 'nao-fechou': 'Oportunidade encerrada, com o motivo.', faltou: 'Falta salva.',
   avisada: 'Marcado: a família já foi avisada.', 'funil-trocar': 'A visita virou a próxima ação.', 'funil-manter': 'A próxima ação ficou como estava.',
 };
-type Aberto = { tipo: TipoDialogo; visita: Visita };
+type Aberto = { tipo: TipoDialogo; visita: Visita; manteve?: boolean };
 
 export default function VisitasBuffet() {
   const router = useRouter();
@@ -31,7 +31,7 @@ export default function VisitasBuffet() {
   const [aberto, setAberto] = useState<Aberto | 'nova' | null>(null);
   const [gravando, setGravando] = useState(false);
   const [aviso, setAviso] = useState<{ texto: string; falhou: boolean } | null>(null);
-  const [falha, setFalha] = useState('');
+  const [falha, setFalha] = useState(''), [incerta, setIncerta] = useState(false);
   const titulo = useRef<HTMLHeadingElement>(null), focar = useRef(false);
   // Depois de gravar, o botão que abriu a janela pode ter saído da tela: o foco vai para o título.
   useEffect(() => {
@@ -53,15 +53,17 @@ export default function VisitasBuffet() {
     try {
       const { id } = await enviarMarketing<{ id: string }>(API_VISITAS, comando);
       const novos = await reler(), depois = novos?.itens.find((v) => v.id === id);
-      setAviso({ texto: FEITO[comando.acao], falhou: false });
+      // Cartão que já saiu do funil: a resposta fica só na visita.
+      const soVisita = !!aberto && aberto !== 'nova' && aberto.visita.pode?.perder === 'SO_VISITA' && ['fechou', 'pensando', 'nao-fechou'].includes(comando.acao);
+      setAviso({ texto: soVisita ? 'Resposta salva.' : FEITO[comando.acao], falhou: false });
       focar.current = true;
-      setAberto(AVISAM.includes(comando.acao) && depois?.pode?.avisar ? { tipo: 'avisar', visita: depois } : null);
+      setAberto(AVISAM.includes(comando.acao) && depois?.pode?.avisar ? { tipo: 'avisar', visita: depois, manteve: comando.acao === 'recusar' } : null);
       if (seguir) await montarProposta(seguir);
     } catch (e) {
       const texto = e instanceof TypeError ? 'Não foi possível confirmar se foi salvo. Confira a lista antes de repetir.' : e instanceof Error ? e.message : 'Não foi possível salvar.';
       const codigo = (e as { codigo?: unknown } | null)?.codigo;
       // A visita mudou, ou não se sabe se gravou: a janela mostra dados velhos, então fecha e a lista é lida de novo.
-      if (aberto === 'nova' || (aberto && codigo !== 'VISITA_MUDOU' && !(e instanceof TypeError))) setFalha(texto);
+      if (aberto === 'nova' || (aberto && codigo !== 'VISITA_MUDOU' && !(e instanceof TypeError))) { setFalha(texto); setIncerta(e instanceof TypeError); }
       else { setAviso({ texto, falhou: true }); setAberto(null); focar.current = true; }
       void reler();
     } finally { setGravando(false); }
@@ -134,7 +136,7 @@ export default function VisitasBuffet() {
       </section>
     </>}
     {dados && aberto && (aberto === 'nova'
-      ? <NovaVisita dados={dados} gravando={gravando} falha={falha} aoFechar={fechar} aoGravar={(c) => void gravar(c)} />
-      : <DialogoVisita key={`${aberto.tipo}-${aberto.visita.id}`} tipo={aberto.tipo} visita={aberto.visita} dados={dados} gravando={gravando} falha={falha} aoFechar={fechar} aoGravar={(c, seguir) => void gravar(c, seguir)} />)}
+      ? <NovaVisita dados={dados} gravando={gravando} falha={falha} incerta={incerta} aoFechar={fechar} aoGravar={(c) => void gravar(c)} />
+      : <DialogoVisita key={`${aberto.tipo}-${aberto.visita.id}`} tipo={aberto.tipo} visita={aberto.visita} manteve={aberto.manteve} dados={dados} gravando={gravando} falha={falha} aoFechar={fechar} aoGravar={(c, seguir) => void gravar(c, seguir)} />)}
   </main>;
 }

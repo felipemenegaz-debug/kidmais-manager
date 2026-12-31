@@ -2,11 +2,11 @@ import type { DbExecutor } from '../db/contracts.ts';
 import { chaveTravaTelefone } from '../marketing/contatos.ts';
 import { naoEncontrado } from '../marketing/erros.ts';
 import { etapaDoEstado, type Alvo } from '../oportunidades/modelo.ts';
-import { CARTAO, exigirInstalada, festasComVizinhas, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerVisitas, real, unidades, type VisitaLida } from './leitura.ts';
-import { horariosLivres, impedimento, janela, passou, type Agora, type Horario, type Intervalo } from './regras.ts';
+import { CARTAO, exigirInstalada, festasPertoDe, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerParaContar, lerVisitas, real, unidades, type VisitaContada, type VisitaLida } from './leitura.ts';
+import { festaNoHorario, horariosLivres, janela, passou, type Agora, type Horario } from './regras.ts';
 
 /** O que o painel lê das visitas (189, fatia 2): lista, detalhe, número do menu e o que a equipe pode fazer em cada uma. Só leitura. */
-export const noFunil = (v: Pick<VisitaLida, 'cartaoStatus' | 'alvo'>) => etapaDoEstado(v.cartaoStatus, v.alvo.tipo === 'CONTATO') !== null;
+export const noFunil = (v: Pick<VisitaContada, 'cartaoStatus' | 'alvo'>) => etapaDoEstado(v.cartaoStatus, v.alvo.tipo === 'CONTATO') !== null;
 
 /** Os comandos que a visita aceita agora. A mesma conta decide o botão na tela e a recusa em `comandarVisita`. */
 export function podeFazer(v: VisitaLida, agora: Agora, gestao: boolean) {
@@ -21,8 +21,8 @@ export function podeFazer(v: VisitaLida, agora: Agora, gestao: boolean) {
     avisar: v.avisoPendente,
     trocarAcao: v.funilPendente && frente && v.cartaoAberto,
     manterAcao: v.funilPendente,
-    /** Regra 24: negociação aberta só a Gestão perde; com contrato assinado, só pela tela do contrato. */
-    perder: !noFunil(v) || v.alvo.tipo === 'CONTATO' ? 'SIM' as const : etapaDoEstado(v.cartaoStatus) === 'Sinal' ? 'CONTRATO' as const : gestao ? 'SIM' as const : 'GESTAO' as const,
+    /** Regra 24: negociação aberta só a Gestão perde; com contrato assinado, só pela tela do contrato. Cartão que já saiu do funil: a resposta vale só para a visita. */
+    perder: !noFunil(v) ? 'SO_VISITA' as const : v.alvo.tipo === 'CONTATO' ? 'SIM' as const : etapaDoEstado(v.cartaoStatus) === 'Sinal' ? 'CONTRATO' as const : gestao ? 'SIM' as const : 'GESTAO' as const,
   };
 }
 
@@ -43,36 +43,41 @@ export async function listarVisitas(tx: DbExecutor, empresaId: string, podeEdita
 export async function precisamNoMenu(tx: DbExecutor, empresaId: string): Promise<number | null> {
   try {
     if (!(await tx.query<{ ok: boolean }>("SELECT to_regclass('public.visitas') IS NOT NULL AS ok")).rows[0]?.ok) return null;
-    const lidas = await lerVisitas(tx, empresaId, EM_ABERTO);
-    return lidas.length ? (await avaliar(tx, empresaId, await lerAgora(tx), lidas, false, false)).filter(i => i.precisa).length : 0;
+    const lidas = await lerParaContar(tx, empresaId, EM_ABERTO);
+    if (!lidas.length) return 0;
+    // Festa que entrou depois: só das visitas que ainda não contam por outro motivo.
+    const agora = await lerAgora(tx), futuras = lidas.filter(v => !motivos(v, agora).precisa && v.festaImpede && confirmadaPelaFrente(v, agora)), festas = await festasPertoDe(tx, empresaId, futuras);
+    return lidas.filter(v => motivos(v, agora).precisa).length + futuras.filter(v => festaNoHorario(v, v, festas.get(v.unidadeId)!)).length;
   } catch { return null; }
+}
+
+const confirmadaPelaFrente = (v: VisitaContada, agora: Agora) => v.situacao === 'CONFIRMADA' && !passou(agora, v);
+/** Por que a visita pede resposta, menos a festa que entrou depois. A mesma conta serve à lista e ao número do menu. */
+function motivos(v: VisitaContada, agora: Agora) {
+  const situacao = real(v, agora), comoFoi = v.situacao === 'CONFIRMADA' && v.cartaoAberto && passou(agora, v), semResposta = v.situacao === 'PEDIDA' && situacao === 'NAO_MARCADA' && v.cartaoAberto, funilPendente = v.funilPendente && noFunil(v);
+  return { situacao, comoFoi, semResposta, funilPendente,
+    precisa: situacao === 'AGUARDANDO' || situacao === 'TROCA_PEDIDA' || comoFoi || semResposta || funilPendente || v.avisoPendente || (v.situacao === 'REALIZADA' && v.resultado === null) };
 }
 
 async function avaliar(tx: DbExecutor, empresaId: string, agora: Agora, lidas: VisitaLida[], podeEditar: boolean, gestao: boolean) {
   const configuracoes = await lerConfiguracoes(tx, empresaId);
-  // Regra 8: a festa entrou depois. Lê as festas uma vez por unidade, só dos dias com visita confirmada pela frente.
-  const futuras = lidas.filter(v => v.situacao === 'CONFIRMADA' && !passou(agora, v)), festas = new Map<string | null, Intervalo[]>();
-  for (const u of new Set(futuras.map(v => v.unidadeId))) {
-    const datas = futuras.filter(v => v.unidadeId === u).map(v => v.data).sort();
-    festas.set(u, await festasComVizinhas(tx, empresaId, u, datas[0], datas[datas.length - 1]));
-  }
+  // Regra 8: a festa entrou depois. Lê as festas numa vez, só dos dias com visita confirmada pela frente.
+  const futuras = lidas.filter(v => confirmadaPelaFrente(v, agora)), festas = await festasPertoDe(tx, empresaId, futuras);
   // Regra 12: a mesma família com mais de um pedido ou visita pela frente. As ativas vêm todas em EM_ABERTO.
   const ativa = (v: VisitaLida) => ['AGUARDANDO', 'OUTRO_HORARIO', 'TROCA_PEDIDA'].includes(real(v, agora)) || (real(v, agora) === 'CONFIRMADA' && !passou(agora, v));
   const chaves = (v: VisitaLida) => new Set(v.telefones.map(n => chaveTravaTelefone(empresaId, n))), porTelefone = new Map<string, number>();
   for (const v of lidas.filter(ativa)) for (const k of chaves(v)) porTelefone.set(k, (porTelefone.get(k) ?? 0) + 1);
   return lidas.map(v => {
-    const situacao = real(v, agora), c = configuracoes.find(x => x.unidadeId === v.unidadeId && x.tipo === v.tipo);
-    const conflitoComFesta = futuras.includes(v) && !!c && impedimento(c, v, { festas: festas.get(v.unidadeId) ?? [], bloqueios: [], visitas: [] }) === 'FESTA';
-    const comoFoi = v.situacao === 'CONFIRMADA' && v.cartaoAberto && passou(agora, v), falta = v.situacao === 'REALIZADA' && v.resultado === null;
-    const semResposta = v.situacao === 'PEDIDA' && situacao === 'NAO_MARCADA' && v.cartaoAberto;
+    const { situacao, comoFoi, semResposta, funilPendente, precisa } = motivos(v, agora), c = configuracoes.find(x => x.unidadeId === v.unidadeId && x.tipo === v.tipo);
+    const conflitoComFesta = futuras.includes(v) && !!c && festaNoHorario(c, v, festas.get(v.unidadeId)!);
     const novoHorario: Horario | null = situacao === 'OUTRO_HORARIO' || situacao === 'TROCA_PEDIDA' ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : null;
     return { id: v.id, unidadeId: v.unidadeId, tipo: v.tipo, origem: v.origem, situacao, data: v.data, inicio: v.inicio, fim: v.fim, pessoas: v.pessoas, festaData: v.festaData, festaConvidados: v.festaConvidados,
       novoHorario,
       /** A visita segura o horário dela agora (além do novo, se houver): é o que a Agenda mostra no dia. */
       seguraOAtual: v.cartaoAberto && (v.situacao === 'CONFIRMADA' || situacao === 'AGUARDANDO'), responderAte: situacao === 'AGUARDANDO' ? v.venceEm : situacao === 'TROCA_PEDIDA' ? v.novaVenceEm : null,
-      jaTemVisita: ativa(v) && [...chaves(v)].some(k => porTelefone.get(k)! > 1), conflitoComFesta, comoFoi, semResposta, funilPendente: v.funilPendente && noFunil(v), avisoPendente: v.avisoPendente, recado: v.recado, resultado: v.resultado, encerradaPor: v.encerradaPor, recebidaPor: v.recebidaPor, revisao: v.revisao, alvo: v.alvo, nome: v.nome,
+      jaTemVisita: ativa(v) && [...chaves(v)].some(k => porTelefone.get(k)! > 1), conflitoComFesta, comoFoi, semResposta, funilPendente, avisoPendente: v.avisoPendente, recado: v.recado, resultado: v.resultado, encerradaPor: v.encerradaPor, recebidaPor: v.recebidaPor, revisao: v.revisao, alvo: v.alvo, nome: v.nome,
       ...(podeEditar ? { telefone: v.telefone, pode: podeFazer(v, agora, gestao) } : {}), criadaEm: v.criadaEm,
-      precisa: situacao === 'AGUARDANDO' || situacao === 'TROCA_PEDIDA' || conflitoComFesta || comoFoi || falta || semResposta || v.avisoPendente || (v.funilPendente && noFunil(v)) };
+      precisa: precisa || conflitoComFesta };
   });
 }
 
