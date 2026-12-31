@@ -3,7 +3,10 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] && [ "${WSL_DISTRO_NAME:-}" = ci-iafest ] || { echo "recusado: rode como root no ci-iafest"; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
-id -u ci >/dev/null 2>&1 || useradd -m -s /bin/bash ci
+for u in ci ci-r1 ci-r2 ci-r3; do
+  id -u "$u" >/dev/null 2>&1 || useradd -m -s /bin/bash "$u"
+  chmod 700 "/home/$u"
+done
 cat > /etc/wsl.conf <<'C'
 [automount]
 enabled=false

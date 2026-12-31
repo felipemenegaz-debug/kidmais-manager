@@ -5,12 +5,13 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-User=ci
-Group=ci
-WorkingDirectory=/home/ci/r%i
+# Um usuário por executor: um teste não alcança processos nem arquivos dos outros.
+User=ci-r%i
+Group=ci-r%i
+WorkingDirectory=/home/ci-r%i/runner
 EnvironmentFile=/etc/ci-runner/%i.env
-Environment=LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/ci/r%i/casa
-ExecStart=/home/ci/r%i/runsvc.sh
+Environment=LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/ci-r%i
+ExecStart=/home/ci-r%i/runner/runsvc.sh
 Restart=always
 RestartSec=15
 KillMode=mixed
@@ -25,12 +26,12 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
-TemporaryFileSystem=/home/ci
-BindPaths=/home/ci/r%i
-InaccessiblePaths=-/run/WSL -/mnt -/usr/lib/wsl -/etc/ci-runner
+TemporaryFileSystem=/home
+BindPaths=/home/ci-r%i
+InaccessiblePaths=-/run/WSL -/mnt -/usr/lib/wsl -/etc/ci-runner -/opt/ci-runner
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-# Internet sim; PC e rede da casa não. 10.255.255.254 é o DNS do WSL.
-IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+# Internet só por IPv4; PC e rede da casa não. Em IPv6 os aparelhos da casa têm endereço público: só o ::1 passa. 10.255.255.254 é o DNS do WSL.
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 ::/0
 IPAddressAllow=127.0.0.0/8 ::1/128 10.255.255.254/32
 
 [Install]
