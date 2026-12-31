@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
-import { adiado, carregarAtendimento, cod, noPrazo } from "./harness-postgres.ts";
+import type { DbExecutor } from "../../db/contracts.ts";
+import { adiado, carregarAtendimento, cod, db, noPrazo, withTransaction } from "./harness-postgres.ts";
 import * as multiempresaReal from "./multiempresa.ts";
 import * as silencioReal from "./silencio-celular.ts";
 import { silencioDoWallE } from "./silencio.ts";
@@ -62,6 +63,12 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
         lerPortao: async (motivo: string, f: () => Promise<unknown>) => { await noPortao(motivo); return multiempresaReal.lerPortao(motivo, f); } },
       "./silencio-celular.ts": { ...silencioReal, automaticaCalada: async (...a: Parameters<typeof silencioReal.automaticaCalada>) => { await naLeituraDoSilencio(); return silencioReal.automaticaCalada(...a); } },
     };
+    // Antes de cada consulta do serviço e do worker: o gancho pode falhar como o banco falharia.
+    let naConsulta: (sql: string) => Promise<void> = async () => {};
+    const vigiar = (x: DbExecutor) => ({ query: async (sql: string, v?: unknown[]) => { await naConsulta(sql); return x.query(sql, v as never); } }) as unknown as DbExecutor;
+    const banco = { db: () => vigiar(db()), withTransaction: <T,>(f: (tx: DbExecutor) => Promise<T>) => withTransaction((tx) => f(vigiar(tx))) } as never;
+    /** Falha uma vez, na primeira consulta que casar, depois de `antes`. */
+    const falharNa = (alvo: RegExp, antes: () => Promise<unknown> = async () => {}) => { naConsulta = async (sql) => { if (!alvo.test(sql)) return; naConsulta = async () => {}; await antes(); throw new Error("canceling statement due to statement timeout"); }; };
     async function empresa() {
       const e = await id("INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Empresa sintética (silêncio)', 'PROVISIONAMENTO') RETURNING id", [cod("sc")]);
       await q("UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid", [e]);
@@ -73,7 +80,7 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
       await conectar(e, u, numero, waba);
       const sessao = { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO" } as never;
       // A empresa conta no teto (para ele, a piloto é outra), para a virada do mês usar a conta real.
-      const h = carregarAtendimento(e, "staging", ganchos, { ...tetoReal, contaNoTeto: (x: string) => tetoReal.contaNoTeto(x, "00000000-0000-4000-8000-000000000000") });
+      const h = carregarAtendimento(e, "staging", ganchos, { ...tetoReal, contaNoTeto: (x: string) => tetoReal.contaNoTeto(x, "00000000-0000-4000-8000-000000000000") }, banco);
       const configurar = (extra: object = {}) => h.servico.salvarConfiguracao(sessao, { ...BASE, ...extra });
       await configurar();
       return { e, sessao, numero, waba, configurar, ...h };
@@ -81,12 +88,12 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     type Emp = Awaited<ReturnType<typeof empresa>>;
     const envios: { contato: string; texto: string }[] = [];
     let noModelo: () => Promise<void> = async () => {}, noEnvio: () => Promise<void> = async () => {}, naTranscricao: () => Promise<void> = async () => {};
-    let passagem: unknown = null, silencio = false;
+    let transcreveu = true, passagem: unknown = null, silencio = false;
     const wallE: PortaWallE = { responder: async () => { await noModelo(); if (passagem) return { saidas: silencio ? [] : [{ texto: "Vou chamar a equipe", anexo: null, fontes: [] }], contexto: {} as never, passagem: passagem as never, silencio }; return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: {} as never, passagem: null }; } };
     const deps = { interpretar: async () => ({ intencao: "OUTRO" as const, perguntaId: null, data: null, convidados: null }), wallE,
       enviar: async (contato: string, conteudo: ConteudoSaida) => { await noEnvio(); envios.push({ contato, texto: conteudo.tipo === "TEXTO" ? conteudo.texto : conteudo.tipo }); return cod("gs-"); },
       direitoModelo: async () => true, direitoAudio: async () => true, transcricaoDisponivel: () => true, baixarAudio: async () => ({}) as never,
-      transcrever: async () => { await naTranscricao(); return { ok: true as const, texto: "Quero um orçamento" } as never; } };
+      transcrever: async () => { await naTranscricao(); if (!transcreveu) return { ok: false } as never; return { ok: true as const, texto: "Quero um orçamento" } as never; } };
     let seq = 100;
     const contato = () => `55619000${String(seq++).padStart(5, "0")}`;
     const receber = (h: Emp, x: string, texto: string | null = "Olá, quero saber mais", extra: object = {}) =>
@@ -210,13 +217,18 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     assert.equal((await conversa(A, s4j)).estado, "IA"); assert.equal(await usadas(), gasto, "S4: Wall-e fora do ar e calada: nada consumido");
     // O salvamento que chega DEPOIS de o prazo ser lido espera a passagem terminar: nunca fica no meio. Com o texto fixo, a
     // trava da empresa já segurava; na passagem em silêncio, só a trava da configuração.
+    const bloqueado = async (trecho: string, terminou: () => boolean) => {
+      for (const fim = Date.now() + 15_000; Date.now() < fim && !terminou(); await new Promise((r) => setTimeout(r, 50)))
+        if ((await q("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0 AND strpos(query, $1) > 0", [trecho])).rows.length) return true;
+      return false;
+    };
     for (const emSilencio of [false, true]) {
       await A.configurar({ silencioCelularDias: 1 });
-      const x = await atendida(A); await eco(A, x, 2 * DIA); let salvou = false, salvando: Promise<void> | null = null, salvouAntes: boolean | null = null;
-      noModelo = async () => { naLeituraDoSilencio = async () => { naLeituraDoSilencio = async () => {}; salvando = A.configurar().then(() => { salvou = true; }); await new Promise((r) => setTimeout(r, 700)); salvouAntes = salvou; }; if (!emSilencio) falhar(); };
+      const x = await atendida(A); await eco(A, x, 2 * DIA); let salvou = false, salvando: Promise<void> | null = null, esperou = false;
+      noModelo = async () => { naLeituraDoSilencio = async () => { naLeituraDoSilencio = async () => {}; salvando = A.configurar().then(() => { salvou = true; }); esperou = await bloqueado(emSilencio ? "INSERT INTO whatsapp_atendimento_config" : "FROM empresas", () => salvou); }; if (!emSilencio) falhar(); };
       if (emSilencio) { passagem = { motivos: ["NEGOCIACAO"], em: new Date().toISOString(), resumo: "" }; silencio = true; }
       await receber(A, x, "E o preço?"); await A.worker.processarAtendimento(deps as never); noModelo = async () => {}; passagem = null; silencio = false; await noPrazo(salvando!, 15_000, "S4: salvamento depois da passagem");
-      assert.equal(salvouAntes, false, `S4: o salvamento espera a passagem${emSilencio ? " em silêncio" : ""}`); assert.equal((await conversa(A, x)).estado, "AGUARDANDO_HUMANO"); await processar(A);
+      assert.equal(esperou, true, `S4: o salvamento espera a passagem${emSilencio ? " em silêncio" : ""}`); assert.equal((await conversa(A, x)).estado, "AGUARDANDO_HUMANO"); await processar(A);
     }
     // Limite diário esgotado com o prazo aumentado logo antes da passagem.
     await A.configurar({ silencioCelularDias: 1, limites: { respostasPor24h: 1 } });
@@ -230,6 +242,24 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     await receber(A, s4m, "E o preço?"); assert.equal(await A.worker.processarAtendimento(deps as never), "ADIADA", "S4: falha passageira adia"); noModelo = async () => {};
     assert.deepEqual((await estados(A, s4m, "ENTRADA")).at(-1), "PENDENTE"); assert.equal((await conversa(A, s4m)).estado, "IA", "S4: falha passageira não leva à equipe");
     await processar(A); assert.equal(respostas(s4m), 1); assert.equal((await conversa(A, s4m)).estado, "IA"); assert.equal(await usadas(), gasto);
+
+    // Áudio que não deu para transcrever, com o prazo aumentado no meio: cala; falha passageira ao conferir a 082: adia.
+    for (const falha of [false, true]) {
+      await A.configurar({ silencioCelularDias: 1 });
+      const x = await atendida(A); await eco(A, x, 2 * DIA); transcreveu = false;
+      naTranscricao = async () => { await A.configurar(); if (falha) falharNa(/attname='origem_grupo_id'/); };
+      await receber(A, x, null, audio); assert.equal(await A.worker.processarAtendimento(deps as never), falha ? "ADIADA" : "PROCESSADA", `S4: áudio${falha ? " com falha passageira" : ""}`);
+      naTranscricao = async () => {}; assert.equal((await conversa(A, x)).estado, "IA"); assert.equal((await estados(A, x, "ENTRADA")).at(-1), falha ? "PENDENTE" : "PROCESSADA");
+      await processar(A); transcreveu = true; assert.equal((await conversa(A, x)).estado, "IA"); assert.equal(respostas(x), 1);
+    }
+    // Qualquer outra falha antes de responder: calada, a conversa não vai para a equipe; sem silêncio, vai como antes.
+    for (const calada of [true, false]) {
+      await A.configurar({ silencioCelularDias: 1 });
+      const x = await atendida(A); if (calada) await eco(A, x, 2 * DIA); await receber(A, x, "E o preço?");
+      falharNa(/AS texto_origem FROM/, () => A.configurar());
+      assert.equal(await A.worker.processarAtendimento(deps as never), calada ? "PROCESSADA" : "ENCAMINHADA", `S4: falha geral, calada ${calada}`);
+      assert.equal((await conversa(A, x)).estado, calada ? "IA" : "AGUARDANDO_HUMANO"); assert.equal((await estados(A, x, "ENTRADA")).at(-1), "FALHOU");
+    }
 
     // S5
     const s5 = await atendida(A); await eco(A, s5); await agir(A, s5, "encerrar");

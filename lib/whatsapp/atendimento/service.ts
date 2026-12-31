@@ -335,18 +335,20 @@ async function cancelarSaidasPorControle(tx: DbExecutor, conversa: Conversa, soA
     [conversa.id, conversa.empresa_id, conversa.ambiente]);
 }
 
-/** Registra a falta do áudio sob a trava da conversa e impede novas respostas automáticas. */
+/** Registra a falta do áudio sob a trava da conversa e impede novas respostas automáticas. Devolve true se o silêncio pelo
+ *  celular (F3) impediu a passagem. A 082 e o silêncio são lidos pelo portão: falha passageira nunca vira passagem. */
 export async function encaminharAudioNaoTranscrito(tx: DbExecutor, conversa: Conversa, em = new Date().toISOString()) {
-  if (conversa.estado !== 'IA' || conversa.nao_contatar) return;
-  if (await tem082(tx)) {
+  if (conversa.estado !== 'IA' || conversa.nao_contatar) return false;
+  if (await lerPortao('LEITURA_SILENCIO', () => tem082(tx))) {
     // F3: a equipe já está respondendo pelo celular; a conversa não entra na fila nem perde a volta do Wall-e.
-    if (await lerPortao('LEITURA_SILENCIO', async () => silencioPeloCelular(tx, conversa.id, await configuracao(tx, conversa.empresa_id)))) return;
+    if (await lerPortao('LEITURA_SILENCIO', async () => silencioPeloCelular(tx, conversa.id, await configuracao(tx, conversa.empresa_id)))) return true;
     const passagem = { ...passagemSemRespostaAutomatica(conversa.contexto, em, false), origem: 'AUDIO_NAO_TRANSCRITO' };
     await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb${marcaNaFila(true, "'AGUARDANDO_HUMANO'", '$2::jsonb')},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1`, [conversa.id, JSON.stringify(passagem)]);
   } else {
     await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1", [conversa.id]);
   }
   await cancelarSaidasPorControle(tx, conversa, true);
+  return false;
 }
 
 // ——— Ecos do app WhatsApp Business (F1: histórico; F3 do Essencial: silêncio do Wall-e) ———
