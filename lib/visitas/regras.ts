@@ -12,9 +12,13 @@ export type Horario = { data: string; inicio: string; fim: string };
 export type Intervalo = { data: string; inicio: number; fim: number; id?: string };
 export type Configuracao = {
   duracaoMin: number; folgaMin: number; vagas: number; antecedenciaDias: number; janelaDias: number; festaImpede: boolean; margemFestaMin: number;
+  /** Texto puro para todas as famílias, na página do pedido (fatia 3). */
+  recado: string | null;
   periodos: ReadonlyArray<{ dia: number; inicio: string; fim: string }>; diasFechados: readonly string[];
 };
-export const PADRAO: Configuracao = { duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60, periodos: [], diasFechados: [] };
+/** O mesmo limite da 189 (kidmais189_config_recado). */
+export const RECADO_HORARIOS_MAX = 200;
+export const PADRAO: Configuracao = { duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60, recado: null, periodos: [], diasFechados: [] };
 
 const HORA = 3_600_000;
 /** D-VI-4: 48 horas, ou 3 horas antes da visita, o que vier primeiro. */
@@ -54,11 +58,15 @@ const cruza = (o: Intervalo, data: string, inicio: number, fim: number, margem =
   return o.inicio + desvio - margem < fim && o.fim + desvio + margem > inicio;
 };
 
+/** A festa, com a margem do buffet, alcança o horário (regra 7). */
+export const festaNoHorario = (c: Pick<Configuracao, 'festaImpede' | 'margemFestaMin'>, h: Horario, festas: readonly Intervalo[]) =>
+  c.festaImpede && festas.some(f => cruza(f, h.data, minutos(h.inicio), minutos(h.fim), c.margemFestaMin));
+
 /** O que impede o horário; null = livre. A família nunca recebe o motivo (regra 9). */
 export function impedimento(c: Configuracao, h: Horario, o: Ocupacao): Impedimento | null {
   const inicio = minutos(h.inicio), fim = minutos(h.fim);
   if (o.bloqueios.some(b => cruza(b, h.data, inicio, fim))) return 'BLOQUEIO';
-  if (c.festaImpede && o.festas.some(f => cruza(f, h.data, inicio, fim, c.margemFestaMin))) return 'FESTA';
+  if (festaNoHorario(c, h, o.festas)) return 'FESTA';
   return new Set(o.visitas.filter(v => cruza(v, h.data, inicio, fim, c.folgaMin)).map(v => v.id ?? v)).size >= c.vagas ? 'LOTADO' : null;
 }
 

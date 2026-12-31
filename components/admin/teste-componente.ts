@@ -124,6 +124,11 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
   todos['@/lib/whatsapp/atendimento/silencio'] ??= silencio; todos['./silencio.ts'] ??= silencio; todos['./silencio-celular.ts'] ??= silencioCelular;
   // Filhos não são expandidos: a tela mostra só o elemento com as props (o medidor tem teste próprio).
   todos['./MedidorUso'] ??= { mostraVolta: () => false, MedidorUso: function MedidorUso() { return null; }, UsoDoMesDetalhe: function UsoDoMesDetalhe() { return null; } };
+  // Visitas ao buffet (189): desligada nos testes das outras telas (nenhuma visita, nenhum pedido); as telas dela têm teste próprio.
+  for (const p of ['../visitas', '../../visitas']) {
+    todos[`${p}/usar-visitas`] ??= { useVisitasDoPainel: () => [] };
+    todos[`${p}/VisitaNoPainel`] ??= { blocoVisitasDoDia: () => null, linhaDaVisita: () => null, passoNoFunil: () => null, visitaDoCartao: () => null };
+  }
   todos['./aviso-limite.ts'] ??= avisoLimite; todos['./walle/tipos.ts'] ??= tiposWallE;
   for (const id of ['@/lib/log/registro', '../../log/registro.ts', '../../../log/registro.ts']) todos[id] ??= registroDeLog;
   new Function('require', 'exports', js)((id: string) => { assert(id in todos, `dependência não prevista: ${id}`); return todos[id]; }, modulo);

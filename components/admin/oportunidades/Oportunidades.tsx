@@ -5,6 +5,8 @@ import { TIPOS_ACAO, type Oportunidade } from '@/lib/oportunidades/modelo';
 import { MotivoPerda } from './MotivoPerda';
 import { ROTULO_SINAL_AGUARDANDO, useSinaisAguardando } from '../SinaisAguardando';
 import { EstadoCarga, enviarMarketing, useMarketing } from '../marketing/comum';
+import { linhaDaVisita, passoNoFunil, visitaDoCartao } from '../../visitas/VisitaNoPainel';
+import { useVisitasDoPainel } from '../../visitas/usar-visitas';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
 import styles from './oportunidades.module.css';
 
@@ -82,7 +84,11 @@ export default function Oportunidades() {
   const itens=dados?.itens??[];
   const fechadasAnteriores=dados?.contadores.fechadasAnteriores??0;
   const selo=(i:Oportunidade)=>i.tipo==='FECHAMENTO'&&sinais.has(i.id);
-  const ordem=(i:Oportunidade)=>prioridade(i,hoje,selo(i));
+  // Visita (189): a que pede resposta sobe na fila de hoje; a etapa do cartão não muda.
+  const visitas=useVisitasDoPainel();
+  const visitaDe=(i:Oportunidade)=>historico||!visitas.length?null:visitaDoCartao(visitas,{tipo:i.tipo,id:i.id});
+  const passoDaVisita=(i:Oportunidade)=>{const v=visitaDe(i);return v&&passoNoFunil(v);};
+  const ordem=(i:Oportunidade)=>{const p=prioridade(i,hoje,selo(i));return p>1&&passoDaVisita(i)?1:p;};
   const nomeResponsavel=(i:Oportunidade)=>dados?.responsaveis.find(r=>r.id===i.responsavelId)?.nome??'Sem responsável';
   const atual=itens.find(i=>i.id===detalhe);
   const emConferencia=itens.find(i=>i.tipo==='FECHAMENTO'&&i.id===conferencia);
@@ -168,6 +174,8 @@ export default function Oportunidades() {
     const agendamento=d?(i.proxima?.tipo??'Retorno')+' · '+(d===hoje?'Hoje':dia(d))+(d<hoje?' · atrasada':''):'';
     if(i.naoContatar)return ['Não contatar',selo(i)&&ROTULO_SINAL_AGUARDANDO,agendamento].filter(Boolean).join(' · ');
     if(selo(i))return ROTULO_SINAL_AGUARDANDO;
+    const visita=passoDaVisita(i);
+    if(visita)return visita;
     if(i.motivo==='Mensagem aguardando resposta')return 'Responder no WhatsApp';
     if(agendamento)return agendamento;
     if(i.etapa==='Sinal')return 'Acompanhar sinal';
@@ -177,12 +185,12 @@ export default function Oportunidades() {
     return i.status==='NOVO'?'Primeiro atendimento':'Sem próxima ação';
   }
   function linha(i:Oportunidade,card=false){
-    const marcado=selecionados.includes(i),financeiro=i.verificacaoVenda?.financeiro;
+    const marcado=selecionados.includes(i),financeiro=i.verificacaoVenda?.financeiro,visita=visitaDe(i);
     return <article key={i.tipo+i.id} id={i.id} className={card?styles.mini:styles.linha}>
       <div className={styles.pessoa}>
         {!card&&triagem&&!historico&&ativo(i)&&<input type="checkbox" aria-label={'Selecionar '+i.nome} checked={marcado} disabled={!pronta} onChange={()=>setSelecao(marcado?selecao.filter(a=>a.id!==i.id):[...selecionados.map(refContato),refContato(i)])}/>}
         <div><button className={styles.nome} onClick={()=>abrir(i)}>{i.nome}</button>
-        <small>{i.dataEvento?'Festa em '+dia(i.dataEvento):'Data a combinar'}{i.origemWalle?' · nome não verificado':''}</small></div>
+        <small>{i.dataEvento?'Festa em '+dia(i.dataEvento):'Data a combinar'}{i.origemWalle?' · nome não verificado':''}</small>{visita&&linhaDaVisita(visita)}</div>
       </div>
       {!card&&<div>{i.etapa}<small>{origem(i)}</small></div>}
       <div className={!historico&&ordem(i)<3?styles.alerta:styles.passo}>{proximo(i)}<small>{aba==='Fechadas'?dataConfirmacao(i):historico?dia(i.alteradaEm?.slice(0,10)??''):nomeResponsavel(i)}</small>{aba==='Fechadas'&&financeiro&&<small>{estadosFinanceiros[financeiro]}</small>}</div>
@@ -265,6 +273,7 @@ export default function Oportunidades() {
         {!historico&&atual.proxima&&<p>Ação agendada · {atual.proxima.tipo} em {dia(atual.proxima.data)}</p>}
         {atual.dataPromessa&&<p>Retorno combinado no WhatsApp · {dia(atual.dataPromessa)}</p>}
         {!historico&&atual.proxima?.observacao&&<p>{atual.proxima.observacao}</p>}
+        {visitaDe(atual)&&<p>{linhaDaVisita(visitaDe(atual)!)}<Link href="/admin/visitas">Ver visitas ao buffet</Link></p>}
         <Link href={atual.href}>{atual.tipo!=='CONTATO'?'Abrir negociação':atual.conversaId?'Ver conversa':atual.clienteId?'Ver cliente':'Ver contatos'}</Link>
         {podeEditar&&!historico&&<div className={styles.opcoes}>
           {triagem&&atual.status==='NOVO'&&<button disabled={!pronta} onClick={()=>solicitar('atender',[atual])}>Iniciar atendimento</button>}
