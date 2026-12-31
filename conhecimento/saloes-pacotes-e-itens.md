@@ -22,13 +22,23 @@ A lista mostra **Pronto para o cliente** ou quantas pendências faltam. São ped
 
 Também é possível trazer preços de uma tabela em PDF pelo botão **Importar tabela**.
 
+A importação serve para informar os preços pela primeira vez. Depois, mude direto no pacote:
+
+1. Abra o pacote e vá em **3. Preços**. Se ele tem horário nobre e promocional, os dois aparecem na tabela.
+2. Digite o novo preço.
+3. Para completar os que faltam, use **Preencher preços automaticamente**: informe quanto somar e clique no botão de preencher ou criar quantidades. **Desfazer** volta atrás.
+4. Confira os preços e clique em **Salvar alterações**. Antes disso, nada muda.
+
+Se você publicar outra tabela em PDF, os preços dela substituem os do pacote, inclusive os que você mudou na tela.
+
 ## Preços e validade do pacote
 
 Quando você muda os preços, festas e orçamentos já fechados mantêm o valor contratado. Os novos preços valem para os orçamentos criados depois. Na lista de pacotes você pode:
 
 - **Desativar** ou **Ativar** o pacote;
 - **Duplicar** para criar um parecido;
-- **Arquivar**: o pacote deixa de valer para festas novas e vai para Arquivados.
+- **Arquivar**: o pacote deixa de valer para festas novas e vai para Arquivados;
+- **Excluir definitivamente**: aparece nos pacotes em Arquivados. O pacote some de todas as telas e isso não pode ser desfeito. Só funciona com pacote que nunca foi usado em festa, contrato ou proposta.
 
 Se aparecer **Preços a confirmar**, abra o pacote, clique em **Revisar e confirmar** e confirme os novos preços. Até lá, nada muda.
 
