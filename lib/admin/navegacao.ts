@@ -36,6 +36,11 @@ export const EQUIPES: ItemNavegacao = { href: '/admin/equipes', rotulo: 'Equipes
  * (`recursos.lembretes`); ausente = oculto. A barreira está na página e na API (leitura financeira).
  */
 export const LEMBRETES: ItemNavegacao = { href: '/admin/lembretes', rotulo: 'Lembretes', grupo: 'Operação' };
+/**
+ * Visitas ao buffet (189, fatia 2): pedidos, próximas e horários, abaixo da Agenda. Só aparece quando o servidor devolve o número
+ * de visitas que pedem resposta (`recursos.visitas`): chave VISITAS_ENABLED ligada, 189 aplicada e acesso ao Marketing.
+ */
+export const VISITAS_BUFFET: ItemNavegacao = { href: '/admin/visitas', rotulo: 'Visitas ao buffet', grupo: 'Operação', rotuloContador: 'para responder' };
 
 /**
  * Marketing (goal local 14/10/2026): aparece com o recurso MARKETING no plano e alguma capacidade de Marketing na
@@ -114,7 +119,7 @@ const CONFIGURACAO: Array<ItemNavegacao & { autoridade: 'empresa' | 'plataforma'
 /** `marketing: false` = plano sem Marketing ou pessoa sem capacidade nesta empresa. Ausente = mostrado (compatibilidade). */
 export type MenuSatisfacaoNavegacao = { ver: boolean; tratar: boolean; retornosAbertos: number };
 /** `satisfacao`: permissões do menu Satisfação devolvidas pelo servidor; ausente ou null = grupo oculto. */
-export type PermissoesNavegacao = { gestaoEmpresa: boolean; plataforma: boolean; financeiroCompleto?: boolean; marketing?: boolean; marketingVisitas?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: MenuSatisfacaoNavegacao | null; fechamentoNegociado?: boolean; equipe?: boolean; lembretes?: boolean };
+export type PermissoesNavegacao = { gestaoEmpresa: boolean; plataforma: boolean; financeiroCompleto?: boolean; marketing?: boolean; marketingVisitas?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: MenuSatisfacaoNavegacao | null; fechamentoNegociado?: boolean; equipe?: boolean; lembretes?: boolean; /** Visitas que pedem resposta; ausente ou null = item oculto. */ visitas?: number | null };
 
 /** Telas do financeiro completo; a mesma matriz de lib/assinatura/recursos-plano.ts recusa as APIs no servidor. */
 export const ROTAS_FINANCEIRO_COMPLETO = ['/admin/financeiro/contas-pagar', '/admin/financeiro/fluxo-caixa', '/admin/financeiro/relatorios'] as const;
@@ -128,6 +133,7 @@ export function itensNavegacao(permissoes: boolean | PermissoesNavegacao): ItemN
     // Fatia 8: selo "aguardando" no Atendimento WhatsApp (conversas esperando a equipe; 0 = sem número).
     const operacao = OPERACAO.filter(item=>item.href!=='/admin/oportunidades'||p.marketing!==false)
         .map(item => item.href === '/admin/atendimento' ? { ...item, contador: p.atendimentoAguardando ?? 0, rotuloContador: 'aguardando' } : item)
+        .flatMap(item => item.href === '/admin/disponibilidade' && typeof p.visitas === 'number' ? [item, { ...VISITAS_BUFFET, contador: p.visitas }] : [item])
         .flatMap(item => item.href === '/admin/disponibilidade' && p.fechamentoNegociado === true ? [item, FECHAMENTOS_NEGOCIADOS] : [item])
         .flatMap(item => item.href === '/admin/festas' && p.equipe === true ? [item, EQUIPES] : [item])
         .flatMap(item => item.href === '/admin/atendimento' && p.lembretes === true ? [item, LEMBRETES] : [item]);

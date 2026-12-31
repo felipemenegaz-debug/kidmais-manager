@@ -14,7 +14,7 @@ import { lembrarCsrf, sairDaSessao } from './sair';
 import { PermissoesAdminContext } from './PermissoesAdmin';
 import { TelaInteiraContext } from './tela-inteira';
 
-type LeituraSessaoShell = { ok?: boolean; data: { usuarioId?: string | null; csrf: string; sessaoId: string; nome: string | null; contexto?: unknown; comercial?: unknown; cadastroAberto?: boolean; recursos?: { financeiroCompleto?: boolean; marketing?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: unknown; fechamentoNegociado?: boolean; equipe?: boolean; lembretes?: boolean } } };
+type LeituraSessaoShell = { ok?: boolean; data: { usuarioId?: string | null; csrf: string; sessaoId: string; nome: string | null; contexto?: unknown; comercial?: unknown; cadastroAberto?: boolean; recursos?: { financeiroCompleto?: boolean; marketing?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: unknown; fechamentoNegociado?: boolean; equipe?: boolean; lembretes?: boolean; visitas?: number | null } } };
 type ContextoSessaoCliente = { empresas: { id: string; nome: string; papel: string }[]; empresaAtual: { id: string; nome: string } | null; gestaoNaEmpresa: boolean; plataforma: boolean; desenvolvedor: boolean; selecaoNecessaria: boolean };
 import { BotaoPerguntarKidmais, PerguntarKidmaisProvider } from './inteligencia/PerguntarKidmais';
 import LogoEmpresa, { LogoEmpresaContext, MarcaEmpresa, useLogoEmpresa } from './LogoEmpresa';
@@ -119,7 +119,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 setComercial((b.data.comercial as ComercialCliente | null | undefined) ?? null);
                 setCadastroAberto(b.data.cadastroAberto === true);
                 setEmpresaComVisitas((confirmada) => b.data.recursos?.marketing === true && confirmada === c?.empresaAtual?.id ? confirmada : null);
-                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false, marketing: b.data.recursos?.marketing === true, pedidosNovos:b.data.recursos?.pedidosNovos??0, atendimentoAguardando: b.data.recursos?.atendimentoAguardando ?? 0, satisfacao: menuSatisfacaoDe(b.data.recursos?.satisfacao), fechamentoNegociado: b.data.recursos?.fechamentoNegociado === true, equipe: b.data.recursos?.equipe === true, lembretes: b.data.recursos?.lembretes === true });
+                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false, marketing: b.data.recursos?.marketing === true, pedidosNovos:b.data.recursos?.pedidosNovos??0, atendimentoAguardando: b.data.recursos?.atendimentoAguardando ?? 0, satisfacao: menuSatisfacaoDe(b.data.recursos?.satisfacao), fechamentoNegociado: b.data.recursos?.fechamentoNegociado === true, equipe: b.data.recursos?.equipe === true, lembretes: b.data.recursos?.lembretes === true, visitas: b.data.recursos?.visitas ?? null });
                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
                 return true;
             }
@@ -328,6 +328,7 @@ function iconeDaRota(href: string): AdminIconName {
     if (href.includes('fechamentos/negociados')) return 'contract';
     if (href === '/admin/equipes') return 'team';
     if (href === '/admin/lembretes') return 'reminders';
+    if (href === '/admin/visitas') return 'location';
     if (href.includes('pacotes')) return 'packages';
     if (href.includes('catalogo')) return 'buffet';
     if (href.includes('clientes') || href.includes('acessos')) return 'users';

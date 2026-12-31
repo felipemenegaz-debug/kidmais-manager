@@ -65,6 +65,8 @@ test("sem a 189: as visitas respondem 503 e a perda do funil segue como antes", 
   const e = await porTransacao(a)(() => empresa(a, "Sem visita VI")), dona = await pessoa(e);
   await recusa(publico(tx => v.horariosParaFamilia(tx, e, { unidadeId: null, tipo: "VISITA" })), "VISITAS_INDISPONIVEIS");
   await recusa(painel(e, tx => v.listarVisitas(tx, e, true)), "VISITAS_INDISPONIVEIS");
+  const menu = carregarComBanco("lib/visitas/painel.ts", a, () => sessao, {}, cache) as unknown as typeof import("./painel.ts");
+  assert.equal(await publico(tx => menu.precisamNoMenu(tx, e)), null, "sem a 189, o menu fica como antes");
   const k = (await a.query("INSERT INTO marketing_contatos(empresa_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente) VALUES($1,'TELEFONE','Contato VI',$2,$3,'SEM_CLIENTE') RETURNING id::text", [e, fone(), randomUUID()])).rows[0].id;
   await painel(e, tx => funil.executarOportunidade(tx, e, dona.usuario, { acao: "perder", alvo: { tipo: "CONTATO", id: k }, esperada: null, perda: { motivo: "Preço" } } as never, true, dona.membership));
   assert.equal((await a.query("SELECT status FROM marketing_contatos WHERE id=$1", [k])).rows[0].status, "DESCARTADO");
@@ -468,4 +470,57 @@ test("rotas do painel: chave desligada é 404; quem só vê o funil não aprova 
     const ok = await rota.POST(pedido(url, aprovar)); assert.equal(ok.status, 200, await ok.text());
     assert.equal((await rotaH.GET(pedido(`${url}/horarios`))).status, 200);
   } finally { if (antes === undefined) delete process.env.VISITAS_ENABLED; else process.env.VISITAS_ENABLED = antes; }
+});
+
+test("painel: o que a tela oferece é o que o comando aceita, com o número do menu igual ao da lista", { timeout: 180_000 }, async t => {
+  const p = pular(); if (p) { t.skip(p); return; }
+  const { e, dona } = await montar(), equipe = await pessoa(e, "ADMINISTRATIVO", "MARKETING_CAMPANHAS_EDITAR"), menu = carregarComBanco("lib/visitas/painel.ts", a, () => sessao, {}, cache) as unknown as typeof import("./painel.ts");
+  const numero = () => publico(tx => menu.precisamNoMenu(tx, e)), todos = async (gestao = true) => painel(e, tx => v.listarVisitas(tx, e, true, gestao));
+  assert.equal(await numero(), 0);
+  const { visitaId: id } = await publico(tx => v.pedirVisita(tx, e, familia()));
+  const comandar = (c: Record<string, unknown>, g = dona.g) => painel(e, tx => v.comandarVisita(tx, g, c)), rev = async () => (await linha(id)).revisao as number;
+  const quem = { recebidaPor: dona.usuario, acaoEsperada: null as string | null };
+  // Cada comando é tentado e desfeito: aceito se e só se a tela o oferece.
+  const conferir = async (quando: string) => {
+    const item = (await todos()).itens.find(i => i.id === id)!, pode = item.pode!, d = await painel(e, tx => v.detalharVisita(tx, e, id)), livre = d.livres[0], funil = { recebidaPor: dona.usuario, acaoEsperada: d.acaoAberta?.id ?? null }, base = { id, revisao: item.revisao };
+    assert.equal(d.revisao, item.revisao); assert.equal(await numero(), item.precisa ? 1 : 0, quando); assert.equal(pode.sugerir, d.livres.length > 0, quando);
+    if (item.situacao === "CONFIRMADA" && pode.sugerir) assert.ok(!d.livres.some(h => h.data === item.data && h.inicio === item.inicio), "o horário de agora não é outro");
+    for (const [oferece, comando] of [[pode.aprovar, { acao: "aprovar", ...base, ...funil }], [pode.recusar, { acao: "recusar", ...base }], [pode.cancelar, { acao: "cancelar", ...base }], [pode.presenca, { acao: "compareceu", ...base }],
+      [pode.presenca, { acao: "faltou", ...base, depois: "OUTRO_HORARIO" }], [pode.resultado, { acao: "fechou", ...base }], [pode.avisar, { acao: "avisada", ...base }], [pode.manterAcao, { acao: "funil-manter", ...base }],
+      [pode.trocarAcao, { acao: "funil-trocar", ...base, ...funil }], [pode.sugerir, { acao: "sugerir", ...base, data: livre?.data ?? mais(5), inicio: livre?.inicio ?? "09:00", combinado: true, ...funil }]] as const) {
+      const desfaz = new Error("desfaz");
+      const r = await painel(e, async tx => { await v.comandarVisita(tx, dona.g, comando); throw desfaz; }).catch((erro: { code?: string; message: string }) => erro);
+      assert.equal(r === desfaz, oferece, `${quando}: ${comando.acao} ${(r as Error).message}`);
+    }
+  };
+  await conferir("pedida");
+  await comandar({ acao: "aprovar", id, revisao: await rev(), ...quem }); await conferir("confirmada, sem avisar");
+  await comandar({ acao: "avisada", id, revisao: await rev() }); await conferir("confirmada");
+  const aberta = (await abertas(e))[0].id, outro = (await painel(e, tx => v.detalharVisita(tx, e, id))).livres[0];
+  await comandar({ acao: "sugerir", id, revisao: await rev(), data: outro.data, inicio: outro.inicio, combinado: false, recebidaPor: dona.usuario, acaoEsperada: aberta });
+  const oferecida = (await todos()).itens[0]; assert.equal(oferecida.situacao, "OUTRO_HORARIO"); assert.equal(oferecida.seguraOAtual, true); assert.deepEqual([oferecida.novoHorario?.data, oferecida.novoHorario?.inicio], [outro.data, outro.inicio]);
+  await conferir("outro horário oferecido");
+  // "A família aceitou": o horário oferecido, já combinado.
+  await comandar({ acao: "sugerir", id, revisao: await rev(), data: outro.data, inicio: outro.inicio, combinado: true, recebidaPor: dona.usuario, acaoEsperada: aberta });
+  const aceita = await linha(id); assert.deepEqual([aceita.situacao, aceita.dia, aceita.hora], ["CONFIRMADA", outro.data, outro.inicio]);
+  await passar(id); await conferir("já aconteceu");
+  await comandar({ acao: "compareceu", id, revisao: await rev() }, equipe.g); await conferir("compareceu");
+  await comandar({ acao: "fechou", id, revisao: await rev() }, equipe.g); await conferir("respondida"); assert.equal(await numero(), 0);
+});
+
+test("painel: perda de negociação só para a Gestão; telefone conferido devolve o cartão desta empresa", { timeout: 180_000 }, async t => {
+  const p = pular(); if (p) { t.skip(p); return; }
+  const { e, dona } = await montar(), outra = await montar(), telefone = fone();
+  const conferir = (de: string, corpo: unknown = { acao: "conferir-telefone", telefone }) => painel(de, tx => v.conferirTelefone(tx, de, corpo));
+  assert.deepEqual(await conferir(e), { cartao: null });
+  const { visitaId } = await publico(tx => v.pedirVisita(tx, e, familia({ telefone })));
+  assert.deepEqual(await conferir(e), { cartao: { nome: "Família Sintética", acaoAberta: null } }); assert.deepEqual(await conferir(outra.e), { cartao: null }, "o telefone de uma empresa não aparece na outra");
+  await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "aprovar", id: visitaId, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null }));
+  assert.equal((await conferir(e)).cartao?.acaoAberta?.id, (await abertas(e))[0].id);
+  await assert.rejects(conferir(e, { acao: "conferir-telefone", telefone: "12" })); await assert.rejects(conferir(e, { acao: "conferir-telefone", telefone, empresaId: outra.e }));
+  const f = await painel(e, async tx => { await tx.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('kidmais:agenda-config:' || $1::text, 0))", [e]);
+    return String(await fechamento(a, e, await comercial(a, e), await cliente(a, e, "Cliente da negociação VI", fone()), { data: mais(40), status: "RASCUNHO" })); });
+  const m = await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "marcar", chave: randomUUID(), unidadeId: null, tipo: "VISITA", data: mais(6), inicio: "09:00", pessoas: 2, recebidaPor: dona.usuario, acaoEsperada: null, quem: { alvo: { tipo: "FECHAMENTO", id: f } } }));
+  for (const [gestao, esperado] of [[false, "GESTAO"], [true, "SIM"]] as const) assert.equal((await painel(e, tx => v.listarVisitas(tx, e, true, gestao))).itens.find(i => i.id === m.id)!.pode!.perder, esperado);
+  assert.equal((await painel(e, tx => v.listarVisitas(tx, e, false))).itens.find(i => i.id === m.id)!.pode, undefined, "quem só vê não recebe permissão");
 });

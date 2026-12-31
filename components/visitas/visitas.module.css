@@ -1,0 +1,99 @@
+/* Visitas ao buffet (fatia 2): desenho aprovado por Felipe em 29/12/2026 (prévia visita-previa-20261229). */
+.pagina{max-width:1200px;margin:0 auto;padding:28px 32px 60px;font:14px/1.5 var(--admin-font);color:#F5F7FC}
+.pagina h1{margin:0 0 6px;font-size:28px;font-weight:600;letter-spacing:-.6px;line-height:1.2}
+.pagina h1:focus{outline:none}
+.pagina p{margin:0}
+.topo{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-start;margin-bottom:18px}
+.intro{color:#B8C2D8;max-width:70ch}
+.pagina button,.pagina a,.dialogo button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid rgba(184,194,216,.42);background:linear-gradient(#1B2238,#151B2E);color:#F5F7FC;font:600 14px/1.2 var(--admin-font);text-decoration:none;cursor:pointer}
+.pagina .principal,.dialogo .principal{border-color:transparent;background:linear-gradient(135deg,#2563EB,#7C3AED)}
+.pagina .leve,.dialogo .leve{background:transparent;font-weight:500}
+.pagina .texto{min-height:44px;padding:0 6px;border:0;background:none;color:#5DE3B0;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.pagina button:focus-visible,.pagina a:focus-visible,.dialogo button:focus-visible,.pagina input:focus-visible,.pagina select:focus-visible,.dialogo input:focus-visible,.dialogo select:focus-visible,.dialogo textarea:focus-visible{outline:2px solid #5DE3B0;outline-offset:3px}
+.pagina button:disabled,.dialogo button:disabled{opacity:.5;cursor:not-allowed}
+.card{margin:0 0 18px;padding:22px;border:1px solid transparent;border-radius:12px;min-width:0;background:linear-gradient(115deg,#1c2237,#151B2E 28%,#0d1222) padding-box,linear-gradient(120deg,rgba(124,58,237,.65),rgba(93,227,176,.5),rgba(124,58,237,.65)) border-box}
+.pagina h2,.dialogo h2{margin:0 0 4px;font-size:18px;font-weight:700;color:#C9B6FF}
+.ajuda{color:#B8C2D8;font-size:13px}
+.pagina .aviso,.dialogo .aviso{margin:14px 0 0;padding:10px 12px;border-left:3px solid #FF7A3D;border-radius:0 8px 8px 0;background:rgba(255,122,61,.07);font-size:13px}
+.pagina .faixaAviso{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;margin:0 0 18px}
+.pagina .bom{margin:0 0 18px;padding:12px 14px;border-left:3px solid #5DE3B0;border-radius:0 8px 8px 0;background:rgba(93,227,176,.07)}
+.pagina .vazio{padding:20px 0;color:#B8C2D8}
+.abas{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 18px;border-bottom:1px solid #34304d}
+.pagina .abas button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:#B8C2D8;font-weight:400}
+.pagina .abas button[aria-pressed=true]{border-bottom-color:#C9B6FF;border-radius:8px 8px 0 0;background:#211c38;color:#F5F7FC;font-weight:600}
+.abas b{margin-left:6px;color:#C9B6FF;font-weight:600}
+
+.lista{margin:0;padding:0;list-style:none}
+.visita{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 18px;align-items:center;padding:16px 0}
+.visita+.visita{border-top:1px solid rgba(255,255,255,.08)}
+.visita:first-child{padding-top:0}.visita:last-child{padding-bottom:0}
+.quem{min-width:0;overflow-wrap:anywhere}
+.quem h3{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0;font-size:16px;font-weight:600}
+.quem p{margin-top:3px;color:#B8C2D8}
+.quem .marcada{color:#F5F7FC;font-weight:600}
+.selo{display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(201,182,255,.14);color:#C9B6FF;font-size:12px;font-weight:600;line-height:1.5}
+.selo[data-tom=bom]{background:rgba(93,227,176,.14);color:#5DE3B0}
+.selo[data-tom=atencao]{background:rgba(255,122,61,.16);color:#FFB48F}
+.botoes{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;max-width:420px}
+.pagina .visita .aviso{grid-column:1/-1;margin:0}
+.acoes{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:24px;align-items:start}
+.lado{position:sticky;top:18px}
+.lado ul{display:grid;gap:12px;margin:14px 0 0;padding:0;list-style:none}
+.lado b{display:block}
+.lado li span{color:#B8C2D8;font-variant-numeric:tabular-nums}
+.regras{margin:0;padding:0;border:0;min-width:0}
+.campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:16px}
+.cheio{grid-column:1/-1}
+.pagina label,.dialogo label{display:flex;flex-direction:column;gap:6px;min-width:0;color:#B8C2D8;font-size:13px}
+.pagina .linha,.dialogo .linha{flex-direction:row;align-items:center;gap:10px;min-height:44px;color:#F5F7FC;font-size:14px;cursor:pointer}
+.pagina input,.pagina select,.dialogo input,.dialogo select,.dialogo textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(184,194,216,.3);border-radius:8px;background:#0d1222;color:#F5F7FC;font:14px/1.4 var(--admin-font);color-scheme:dark}
+.pagina input:disabled,.pagina select:disabled{opacity:.7}
+.pagina input[type=checkbox],.dialogo input[type=checkbox],.dialogo input[type=radio]{flex:none;width:20px;height:20px;min-height:0;margin:0;padding:0;accent-color:#7C3AED}
+.dia{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;align-items:start;padding:10px 0;border-top:1px solid rgba(255,255,255,.06)}
+.ajuda+.dia{margin-top:12px}
+.periodos{display:grid;gap:8px}
+.periodo{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pagina .periodo input{width:116px}
+.pagina .periodo input[type=date]{width:180px}
+.pagina .sem{padding-top:11px;color:#B8C2D8}
+
+.dialogo{margin:auto;width:min(560px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:22px;border:1px solid rgba(124,58,237,.65);border-radius:14px;background:#151B2E;color:#F5F7FC;font:14px/1.5 var(--admin-font)}
+.dialogo::backdrop{background:rgba(3,5,12,.72)}
+.dialogo p{margin:0;overflow-wrap:anywhere}
+.dialogo fieldset{margin:0;padding:0;border:0;min-width:0}
+.respostas+fieldset{margin-top:16px!important}
+.dialogo legend{padding:0;color:#B8C2D8;font-size:13px}
+.dialogo .falha{margin-top:14px;padding:10px 12px;border-left:3px solid #FF7A3D;border-radius:0 8px 8px 0;background:rgba(255,122,61,.12)}
+.dialogo .mensagem{min-height:120px;resize:vertical}
+.horarios{grid-column:1/-1}
+.rolagem{display:grid;gap:12px;max-height:260px;margin-top:6px;padding:12px;overflow:auto;border:1px solid rgba(184,194,216,.2);border-radius:10px;background:#0d1222}
+.diaLivre>span{display:block;margin-bottom:6px;font-size:13px;font-weight:600}
+.diaLivre>div{display:flex;flex-wrap:wrap;gap:8px}
+.dialogo .hora{position:relative;cursor:pointer}
+.dialogo .hora input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.hora span{display:grid;place-items:center;min-width:64px;min-height:44px;padding:0 12px;border:1px solid rgba(184,194,216,.42);border-radius:10px;color:#F5F7FC;font-weight:600;font-variant-numeric:tabular-nums}
+.hora input:checked+span{border-color:#C9B6FF;background:#7C3AED}
+.hora input:focus-visible+span{outline:2px solid #5DE3B0;outline-offset:2px}
+.respostas{display:grid;gap:10px;margin-top:16px!important}
+.dialogo .resposta{flex-direction:row;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(255,255,255,.03);color:#F5F7FC;font-size:14px;cursor:pointer}
+.dialogo .resposta:has(input:checked){border-color:#7C3AED;background:rgba(124,58,237,.2)}
+.resposta span{display:grid;gap:2px}
+.resposta small{color:#B8C2D8;font-size:13px}
+
+/* No funil e na Agenda */
+.noCartao{display:block;margin-top:4px;font-size:12px}
+.noCartao .selo{margin-left:6px}
+
+@media(max-width:1100px){.visita{grid-template-columns:minmax(0,1fr)}.botoes{justify-content:flex-start;max-width:none}}
+@media(max-width:950px){.layout{grid-template-columns:minmax(0,1fr)}.lado{position:static}}
+@media(max-width:800px){
+  .pagina{padding:20px 16px 40px}
+  .card{padding:16px}
+  .pagina input,.pagina select,.dialogo input,.dialogo select,.dialogo textarea{font-size:16px}
+  .dia{grid-template-columns:minmax(0,1fr)}
+  .pagina .sem{padding:0}
+  .pagina .periodo input{flex:1 1 104px;width:auto}
+  .acoes button,.acoes a,.botoes button{flex:1 1 auto}
+}

@@ -64,5 +64,7 @@ export const comandoVisitaSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('funil-manter'), id, revisao }).strict(),
   z.object({ acao: z.literal('link'), id }).strict(),
 ]);
+/** "Marcar visita" por telefone: o número vai no corpo, nunca no endereço. */
+export const conferirTelefoneSchema = z.object({ acao: z.literal('conferir-telefone'), telefone }).strict();
 export type ComandoVisita = z.infer<typeof comandoVisitaSchema>;
 export const MOTIVO_FALTOU: (typeof MOTIVOS_PERDA)[number] = 'Parou de responder';
