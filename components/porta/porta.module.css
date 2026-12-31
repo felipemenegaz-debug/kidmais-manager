@@ -69,6 +69,7 @@
 .familia > span:first-child { min-width:0; }
 .familia strong { display:block; font-size:17px; font-weight:600; overflow-wrap:anywhere; }
 .familia small { color:var(--km-text-2); font-size:14px; }
+.familia .repetida { display:block; color:#FFA477; }
 .vazio { padding:20px 16px; border:1px solid rgba(255,255,255,.07); border-radius:12px; background:var(--km-card); overflow-wrap:anywhere; }
 .vazio button { margin-top:12px; }
 .atalhos { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding-top:14px; font-size:14px; }

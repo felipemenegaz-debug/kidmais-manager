@@ -75,10 +75,10 @@ export function Lista({ dados, visao, busca, filtro, aberta, aoAbrir }: { dados:
   return <ul className={ui.familias}>
     {mostraCasa && <li><button type="button" id="linha-casa" className={ui.familia} aria-expanded={aberta?.tipo === 'CASA'} onClick={() => aoAbrir({ tipo: 'CASA' })}><span><strong>Aniversariante, pais e irmãos</strong><small>{contaDaCasa(dados.regra.regra)}</small></span>{casa > 0 && <span className={ui.selo}>{contado(casa, 'chegou', 'chegaram')}</span>}</button></li>}
     {familias.map(i => {
-      const veio = visao.chegaram.get(i.chave)?.total ?? 0, previsto = i.adultos + i.criancas;
+      const veio = visao.chegaram.get(i.chave)?.total ?? 0, previsto = i.adultos + i.criancas, repetida = visao.repetidas.has(i.chave);
       return <li key={i.chave}><button type="button" id={`linha-${i.chave}`} className={ui.familia} aria-expanded={aberta?.tipo === 'FAMILIA' && aberta.chave === i.chave} onClick={() => aoAbrir({ tipo: 'FAMILIA', chave: i.chave })}>
-        <span><strong>{i.nome}</strong><small>{i.situacao === 'NAO_VAI' ? 'Respondeu que não vem' : `${i.situacao === 'SEM_RESPOSTA' ? 'Não respondeu. Previsto: ' : ''}${gente(i.adultos, i.criancas)}`}</small></span>
-        {veio > 0 && <span className={veio >= previsto ? ui.selo : `${ui.selo} ${ui.atencao}`}>{veio >= previsto ? contado(veio, 'chegou', 'chegaram') : `${veio} de ${previsto}`}</span>}</button></li>;
+        <span><strong>{i.nome}</strong><small>{i.situacao === 'NAO_VAI' ? 'Respondeu que não vem' : `${i.situacao === 'SEM_RESPOSTA' ? 'Não respondeu. Previsto: ' : ''}${gente(i.adultos, i.criancas)}`}</small>{repetida && <small className={ui.repetida}>Marcada em dois aparelhos. Confira.</small>}</span>
+        {veio > 0 && <span className={veio >= previsto && !repetida ? ui.selo : `${ui.selo} ${ui.atencao}`}>{veio >= previsto ? contado(veio, 'chegou', 'chegaram') : `${veio} de ${previsto}`}</span>}</button></li>;
     })}
   </ul>;
 }
@@ -191,7 +191,7 @@ export function Porta({ festaId, motor }: { festaId: string; motor: Motor }) {
       aoCorrigir={i => { const c = i.comando; if (c.acao !== 'marcar' || c.tipo === 'CASA') return; const chave = chaveDaChegada(c); abrir(chave ? { tipo: 'FAMILIA', chave, corrigir: i.id } : { tipo: 'SEM_CONVITE', nome: '', corrigir: i.id }); }} />
     <div className={ui.corpo}><div className={ui.coluna}>
       <label className={ui.busca}>Buscar família<input ref={campo} type="search" autoComplete="off" maxLength={100} placeholder="Digite parte do nome" value={busca} onChange={e => setBusca(e.target.value)} /></label>
-      <div className={ui.filtros} role="group" aria-label="Mostrar">{FILTROS.map(([id, nome]) => <button type="button" key={id} aria-pressed={filtro === id && !busca.trim()} onClick={() => { setFiltro(id); setBusca(''); }}>{nome}</button>)}
+      <div className={ui.filtros} role="group" aria-label="Mostrar">{FILTROS.map(([id, nome]) => <button type="button" key={id} aria-pressed={filtro === id && !busca.trim()} onClick={() => { setFiltro(id); setBusca(''); }}>{nome}{id === 'JA' && visao.repetidas.size > 0 && <> <span className={`${ui.selo} ${ui.atencao}`}>{visao.repetidas.size} a conferir</span></>}</button>)}
         <button type="button" id="sem-convite" className={ui.largo} onClick={semConvite}>Chegou sem convite</button></div>
       {!dados.temConvite && <p className={ui.ajuda}>Esta festa não tem convite no sistema. Use “Chegou sem convite” para contar quem entra.</p>}
       <Lista dados={dados} visao={visao} busca={busca} filtro={filtro} aberta={painel} aoAbrir={abrir} />

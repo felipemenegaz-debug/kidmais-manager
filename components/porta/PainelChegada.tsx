@@ -81,7 +81,7 @@ export default function PainelChegada({ alvo, dados, visao, inicial, impedimento
     <p className={ui.ajuda}>{sub}</p>
     {corrigindo && <p className={ui.aviso}>A idade de quem não paga mudou{regra.criancaGratisMeses === null ? ': agora toda criança paga' : ` para ${idadeEscrita(regra.criancaGratisMeses)}`}. Confira as crianças e marque de novo.</p>}
     {!corrigindo && item && item.situacao !== 'NAO_VAI' && ja > 0 && ja >= item.adultos + item.criancas && <p className={ui.aviso}>Esta família já chegou completa. Marque só se veio mais gente.</p>}
-    {alvo.tipo === 'FAMILIA' && dados.repetidas.includes(alvo.chave) && <p className={ui.aviso}>A chegada foi marcada em dois aparelhos. Se foi repetida, desfaça uma delas.</p>}
+    {alvo.tipo === 'FAMILIA' && visao.repetidas.has(alvo.chave) && <p className={ui.aviso}>A chegada foi marcada em dois aparelhos. Se foi repetida, desfaça uma delas.</p>}
     {impedimento ? <p className={ui.aviso}>{impedimento}</p> : <form onSubmit={e => { e.preventDefault(); if (total && !nomeCurto) aoMarcar(montada); }}>
       <h3>Quem chegou agora</h3>
       {casa && <Passo id="q-aniversariante" rotulo="Aniversariante" valor={q.aniversariantes} maximo={10} aoMudar={v => mudar({ aniversariantes: v })} />}
