@@ -204,6 +204,8 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/limite-silencio.postgres.test.ts": { descartavel: "atual" },
   // 3b (D-LAN-3): teto mensal de mensagens do número atingido ⇒ Wall-e para e a conversa vai em silêncio para a equipe.
   "lib/whatsapp/atendimento/teto-mensal.postgres.test.ts": { descartavel: "atual" },
+  // F2 do Wall-e no Essencial (29/12): medidor do mês, motivo do silêncio e e-mails de 80% e 100% do limite.
+  "lib/whatsapp/atendimento/aviso-limite.postgres.test.ts": { descartavel: "atual" },
   // 11/10: ordem da premissa do staging (061…079 presentes; 060/065/080–082 depois) × ordem do inventário (modelo "082", no
   // banco de rollback): mesmo schema; rollback nas duas ordens; downs da 078/079 com o atendimento presente.
   "lib/whatsapp/atendimento/ordem-staging-real.postgres.test.ts": { descartavel: "079-sem-atendimento", rollback: "082" },
@@ -224,6 +226,8 @@ const ESTADO_POSTGRES = {
   "lib/ia-persistencia/audio-transcrito.postgres.test.ts": { descartavel: "082" },
   "lib/whatsapp/atendimento/migration-144.postgres.test.ts": { descartavel: "131" },
   // 26/11 ecos do app WhatsApp Business (F1): 131 (082+117), 112 (082 sem a 117), 079 (sem a 082: eco não grava); a 135 é aplicada pela suíte no 131.
+  // F3 do Wall-e no Essencial (30/12): silêncio depois da resposta pelo celular e volta na virada do mês; a suíte aplica a 135 e a 144.
+  "lib/whatsapp/atendimento/silencio-celular.postgres.test.ts": { descartavel: "131" },
   "lib/whatsapp/atendimento/ecos.postgres.test.ts": { descartavel: "131", tambem: ["112", "079"] },
   // Modelo 082: o "atual" não tem as tabelas do atendimento nem ia_uso_modelo (055a).
   "lib/whatsapp/atendimento/resultado.postgres.test.ts": { descartavel: "082" },
@@ -520,6 +524,10 @@ const ESTADO_POSTGRES = {
   // 166 (baixa automática do Pix das parcelas, LOCAL 16/12/2026): ciclo da migration a partir da 165 (a antecessora); comportamento na 166.
   "lib/pagamentos/pix/parcela/migration-166.postgres.test.ts": { descartavel: "165" },
   "lib/pagamentos/pix/parcela/baixa-pix.postgres.test.ts": { descartavel: "166" },
+  // Lembretes, fatia 1a (29/12/2026, LOCAL): lista de 30 dias, só leitura, sobre o Pix do Asaas da 166; roda também no modelo mais novo.
+  "lib/lembretes/lista.postgres.test.ts": { descartavel: "185", tambem: ["166"] },
+  // Fatia 1b em production SEM a 188 (31/12): só o código vem; prova que a lista segue igual, sem botões, e que decidir responde 503.
+  "lib/lembretes/pausas.postgres.test.ts": { descartavel: "185" },
   // 176 (prazo de quitação do Pix parcelado, LOCAL 22/12/2026): ciclo da migration sobre a 177 (a antecessora); o comportamento roda na 176 e,
   // na 177 (sem ela), prova que tudo segue com o limite no dia da festa.
   "lib/pagamentos/pix/migration-176.postgres.test.ts": { descartavel: "177" },

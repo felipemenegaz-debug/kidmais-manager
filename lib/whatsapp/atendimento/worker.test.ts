@@ -320,6 +320,7 @@ test('Wall-e A1: nota de voz atrasada após texto já tratado vira só históric
       enviar: async () => { throw new Error('envio proibido'); },
       direitoModelo: async () => true,
       baixarAudio: async () => { chamadas.download++; return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+      direitoAudio: async () => true,
       transcrever: async () => { chamadas.transcricao++; return { ok: false, causa: 'SEM_PRECO' }; },
     });
     assert.equal(resultado, 'PROCESSADA');
@@ -620,7 +621,7 @@ test('modo regras é conferido a cada uso: o worker lê a variável do canal (n�
   // Fatia 10a: a fila e a caixa "Testar o Wall-e" usam a mesma composição; só a caixa liga o modo sem efeito.
   assert.match(raiz,/function portaWallE\(entender: [^,]+, semEfeito = false\) \{\n\s*return criarPortaWallE\(entender, \{ sinais: sinaisJev, direitoModelo: direitoModeloAtendimento, \.\.\.\(semEfeito \? \{ semEfeito: true \} : \{\}\) \}\);/);
   // Fatia 8: a porta do aviso vem da rota do processador (fora da pasta da IA) e só existe com o e-mail configurado.
-  assert.match(raiz,/direitoModelo:direitoModeloAtendimento,avisoEquipe,\n    \.\.\.\(portas\.transcrever \? \{ transcrever: portas\.transcrever, transcricaoDisponivel: portas\.transcricaoDisponivel \} : \{\}\) \}/);
+  assert.match(raiz,/direitoModelo:direitoModeloAtendimento,direitoAudio:direitoAudioModeloAtendimento,avisoEquipe,\n    \.\.\.\(portas\.transcrever \? \{ transcrever: portas\.transcrever, transcricaoDisponivel: portas\.transcricaoDisponivel \} : \{\}\) \}/);
   // Wall-e A1: a porta da transcrição só existe no modo modelo (no modo regras nem é montada).
   assert.match(raiz,/\.\.\.\(comModelo \? \{ transcrever: transcreverAudioAtendimento, transcricaoDisponivel: \(\) => transcricaoDisponivelNoAmbiente\(env\) \} : \{\}\)/);
   const rotaProcessar=readFileSync('app/api/integracoes/gupshup/atendimento/processar/route.ts','utf8');
@@ -842,6 +843,7 @@ test('Wall-e A1: transcrição indisponível não baixa o áudio (causa TRANSCRI
         interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
         ...(disponivel === undefined ? {} : { transcricaoDisponivel: () => disponivel }),
         baixarAudio: async (_e: string, id: string) => { baixados.push(id); return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+        direitoAudio: async () => true,
         transcrever: async (e: string) => { transcritos.push(e); return { ok: false, causa: 'SEM_PRECO' }; },
       } as never);
     } finally { console.warn = aviso; }
@@ -880,6 +882,7 @@ test('Wall-e A1: entrada que deixou de estar PROCESSANDO durante a transcrição
         interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
         transcricaoDisponivel: () => false,
         baixarAudio: async () => { throw Error('download proibido'); },
+        direitoAudio: async () => true,
         transcrever: async () => { throw Error('transcrição proibida'); },
       } as never);
     } finally { console.warn = aviso; }
@@ -913,12 +916,37 @@ test('Wall-e A1: download e transcrição usam a empresa da entrada (não a pilo
       interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); },
       direitoModelo: async (e: string) => { direitos.push(e); return true; },
       baixarAudio: async (e: string, id: string) => { baixados.push(`${e}:${id}`); return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+      direitoAudio: async () => true,
       transcrever: async (e: string) => { transcritos.push(e); return { ok: false, causa: 'SEM_PRECO' }; },
     } as never);
   } finally { console.warn = aviso; }
   assert.deepEqual(direitos, [OUTRA, OUTRA]);
   assert.deepEqual(baixados, [`${OUTRA}:midia-9`]);
   assert.deepEqual(transcritos, [OUTRA]);
+});
+
+test('D-WE-2: plano com o atendimento e sem o áudio entrega a nota à equipe sem baixar nem transcrever', async () => {
+  for (const direitoAudio of [async () => false, undefined]) {
+    const entrada: Mensagem = { ...mensagem, direcao: 'ENTRADA', origem_id: null, texto: null, entrada_midia_tipo: 'AUDIO', entrada_midia_id: 'midia-1' };
+    const comandos: string[] = [], chamadas = { baixar: 0, transcrever: 0 };
+    const worker = carregar(async (sql) => {
+      comandos.push(sql);
+      if (sql.includes('SELECT id FROM empresas')) return { rows: [{ id: 'e' }] };
+      if (sql.includes('SELECT m.*')) return { rows: [entrada] };
+      if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return { rows: [conversa] };
+      if (sql.startsWith('SELECT estado,texto IS NULL AS vazia')) return { rows: [{ estado: 'PROCESSANDO', vazia: true }] };
+      return { rows: [] };
+    });
+    const resultado = await worker.processarAtendimento({
+      interpretar: null, enviar: async () => { throw new Error('envio proibido'); }, direitoModelo: async () => true, direitoAudio,
+      baixarAudio: async () => { chamadas.baixar++; return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+      transcrever: async () => { chamadas.transcrever++; return { ok: true, texto: 'não deveria existir' }; },
+    });
+    assert.equal(resultado, 'ENCAMINHADA');
+    assert.deepEqual(chamadas, { baixar: 0, transcrever: 0 }, 'nada baixado nem transcrito');
+    assert.ok(comandos.some((sql) => sql.includes("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'")));
+    assert.ok(!comandos.some((sql) => sql.includes("texto_origem='TRANSCRICAO_AUDIO'")));
+  }
 });
 
 test('Wall-e A1: revogação durante o download ou a transcrição entrega à equipe sem gravar texto', async () => {
@@ -946,6 +974,7 @@ test('Wall-e A1: revogação durante o download ou a transcrição entrega à eq
         if (etapa === 'download') direito = false;
         return { bytes: new Uint8Array([1]), mime: 'audio/ogg' };
       },
+      direitoAudio: async () => true,
       transcrever: async () => {
         chamadas++;
         direito = false;
@@ -982,6 +1011,7 @@ test('Wall-e A1 r3: sem direito (definitivo) no MULTI encaminha a nota pendente;
     const resultado = await worker.processarAtendimento({
       interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
       baixarAudio: async (_e: string, id: string) => { baixados.push(id); return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+      direitoAudio: async () => true,
       transcrever: async () => { throw Error('transcrição proibida'); },
     } as never);
     const tem = (trecho: string) => registro.some((r) => r.sql.includes(trecho));
@@ -1055,6 +1085,7 @@ test('Wall-e A1 r3: contato não permitido ou entrada fora de PROCESSANDO antes 
       await worker.processarAtendimento({
         interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
         baixarAudio: async (_e: string, id: string) => { baixados.push(id); return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+        direitoAudio: async () => true,
         transcrever: async () => ({ ok: false, causa: 'SEM_PRECO' }),
       } as never);
     } finally { console.warn = aviso; }
@@ -1092,6 +1123,7 @@ test('Wall-e A1 r3: empresa suspensa durante o download ou a transcrição encam
       resultado = await worker.processarAtendimento({
         interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
         baixarAudio: async () => { if (etapa === 'download') suspensa = true; return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+        direitoAudio: async () => true,
         transcrever: async () => { suspensa = true; return { ok: true, texto: 'texto depois da suspensão' }; },
       } as never);
     } finally { console.warn = aviso; }
@@ -1123,6 +1155,7 @@ test('Wall-e A1 r3: versão nova da conversa (entrada nova) durante a transcriç
       resultado = await worker.processarAtendimento({
         interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
         baixarAudio: async () => ({ bytes: new Uint8Array([1]), mime: 'audio/ogg' }),
+        direitoAudio: async () => true,
         transcrever: async () => { if (versaoNova) atual = { ...conversa, versao: Number(conversa.versao) + 1 }; return { ok: true, texto: 'quero orçamento' }; },
       } as never);
     } finally { console.warn = aviso; }

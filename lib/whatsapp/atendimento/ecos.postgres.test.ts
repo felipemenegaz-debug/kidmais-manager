@@ -24,7 +24,7 @@ import type { PortaWallE } from "./worker.ts";
  * Modelos: "131" (082 + 117), "112" (082 sem a 117) e "063" (sem a 082).
  *
  *  E1 eco com conversa: saída ENTREGUE sem autor e sem provedor_id, fonte APP_WHATSAPP, versão atual; conversa idêntica
- *     (estado, versão, datas); a tela mostra origem APP_WHATSAPP; reentrega e corrida não duplicam;
+ *     (estado, datas; só a versão sobe, F3 do Essencial); a tela mostra origem APP_WHATSAPP; reentrega e corrida não duplicam;
  *  E2 sem conversa: só o hash eco: (nenhuma conversa criada); a conversa criada depois não recebe o retry;
  *  E3 conversa ENCERRADA por PARAR: o eco entra no histórico e o estado não muda; conteúdo sem texto aceito;
  *  E4 chave desligada: nada gravado;
@@ -107,7 +107,7 @@ test("ecos do app WhatsApp Business: histórico sem mudar estado, corte, janela,
     const eco = (h: Emp, contato: string, wamid: string, timestamp = seg(Date.now() - 5000), texto: string | null = "Resposta sintética pelo app", env = LIGADA) =>
       h.servico.receberEco({ id: wamid, contato, texto, timestamp }, { empresa: h.e, numero: { phoneNumberId: h.numero, wabaId: h.waba }, env });
     const conversa = async (emp: string, contato: string) => (await q("SELECT * FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND ambiente = 'staging' AND contato = $2", [emp, contato])).rows[0];
-    const retratoConversa = async (conv: string) => (await q("SELECT c::text AS t FROM whatsapp_atendimento_conversas c WHERE id = $1", [conv])).rows[0]?.t as string | undefined;
+    const retratoConversa = async (conv: string) => (await q("SELECT (to_jsonb(c)-'versao')::text AS t FROM whatsapp_atendimento_conversas c WHERE id = $1", [conv])).rows[0]?.t as string | undefined;
     const nEcos = async (emp: string, wamid?: string) => Number((await q(`SELECT count(*)::int AS n FROM whatsapp_atendimento_mensagens WHERE empresa_id = $1 ${tem082 ? "AND fonte->>'tipo' = 'APP_WHATSAPP'" : "AND false"}${wamid ? " AND fonte->>'id' = $2" : ""}`, wamid ? [emp, wamid] : [emp])).rows[0].n);
     const nHash = async (emp: string, hash: string) => Number((await q("SELECT count(*)::int AS n FROM whatsapp_atendimento_eventos_excluidos WHERE empresa_id = $1 AND ambiente = 'staging' AND provedor = 'GUPSHUP' AND evento_sha256 = $2", [emp, hash])).rows[0].n);
     const nMensagens = async (emp: string) => Number((await q("SELECT count(*)::int AS n FROM whatsapp_atendimento_mensagens WHERE empresa_id = $1", [emp])).rows[0].n);
@@ -163,6 +163,10 @@ test("ecos do app WhatsApp Business: histórico sem mudar estado, corte, janela,
     await receber(L, nL, "Olá");
     assert.equal(await eco(L, nL, cod("wamid.L1")), "MENSAGEM");
     assert.equal(await eco(L, nL, cod("wamid.L2")), "MENSAGEM");
+    // F3 do Essencial: o eco cala o Wall-e nesta conversa; devolvida, ele responde a próxima mensagem e os ecos não contam.
+    const cvL = await conversa(L.e, nL);
+    await L.servico.controlarAtendimento(L.gestao as never, { acao: "retomar", conversaId: cvL.id, versao: Number(cvL.versao) });
+    await receber(L, nL, "Olá de novo", Date.now());
     await L.worker.processarLote(deps, { maxTarefas: 20 });
     assert.deepEqual(envios.filter((x) => x.contato === nL).map((x) => (x.conteudo.tipo === "TEXTO" ? x.conteudo.texto : x.conteudo.tipo)), ["Resposta sintética do Wall-e"], "E12: dois ecos não esgotam o limite de 1 resposta");
     assert.notDeepEqual((await conversa(L.e, nL)).passagem?.motivos, ["LIMITE_DIARIO"], "E12: sem silêncio por limite");
@@ -206,9 +210,10 @@ test("ecos do app WhatsApp Business: histórico sem mudar estado, corte, janela,
     assert.equal(linha1[0].direcao, "SAIDA"); assert.equal(linha1[0].estado, "ENTREGUE");
     assert.equal(linha1[0].provedor_id, null, "E1: sem provedor_id (status nunca casa)"); assert.equal(linha1[0].externa_id, null); assert.equal(linha1[0].autor_usuario_id, null);
     assert.deepEqual(linha1[0].fonte, { tipo: "APP_WHATSAPP", id: w1 });
-    assert.equal(String(linha1[0].versao_conversa), String(cv1.versao), "E1: versão atual, sem incremento");
+    assert.equal(String(linha1[0].versao_conversa), String(cv1.versao), "E1: gravado na versão que o eco encontrou");
     assert.equal(new Date(linha1[0].criada_em).getTime(), t1, "E1: hora do eco");
-    assert.equal(await retratoConversa(cv1.id), antes1, "E1: conversa idêntica (estado, versão, datas, contexto)");
+    assert.equal(await retratoConversa(cv1.id), antes1, "E1: conversa idêntica (estado, datas, contexto)");
+    assert.equal(Number((await conversa(A.e, n1)).versao), Number(cv1.versao) + 1, "E1: só a versão sobe (F3 do Essencial: a resposta automática em preparo deixa de valer)");
     const tela1 = await A.servico.listarAtendimento(A.gestao as never, cv1.id);
     assert.deepEqual(tela1.mensagens.filter((m) => m.origem === "APP_WHATSAPP").map((m) => m.texto), ["Resposta sintética pelo app"], "E1: a tela vê a origem do app");
     assert.ok(tela1.mensagens.filter((m) => m.direcao === "ENTRADA").every((m) => m.origem == null), "E1: entradas sem origem");

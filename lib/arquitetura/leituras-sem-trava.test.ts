@@ -37,6 +37,7 @@ const ROTAS: Readonly<Record<string, { metodos: readonly string[]; usa: readonly
   "app/api/admin/atendimento/route.ts": { metodos: ["GET"], usa: ["acessoAtendimentoLeitura", "withTenantLeitura"] },
   "app/api/admin/configuracoes/agenda/route.ts": { metodos: ["GET"], usa: ["withTenantLeitura"] },
   "app/api/admin/configuracoes/perfil-empresa/logo/route.ts": { metodos: ["GET"], usa: ["withTenantLeitura"] },
+  "app/api/admin/lembretes/route.ts": { metodos: ["GET"], usa: ["withTenantLeitura"] },
   "app/api/admin/marketing/followup/route.ts": { metodos: ["GET"], usa: ["rotaMarketingLeitura"] },
   "app/api/admin/marketing/resumo/route.ts": { metodos: ["GET"], usa: ["rotaMarketingLeitura"] },
   "app/api/admin/marketing/visitas/route.ts": { metodos: ["GET", "HEAD"], usa: ["rotaMarketingLeitura"] },

@@ -131,3 +131,24 @@
 .respostaTeste{display:grid;gap:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--km-border);background:var(--km-card);overflow-wrap:anywhere}.textoTeste{white-space:pre-wrap;color:var(--km-text)}
 .abrirWhatsapp{display:inline-flex;align-items:center;min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid var(--km-teal);color:var(--km-text);text-decoration:none;font-weight:600}.abrirWhatsapp:hover{filter:brightness(1.12);box-shadow:0 0 14px color-mix(in srgb,var(--km-teal) 25%,transparent)}
 @media(max-width:760px){.pagina .cabecalhoConversa .acoes .abrirWhatsapp{min-height:40px;padding:6px 10px;font-size:14px}}
+
+/* F2 do Wall-e no Essencial (29/12/2026): medidor do mês, faixa de aviso e motivo do silêncio. Violeta = Wall-e, teal =
+   equipe, laranja só alerta. Os números estão sempre em texto; a barra é apoio. */
+.medidorUso{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;align-items:center;margin:12px 0;padding:12px 16px;border-radius:12px;border:1px solid var(--km-border);background:var(--km-card-2)}
+.medidorUso p{margin:0!important}.medidorUso strong{color:var(--km-text)}.medidorUso .barraUso{grid-column:1/-1}
+.barraUso{display:flex;gap:2px;height:10px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--km-text-2) 22%,transparent)}.barraUso i{display:block;height:100%;min-width:2px}
+.barraUso i[data-parte=walle],.legendaUso li[data-parte=walle]::before{background:var(--km-violet)}.barraUso i[data-parte=equipe],.legendaUso li[data-parte=equipe]::before{background:var(--km-teal)}.barraUso i[data-parte=apagadas],.legendaUso li[data-parte=apagadas]::before{background:var(--km-text-2)}
+.faixaUso{margin:12px 0;padding:12px 16px;border-radius:0 12px 12px 0;border-left:3px solid var(--km-orange);background:var(--km-card-2)}.faixaUso[data-estado=VOLTOU]{border-left-color:var(--km-teal)}.faixaUso strong{color:var(--km-text)}.faixaUso p{margin:4px 0 0}.faixaUso .acoes{margin:10px 0 0}
+.faixaUso .acoes a{display:inline-flex;align-items:center;min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid var(--km-text-2);color:var(--km-text);text-decoration:none;font-weight:600}
+.cardConversa .motivoQuieto{font-size:13px;color:var(--km-text-2);white-space:normal;overflow-wrap:anywhere}
+.pagina .porqueQuieto{margin:6px 0;padding:8px 12px;border-radius:10px;border:1px solid color-mix(in srgb,var(--km-lilac) 40%,transparent);background:color-mix(in srgb,var(--km-violet) 12%,var(--km-card-2));font-size:13px;color:var(--km-text)}
+.pagina .porqueQuieto a{color:var(--km-lilac);font-weight:600}
+.pagina .numeroUso{margin:8px 0 12px;font-size:34px;font-weight:700;line-height:1.1;color:var(--km-text);font-variant-numeric:tabular-nums}.numeroUso small{font-size:16px;font-weight:400;color:var(--km-text-2)}
+.legendaUso{display:flex;flex-wrap:wrap;gap:6px 20px;list-style:none;margin:12px 0;padding:0;font-size:14px}.legendaUso li::before{content:"";display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:3px}
+.doisUso{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0;align-items:start}.doisUso .painel{margin:0}
+.linhasUso{list-style:none;margin:12px 0 0;padding:0}.linhasUso li{display:flex;justify-content:space-between;gap:14px;padding:10px 0;font-size:14px}.linhasUso li+li{border-top:1px solid var(--km-border)}.linhasUso li>span+span{text-align:right;color:var(--km-text-2)}
+@media(min-width:761px){.layout[data-medidor]{height:calc(100dvh - 270px);min-height:480px}.layout[data-medidor=AVISO],.layout[data-medidor=ATINGIDO]{height:calc(100dvh - 410px)}.layout[data-medidor=VOLTOU]{height:calc(100dvh - 360px)}}
+@media(max-width:760px){.medidorUso{grid-template-columns:minmax(0,1fr)}.doisUso{grid-template-columns:minmax(0,1fr)}}
+
+/* F3 do Essencial: dias de silêncio depois da resposta pelo celular. */
+.pagina fieldset.diasSilencio{margin:0;padding:4px 12px;display:flex;flex-wrap:wrap;gap:4px 24px}.diasSilencio small{color:var(--km-text-2);font-size:13px}

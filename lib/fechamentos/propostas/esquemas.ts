@@ -44,7 +44,11 @@ const camposDaProposta = {
   configuracaoId: uuidCanonico,
   inicio: z.string().regex(HORA),
   fim: z.string().regex(HORA),
-  ajusteMinutos: z.number().int().min(-720).max(720),
+  /**
+   * Turno fixo: minutos antes/depois do padrão. Horário livre: minutos desde 00:00 (15:00 = 900), por isso o teto é o último
+   * minuto do dia. A agenda confere se o ajuste é o do início escolhido (revalidarHorarioSelecionado).
+   */
+  ajusteMinutos: z.number().int().min(-720).max(1439),
   pacote: z.string().min(1).max(80),
   convidados: z.number().int().min(1).max(LIMITE_CONVIDADOS),
   minimoFaturavel: z.number().int().min(1).max(LIMITE_CONVIDADOS),

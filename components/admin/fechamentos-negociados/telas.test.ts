@@ -7,6 +7,8 @@ import * as preReserva from '../../../lib/pre-reserva/apresentacao-admin.ts';
 import * as formulario from './formulario.ts';
 import * as mensagens from './mensagens.ts';
 import * as posConclusao from './pos-conclusao.ts';
+import { entradaPropostaSchema, prepararSchema, type EntradaProposta } from '../../../lib/fechamentos/propostas/esquemas.ts';
+import { ESCOPO, FIXO, LIVRE, servico as servicoDaAgenda } from '../../../lib/disponibilidade/services/duracao-pacote-livre.test-apoio.ts';
 import { achar, carregarComponente, cssFalso, elementos, moduloReal, talvez, texto, tique, type Elemento } from '../teste-componente.ts';
 
 /**
@@ -649,6 +651,64 @@ test('Editor novo: criação com chave de intenção; resposta perdida e repeti�
   assert.equal('chaveIntencao' in (puts[0].corpo as Record<string, unknown>), false);
   assert.deepEqual((puts[0].corpo as Record<string, unknown>).estadoEsperado, estadoDe('RASCUNHO'), 'r4: o PUT leva o estado do rascunho criado');
 });
+
+/**
+ * 30/12/2026: no horário livre, ajusteMinutos = minutos desde 00:00 (15:00 = 900). Caminho inteiro: horários do serviço real
+ * da agenda → editor real → esquemas reais da prévia e da criação → revalidação real do horário na gravação.
+ */
+for (const { modo, inicio, fim, ajuste } of [
+  { modo: 'LIVRE', inicio: '15:00', fim: '19:00', ajuste: 900 },
+  { modo: 'LIVRE', inicio: '19:30', fim: '23:30', ajuste: 1170 },
+  { modo: 'FIXO', inicio: '15:00', fim: '19:00', ajuste: 0 },
+] as const) {
+  test(`Editor → serviço: horário ${modo} às ${inicio} passa pela prévia, pela criação e pela revalidação`, async (t) => {
+    // A entrada exige UUID; as configurações simuladas usam apelidos.
+    const cfg = modo === 'LIVRE' ? LIVRE : FIXO;
+    const apelido = cfg.id;
+    cfg.id = 'aaaaaaaa-0000-4000-8000-000000000001';
+    t.after(() => { cfg.id = apelido; });
+    const { m, tx } = servicoDaAgenda(modo, 240);
+    const data = '2026-12-20';
+    const aceitas: string[] = [];
+    const revalidar = async (rota: string, e: EntradaProposta) => {
+      await m.revalidarHorarioSelecionado({
+        data: e.data, configuracaoId: e.configuracaoId, inicio: e.inicio, fim: e.fim, ajusteMinutos: e.ajusteMinutos,
+        pacoteCodigo: 'POCKET', incluirCombinados: true, convidados: e.convidados,
+      }, tx, ESCOPO);
+      aceitas.push(rota);
+    };
+    const rotas = async (u: URL, init?: RequestInit) => {
+      if (u.pathname === '/api/admin/disponibilidade') {
+        const dia = await m.consultarDisponibilidadeData(data, tx, undefined, ESCOPO, { duracaoMinutos: 240 });
+        return Response.json({ unidades: [], pacotes: [{ id: 'POCKET', nome: 'Pocket' }], dias: [{ data, periodos: dia.periodos }] });
+      }
+      const corpo = init?.body ? JSON.parse(String(init.body)) as unknown : null;
+      if (u.pathname === `${API}/previa`) { await revalidar('previa', entradaPropostaSchema.parse(corpo)); return previaLivre(); }
+      if (u.pathname === API && init?.method === 'POST') { await revalidar('criacao', prepararSchema.parse(corpo)); return criadaOk(201); }
+      if (u.pathname === `${API}/${ID}`) return ok(detalhe('RASCUNHO'));
+      if (u.pathname === '/api/admin/agenda/saloes-do-dia') return ok({ saloes: [] });
+      return ok({ adicionais: [] });
+    };
+    const { tela, pedidas } = carregarEditor(rotas, { gestao: true });
+    const props = { propostaId: null, inicial: { unidadeId: '', data, pacote: 'POCKET', configuracaoId: '' } };
+    let arvore = await assentar(tela, props);
+    const opcao = opcoes(campo(arvore, 'Horário').elemento).find(([, rotulo]) => String(rotulo).startsWith(`${inicio}–${fim}`));
+    assert.ok(opcao, 'horário oferecido na lista da tela');
+    campo(arvore, 'Horário').onChange({ target: { value: String(opcao[0]) } });
+    campo(arvore, 'Nome de referência').onChange({ target: { value: 'Bia' } });
+    campo(arvore, 'Convidados reais').onChange({ target: { value: '20' } });
+    campo(arvore, 'Valor por convidado').onChange({ target: { value: '150,00' } });
+    campo(arvore, 'Motivo interno').onChange({ target: { value: 'Cliente antiga' } });
+    arvore = await assentar(tela, props);
+    await clicar(arvore, 'Ver prévia');
+    arvore = await assentar(tela, props);
+    await clicar(arvore, 'Salvar rascunho');
+    await assentar(tela, props);
+    const enviados = pedidas.filter((p) => p.metodo === 'POST').map((p) => (p.corpo as EntradaProposta).ajusteMinutos);
+    assert.deepEqual(enviados, [ajuste, ajuste], 'a tela envia o ajuste do horário escolhido');
+    assert.deepEqual(aceitas, ['previa', 'criacao'], 'esquema e agenda aceitam as duas entradas');
+  });
+}
 
 test('Editor novo: recusa definitiva na criação descarta a intenção; a próxima tentativa usa chave nova', async () => {
   let posts = 0;

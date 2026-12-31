@@ -46,6 +46,14 @@ test('teto mensal (3b r2, Termos 2026-11-25): reserva sem a 135 não grava nada 
   assert.equal(sqls.length, 0);
 });
 
+test('teto mensal (F2, Astra r2): a recusa informa o mês e o total da própria tentativa, mesmo com a virada no meio', async () => {
+  const lidos: unknown[][] = [];
+  const tx = { query: async (sql: string, p: unknown[] = []) => sql.includes('to_regclass') ? { rows: [{ e: true }] } : /INSERT/.test(sql) ? { rows: [{ mes: '2027-03', usadas: null }] } : (lidos.push(p), { rows: [{ usadas: 999 }] }) };
+  let recusa: unknown;
+  assert.equal(await reservarConsumo(tx as never, 'e', 'staging', 2, 1000, () => assert.fail('não somou'), (c) => { recusa = c; }), false);
+  assert.deepEqual([recusa, lidos], [{ mes: '2027-03', usadas: 999 }, [['e', 'staging', '2027-03']]]);
+});
+
 test('teto mensal (29/11/2026): vale igual para Profissional e Premium; nada no teto lê o plano', async () => {
   const { readFileSync } = await import('node:fs');
   const { RECURSOS_POR_PLANO } = await import('../../assinatura/recursos-plano.ts');
@@ -56,7 +64,7 @@ test('teto mensal (29/11/2026): vale igual para Profissional e Premium; nada no 
   const worker = readFileSync(new URL('./worker.ts', import.meta.url), 'utf8');
   // Quem conta é toda empresa que não é a piloto (contaNoTeto); a reserva usa tetoMensal(), sem argumento de plano.
   assert.match(worker, /const pelaMeta = contaNoTeto\(empresa, piloto\);/);
-  assert.match(worker, /reservarConsumo\(tx, mensagem\.empresa_id, mensagem\.ambiente, gravadas, tetoMensal\(\)\)/);
+  assert.match(worker, /reservarConsumo\(tx, mensagem\.empresa_id, mensagem\.ambiente, gravadas, limite, /);
   assert.match(worker, /tetoDoMes\(db\(\), empresa, ambiente\)\);\s*if \(!situacaoTeto \|\| situacaoTeto\.estado === 'ATINGIDO'\)/);
   // Mesmo limite e aviso para qualquer empresa que conta: 800 avisa, 1.000 para o Wall-e.
   const limite = tetoMensal({});
@@ -68,12 +76,12 @@ test('teto mensal (29/11/2026, Astra r1 P3): reserva exercitada para uma empresa
   const consumo = new Map<string, number>();
   const tx = { query: async (sql: string, p: unknown[] = []) => {
     if (sql.includes('to_regclass')) return { rows: [{ e: true }] };
-    if (!sql.startsWith('INSERT INTO whatsapp_atendimento_consumo_mensal')) throw new Error('consulta inesperada: ' + sql);
+    if (!/^WITH m AS[\s\S]*INSERT INTO whatsapp_atendimento_consumo_mensal/.test(sql)) throw new Error('consulta inesperada: ' + sql);
     const [empresa, , k, limite] = p as [string, string, number, number | null];
     const atual = consumo.get(empresa) ?? 0;
-    if (limite !== null && atual + k > limite) return { rows: [] };
+    if (limite !== null && atual + k > limite) return { rows: [{ mes: 'm', usadas: null }] };
     consumo.set(empresa, atual + k);
-    return { rows: [{ usadas: atual + k }] };
+    return { rows: [{ mes: 'm', usadas: atual + k }] };
   } };
   const limite = tetoMensal({});
   // O plano não é entrada da reserva: o portão (multiempresa.test.ts, caso 8) concede aos dois e daqui em diante o caminho é o mesmo.

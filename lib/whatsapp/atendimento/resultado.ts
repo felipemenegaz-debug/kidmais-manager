@@ -2,7 +2,8 @@ import type { SessaoParaTenant } from '../../saas/provar-tenant.ts';
 import { ambienteAtendimento, empresaPiloto } from './configuracao.ts';
 import { acessoAtendimento, tem082 } from './service.ts';
 import { limitesMesesSaoPaulo } from './mes-sao-paulo.ts';
-import { contaNoTeto, tetoDoMes, type SituacaoTeto } from './teto-mensal.ts';
+import { contaNoTeto } from './teto-mensal.ts';
+import { usoDoMes, type UsoDoMes } from './uso-mes.ts';
 
 export { limitesMesesSaoPaulo };
 
@@ -27,7 +28,7 @@ export type MesResultadoAtendimento = {
  * teto: 3b (D-LAN-3), consumo do mês pela Cloud API (135, estimativa), com a franquia da Meta e o limite do Wall-e.
  * null quando não se aplica: a empresa não envia pela Meta (piloto pelo Gupshup) ou a 135 não está no banco.
  */
-export type ResultadoAtendimento = { primeiraMensagemEm: string | null; meses: MesResultadoAtendimento[]; teto: SituacaoTeto | null };
+export type ResultadoAtendimento = { primeiraMensagemEm: string | null; meses: MesResultadoAtendimento[]; teto: UsoDoMes | null };
 function pilotoAtual() { try { return empresaPiloto(); } catch { return null; } }
 
 // O índice (conversa_id, criada_em) atende às faixas do relatório e às buscas por uma única entrada na recursão.
@@ -104,9 +105,10 @@ export async function resultadoAtendimento(sessao: SessaoParaTenant, agora = new
   return acessoAtendimento(sessao, async (tx, empresa) => {
     const ambiente = ambienteAtendimento();
     const [atual, anterior] = limitesMesesSaoPaulo(agora);
-    const mensagens = await tx.query<MensagensNoMes>(mensagensSql(await tem082(tx)), [empresa, ambiente, anterior.mes, atual.mes, anterior.inicio, atual.inicio, atual.fim]);
+    const com082 = await tem082(tx);
+    const mensagens = await tx.query<MensagensNoMes>(mensagensSql(com082), [empresa, ambiente, anterior.mes, atual.mes, anterior.inicio, atual.inicio, atual.fim]);
     const uso = await tx.query<UsoPorMoeda>(USO_IA, [empresa, anterior.mes, atual.mes]);
-    const teto = contaNoTeto(empresa, pilotoAtual()) ? await tetoDoMes(tx, empresa, ambiente) : null;
+    const teto = contaNoTeto(empresa, pilotoAtual()) ? await usoDoMes(tx, empresa, ambiente, com082) : null;
 
     return {
       primeiraMensagemEm: mensagens.rows[0]?.primeiraMensagemEm?.toISOString() ?? null,

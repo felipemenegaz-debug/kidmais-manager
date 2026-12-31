@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { adminFetch } from '@/lib/http/admin-fetch';
-import { daEmpresa, LIMITE_PERGUNTAS_APROVADAS, type ConfiguracaoAtendimento as Configuracao } from '@/lib/whatsapp/atendimento/core';
+import { daEmpresa, diasDeSilencio, DIAS_SILENCIO, DIAS_SILENCIO_PADRAO, LIMITE_PERGUNTAS_APROVADAS, type ConfiguracaoAtendimento as Configuracao } from '@/lib/whatsapp/atendimento/core';
 import { perguntaComDadoPessoal } from '@/lib/whatsapp/atendimento/sem-fonte-texto';
 import PerguntasSemFonte from './PerguntasSemFonte';
 import { mostrarSugestaoParcelamento, PERGUNTA_SUGERIDA_PARCELAMENTO } from './sugestao-pagamento';
@@ -16,10 +16,11 @@ type Dados = { configuracao: Configuracao | null; automacaoDisponivel: boolean; 
 const nova = (): Configuracao => ({ ativo: false, nome: '', perguntas: [], limites: { respostasPor24h: 20 }, wallE: { ativo: false } });
 /** Sem a 082 o Wall-e não existe neste ambiente: a chave não é gravada (o atendimento da fase B segue igual). */
 /** Sem a 082 (Wall-e indisponível): nem o Wall-e nem os e-mails de aviso vão (a marca do aviso mora na 082; Astra r2, P2). */
-function semWallE(c: Configuracao): Configuracao { const copia = { ...c }; delete copia.wallE; delete copia.avisoEquipe; return copia; }
+function semWallE(c: Configuracao): Configuracao { const copia = { ...c }; delete copia.wallE; delete copia.avisoEquipe; delete copia.silencioCelularDias; return copia; }
 /** Ordem da tela: a semana começa na segunda. */
 const DIAS_TELA: DiaSemana[] = [...DIAS_SEMANA.slice(1), DIAS_SEMANA[0]];
 const FAIXA_PADRAO = { inicio: '09:00', fim: '18:00' };
+const TEXTO_SILENCIO: Record<(typeof DIAS_SILENCIO)[number], [string, string]> = { 1: ['1 dia', 'O Wall-e volta mais rápido'], 7: ['7 dias', 'Recomendado'], 15: ['15 dias', 'Para negociações longas'] };
 /** E-mails digitados (um por linha, vírgula ou ponto e vírgula) → lista sem repetição, em minúsculas. */
 function emailsDoTexto(texto: string) { return [...new Set(texto.split(/[\s,;]+/).map(e => e.trim().toLowerCase()).filter(Boolean))]; }
 /** Campos opcionais da fatia 8 só vão gravados quando preenchidos: configuração sem eles fica exatamente como era. */
@@ -29,6 +30,7 @@ function comEquipe(c: Configuracao, emailsTexto: string): Configuracao {
   if (Object.keys(horario).length) copia.horarioEquipe = horario; else delete copia.horarioEquipe;
   const emails = emailsDoTexto(emailsTexto);
   if (emails.length) copia.avisoEquipe = { emails }; else delete copia.avisoEquipe;
+  if (diasDeSilencio(c) === DIAS_SILENCIO_PADRAO) delete copia.silencioCelularDias;
   return copia;
 }
 /** Por que o link público não sai, em linguagem de atendimento (o detalhe técnico fica com quem configura o servidor). */
@@ -130,10 +132,17 @@ export default function ConfiguracaoAtendimento() {
             <label className={styles.opcao}><input type="checkbox" checked={!!f} onChange={e => mudar(e.target.checked ? FAIXA_PADRAO : null)} />Atende<span className={styles.oculto}> {NOME_DIA[dia]}</span></label>
             {f && <><label>Das<input type="time" required value={f.inicio} onChange={e => mudar({ ...f, inicio: e.target.value })} /></label><label>às<input type="time" required value={f.fim} onChange={e => mudar({ ...f, fim: e.target.value })} /></label></>}
           </fieldset>; })}
-        <label>E-mails que recebem o aviso de conversa passada para a equipe (até {LIMITE_EMAILS_AVISO}, um por linha)<textarea value={dados.wallE?.disponivel ? emailsTexto ?? '' : ''} rows={3} disabled={!dados.wallE?.disponivel} onChange={e => setEmailsTexto(e.target.value)} aria-describedby="aviso-ajuda" /></label>
+        <label>E-mails que recebem os avisos do atendimento (até {LIMITE_EMAILS_AVISO}, um por linha)<textarea value={dados.wallE?.disponivel ? emailsTexto ?? '' : ''} rows={3} disabled={!dados.wallE?.disponivel} onChange={e => setEmailsTexto(e.target.value)} aria-describedby="aviso-ajuda" /></label>
         {!dados.wallE?.disponivel && <p className={styles.nota} role="note">O aviso por e-mail ainda não está disponível neste ambiente: depende da mesma atualização do servidor que traz o Wall-e. Enquanto isso, acompanhe a fila pelo selo do Atendimento no menu.</p>}
-        <p id="aviso-ajuda" className={styles.nota}>Só e-mails de pessoas com acesso ao Atendimento desta empresa (Gestão ou Administrativo). O aviso traz o motivo e o link da conversa, que pede login; nunca as mensagens do cliente. Um aviso por conversa passada; deixe vazio para não avisar.</p>
+        <p id="aviso-ajuda" className={styles.nota}>Só e-mails de pessoas com acesso ao Atendimento desta empresa (Gestão ou Administrativo). O aviso traz o motivo e o link da conversa, que pede login; nunca as mensagens do cliente. Um aviso por conversa passada, e um quando o mês chega a 80% e a 100% do limite de mensagens. Deixe vazio para não avisar.</p>
       </section>
+      {dados.wallE?.disponivel && <section className={styles.painel} aria-labelledby="config-celular"><h2 id="config-celular">Quando a equipe responde pelo celular</h2>
+        <p id="celular-ajuda" className={styles.nota}>O Wall-e fica quieto só nessa conversa. O prazo conta de novo a cada resposta da equipe pelo celular. Para ele voltar antes, abra a conversa e use “Devolver ao Wall-e”.</p>
+        <fieldset className={styles.diasSilencio} aria-describedby="celular-ajuda"><legend className={styles.oculto}>Dias de silêncio do Wall-e</legend>
+          {DIAS_SILENCIO.map(d => <label key={d} className={styles.opcao}><input type="radio" name="dias-silencio" value={d} checked={diasDeSilencio(config) === d} onChange={() => setConfig({ ...config, silencioCelularDias: d })} /><span><strong>{TEXTO_SILENCIO[d][0]}</strong> <small>{TEXTO_SILENCIO[d][1]}</small></span></label>)}
+        </fieldset>
+        <p className={styles.nota}>Mensagens automáticas do aplicativo do celular, como saudação e ausência, também podem contar como resposta da equipe. Com o Wall-e ligado, deixe essas mensagens desligadas no aplicativo.</p>
+      </section>}
       <details className={`${styles.painel} ${styles.maisOpcoes}`}><summary>Limites e opções avançadas</summary>
         <label>Respostas automáticas por conversa em 24 horas<input type="number" inputMode="numeric" required min={1} max={100} value={config.limites.respostasPor24h} onChange={e => setConfig({ ...config, limites: { respostasPor24h: Number(e.target.value) } })} aria-describedby="limite-ajuda" /></label>
         <p id="limite-ajuda" className={styles.nota}>Ao atingir o limite, a conversa vai para a equipe em silêncio: o cliente não recebe nenhuma mensagem automática. O custo máximo da IA é definido no servidor.</p>

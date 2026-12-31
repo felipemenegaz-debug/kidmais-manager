@@ -52,6 +52,11 @@ test("esquemas: estritos (chave desconhecida, empresa ou usuário vindos do corp
   recusa(entradaPropostaSchema, entrada({ formaPagamento: "BOLETO" }), "forma");
 });
 
+test("esquemas: ajusteMinutos vai até o último minuto do dia (horário livre conta desde 00:00)", () => {
+  for (const ajusteMinutos of [-720, -30, 0, 720, 900, 1439]) assert.equal(entradaPropostaSchema.safeParse(entrada({ ajusteMinutos })).success, true, String(ajusteMinutos));
+  for (const ajusteMinutos of [-721, 1440, 90.5]) recusa(entradaPropostaSchema, entrada({ ajusteMinutos }), String(ajusteMinutos));
+});
+
 /** r3 (Astra r2 P1): assinatura das condições devolvida pela prévia (sha256 em hexadecimal). */
 const ASS = "d".repeat(64);
 
