@@ -129,6 +129,8 @@ export const MSG_LINK_TROCADO_FORA = 'O link foi trocado em outra aba ou por out
 export const MSG_CONVITE_VENCEU = 'O convite venceu antes do comando: nenhum link novo foi gerado. Convide de novo para mandar outro prazo.';
 export const MSG_SEM_COPIAR = 'Não foi possível copiar: selecione o texto acima.';
 export const MSG_ENVIANDO = 'Enviando… aguarde a resposta.';
+/** Link novo de quem está em "Mensagens para mandar": o mesmo texto à vista, na lista, e na área que o leitor de tela lê. */
+export const mensagemGerandoLink = (nome: string) => `Gerando o link novo de ${nome}. Até lá, fica fora das mensagens.`;
 export const MSG_AGUARDE_RECARGA = 'Aguarde a equipe recarregar.';
 /** P3 (g) do teste de 28/12: o aviso verde chega antes da releitura (3 a 5 s em staging); até ela voltar, o aviso diz que os números vão mudar. */
 export const MSG_ATUALIZANDO = 'Atualizando a equipe…';
@@ -273,6 +275,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const [chamarQuem, setChamarQuem] = useState('');
   /** Tela A: chamada em andamento (o pedido do formulário e os passos já enviados). Só existe entre o primeiro envio e o fim. */
   const cadeia = useRef<{ pedido: PedidoChamada; feitos: AcaoDaChamada[] } | null>(null);
+  /** Entre dois comandos da mesma chamada (recarga): o "Enviando…" do leitor de tela não sai da área, para não ser lido a cada comando. */
+  const [encadeando, setEncadeando] = useState(false);
   /** B2: painel "Chamar pessoas" (quem está marcado, busca, outras funções, turno e como chamar). */
   const [marcados, setMarcados] = useState<string[]>([]);
   const [buscaLote, setBuscaLote] = useState('');
@@ -324,7 +328,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const acabou = new Set([...lidos.filter(o => o.estado !== 'ABERTA').map(o => o.ofertaId), ...superados]);
     if (acabou.size) { setFilas(fs => apagarLinkNasFilas(fs, o => acabou.has(o))); setLinkNovo(l => (l && acabou.has(l.ofertaId) ? null : l)); }
   }, []);
-  const carregar = useCallback(async () => aplicar(await buscarEquipe()), [buscarEquipe, aplicar]);
+  /** Relê a equipe e diz se as três leituras vieram: resposta recusada (ok: false) também deixa a tela com dados de antes. */
+  const carregar = useCallback(async () => { const rs = await buscarEquipe(); aplicar(rs); return leiturasConferidas(rs, 3); }, [buscarEquipe, aplicar]);
   useEffect(() => {
     let ativo = true;
     buscarEquipe().then(r => { if (ativo) aplicar(r); }).catch(() => { if (ativo) setErro('Não foi possível carregar a equipe.'); });
@@ -398,7 +403,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (novo && form && alvoDoForm(novo) === alvoDoForm(form)) mostrarEditor(editorRef.current);
     sujo.current = false; setErro(''); setTelaAntiga(false); setForm(novo);
     // Tela A: trocar de formulário ou fechar encerra a chamada em andamento; abrir "Chamar" já traz a próxima reserva aprovada.
-    cadeia.current = null;
+    cadeia.current = null; setEncadeando(false);
     if (novo?.tipo === 'lote') { setMarcados([]); setBuscaLote(''); setVerOutras(false); setTurnoLote(''); setComoChamar('whatsapp'); setAvisosLote([]); }
     if (novo?.tipo === 'chamar') {
       const c = convites?.vagas.find(x => x.vagaId === novo.vaga.id);
@@ -461,7 +466,11 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (ef.tipo === 'SUCESSO') {
       // Tela A: reserva adicionada ou valor aprovado dentro de "Chamar pelo WhatsApp" não fecha o formulário: segue para o próximo comando.
       const elo = cadeia.current;
-      if (elo && e.corpo.vagaId === elo.pedido.vagaId && (e.corpo.acao === 'adicionar_reserva' || e.corpo.acao === 'aprovar_reserva')) { await seguirChamada(elo); return; }
+      if (elo && e.corpo.vagaId === elo.pedido.vagaId && (e.corpo.acao === 'adicionar_reserva' || e.corpo.acao === 'aprovar_reserva')) {
+        setEncadeando(true);
+        try { await seguirChamada(elo); } finally { setEncadeando(false); }
+        return;
+      }
       cadeia.current = null;
       sujo.current = false; setForm(null); setAviso(ef.mensagem); setAvisoVaga(typeof e.corpo.vagaId === 'string' ? e.corpo.vagaId : '');
       const d = (corpo as { data?: { segredo?: unknown; ofertaId?: unknown; vagaId?: unknown; prazo?: unknown } } | null)?.data;
@@ -490,8 +499,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       else if (d && (d as { repetido?: unknown }).repetido === true && typeof d.ofertaId === 'string' && (e.corpo.acao === 'criar_oferta' || e.corpo.acao === 'gerar_link'))
         setAviso(e.corpo.acao === 'gerar_link' ? MSG_REPETIDO_LINK_TROCADO : MSG_REPETIDO_SEM_LINK);
       setRecarregando(true);
-      // O comando deu certo, mas a releitura pode falhar (rede): o aviso verde fica, e o erro diz que a lista é a de antes e oferece "Recarregar a equipe".
-      try { await carregar(); } catch { setErro(MSG_SALVO_SEM_RECARGA); setTelaAntiga(true); } finally { setRecarregando(false); setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n)); }
+      // O comando deu certo, mas a releitura pode falhar (rede ou recusa do servidor): o aviso verde fica, e o erro diz que a lista é a de antes e oferece "Recarregar a equipe".
+      let leu = false;
+      try { leu = await carregar(); } catch { leu = false; } finally { setRecarregando(false); setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n)); }
+      if (!leu) { setErro(MSG_SALVO_SEM_RECARGA); setTelaAntiga(true); }
       return;
     }
     // Tela A: o comando foi recusado no meio da chamada. Para aqui; o formulário fica aberto com o erro e, ao salvar de novo, continua de onde parou.
@@ -539,7 +550,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (!abrir(null)) return;
     setRecarregando(true);
     let leu = false;
-    try { await carregar(); leu = true; } catch { leu = false; } finally { setRecarregando(false); }
+    try { leu = await carregar(); } catch { leu = false; } finally { setRecarregando(false); }
     // Rodada 2 (P3-1): a recarga falhou de novo; a tela continua antiga e o botão de recarregar continua à mão.
     if (!leu) { setErro(MSG_SEM_RECARGA); setTelaAntiga(true); return; }
     // Recarregou: o aviso verde antigo sai (se falhar, ele fica, porque confirma o que foi salvo); um aviso que a própria recarga pôs (link trocado em outra aba) fica.
@@ -554,7 +565,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (!dados) return;
     if (envio.current.fase !== 'LIVRE') { despachar({ tipo: 'SALVAR', alvo: `convite:${vagaId}` }); return; }
     if (form && sujo.current && !window.confirm('Descartar o que foi digitado neste formulário?')) return;
-    sujo.current = false; setForm(null); cadeia.current = null;
+    sujo.current = false; setForm(null); cadeia.current = null; setEncadeando(false);
     despachar({ tipo: 'SALVAR', alvo: `convite:${vagaId}`, envio: { url, corpo: { versaoId: dados.versaoId, vagaId, ...corpo }, sucesso } });
   }
   /**
@@ -1198,7 +1209,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         const todas = textos.map(x => x.texto).join('\n\n');
         return <section key={fila.chamadaId} className={styles.success} aria-label={`Mensagens para mandar: ${fila.funcao}`}>
           <p><strong>Mensagens para mandar</strong>{comLink.length > 0 && ` · ${feitos} de ${comLink.length} abertas ou copiadas`}</p>
-          {gerando && <p className={styles.muted} role="status">Gerando o link novo de {gerando.nome}. Até lá, fica fora das mensagens.</p>}
+          {gerando && <p className={styles.muted} data-gerando="">{mensagemGerandoLink(gerando.nome)}</p>}
           {semLink.length > 0 && <p className={styles.warning}>Sem link que valha: {semLink.map(it => it.nome).join(', ')}. No nome da pessoa, abra Mais e use Gerar link novo.</p>}
           <p className={styles.muted}>{MSG_NAO_ENVIA} Os links só ficam nesta tela: se fechar, use Gerar link novo.</p>
           {comLink.length > 1 && <div className={styles.tabs} role="group" aria-label="Como mandar">
@@ -1241,12 +1252,17 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     </article>;
   };
 
+  /** O que o leitor de tela ouve: o link novo sendo gerado (com o nome), o envio (um texto só por chamada) ou o aviso verde. */
+  // Só no "Gerar link novo": ao reabrir um convite da espera, a pessoa não está na lista de mensagens e a tela diz "Enviando…".
+  const gerandoLink = estado.fase === 'ENVIANDO' && estado.efetivo.corpo.acao === 'gerar_link';
+  const trocandoDe = gerandoLink && trocando ? filas.flatMap(f => f.itens).find(it => it.ofertaId === trocando) : undefined;
+  const anuncio = trocandoDe ? mensagemGerandoLink(trocandoDe.nome) : estado.fase === 'ENVIANDO' || encadeando ? MSG_ENVIANDO : aviso ? avisoComRecarga : null;
   return <section aria-labelledby="equipe-titulo">
     <section className={styles.card}>
       <h2 id="equipe-titulo">Equipe da festa</h2>
       {/* O leitor de tela só é avisado quando o texto entra numa área que já existia: esta fica sempre montada, vazia sem envio nem aviso.
-          O "Enviando…" e o aviso verde, que nascem perto de onde a pessoa clicou, são só para a vista (sem role), para não serem lidos duas vezes. */}
-      <p role="status" className={styles.soLeitor} data-anuncio="">{estado.fase === 'ENVIANDO' ? MSG_ENVIANDO : aviso ? avisoComRecarga : null}</p>
+          O "Enviando…", o "Gerando o link novo…" e o aviso verde, que nascem perto de onde a pessoa clicou, são só para a vista (sem role), para não serem lidos duas vezes. */}
+      <p role="status" className={styles.soLeitor} data-anuncio="">{anuncio}</p>
       <p>Horário da festa: {diaBr(dados.horarioFesta.data)} {dados.horarioFesta.inicio ? `${dados.horarioFesta.inicio} – ${dados.horarioFesta.fim ?? '?'}` : '(horário não informado)'}</p>
       {!dados.horarioInformado && <p className={styles.muted}>{MSG_HORARIO_NAO_INFORMADO}</p>}
       {dados.cancelada && <p className={styles.warning}>Contratação cancelada: a equipe fica só para consulta.</p>}
