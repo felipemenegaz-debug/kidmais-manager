@@ -17,23 +17,15 @@ name: PostgreSQL descartável
 # Na PR (seção 14 de docs/CI_POSTGRES.md): o job `selecao` lê o diff da PR contra a base e escolhe as suítes alcançadas
 # (lib/arquitetura/testes-afetados.ts). Nenhuma: `postgres` nem roda e o check `postgres-pr` fica verde em segundos.
 # Algumas: 1 a 6 partes só com elas (KIDMAIS_POSTGRES_SOMENTE). Mudança no executor, na receita, em database/ ou no
-# ambiente: as 6 partes da rodada completa. Noturno, push e manual continuam com a rodada completa (ou o `somente`).
+# ambiente: as 6 partes da rodada completa. Semanal e manual fazem a rodada completa (ou o `somente`).
 
 on:
   schedule:
-    # Todo dia às 06:00 UTC (03:00 em Brasília). O GitHub só agenda pelo arquivo da branch padrão (main); o job testa
-    # staging (checkout abaixo). Até este arquivo chegar a main, só o disparo manual funciona.
-    - cron: '0 6 * * *'
-  # Push em staging só quando muda o próprio gate (workflow, executor, seletor, receita, lista de falhas): a mudança no
-  # gate se prova nele mesmo, e a primeira rodada acontece no merge deste arquivo em staging, antes de ele chegar a main.
-  push:
-    branches: [staging]
-    paths:
-      - .github/workflows/postgres.yml
-      - scripts/regressao-v1-postgres.cjs
-      - scripts/regressao-v1-postgres-receita.cjs
-      - scripts/regressao-v1-postgres-falhas.cjs
-      - scripts/regressao-v1-selecao.cjs
+    # Toda segunda às 06:00 UTC (03:00 em Brasília); era todo dia até 30/12/2026 (custo: docs/CI_POSTGRES.md, seção 15).
+    # O GitHub só agenda pelo arquivo da branch padrão: vale o cron que estiver em main. O job testa staging (checkout abaixo).
+    - cron: '0 6 * * 1'
+  # Sem push: a PR que muda o gate (workflow, executor, seletor, receita, lista de falhas) já faz a rodada completa. A única
+  # exceção é só acrescentar ou alterar entradas de ESTADO_POSTGRES: rodam as suítes dessas entradas (docs/CI_POSTGRES.md, 14.2).
   pull_request:
     branches: [staging, main, production]
   workflow_dispatch:
@@ -46,7 +38,7 @@ on:
 permissions:
   contents: read
 
-# Na PR, um commit novo cancela a rodada anterior da mesma PR. Fora dela (noturno, push, manual), nada é cancelado.
+# Na PR, um commit novo cancela a rodada anterior da mesma PR. Fora dela (semanal, manual), nada é cancelado.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -54,7 +46,8 @@ concurrency:
 jobs:
   selecao:
     name: selecao
-    runs-on: ubuntu-24.04
+    # Job leve: máquina de 1 CPU, um terço do preço por minuto (limite do GitHub: 15 min).
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     outputs:
       tipo: ${{ steps.saida.outputs.tipo }}
@@ -95,7 +88,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENTO" != "pull_request" ]; then
-            # Noturno, push em staging e manual: rodada completa, ou as suítes pedidas no disparo manual.
+            # Semanal e manual: rodada completa, ou as suítes pedidas no disparo manual.
             {
               echo "tipo=completa"
               echo "total=6"
@@ -132,7 +125,7 @@ jobs:
       PG_BIN: /usr/lib/postgresql/18/bin
       PORTA: '55498'
     steps:
-      # No noturno, testa staging (onde o desenvolvimento acontece); no manual, a branch escolhida no disparo; na PR, o
+      # No semanal, testa staging (onde o desenvolvimento acontece); no manual, a branch escolhida no disparo; na PR, o
       # mesmo commit de merge (github.sha) em que `selecao` calculou a matriz.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -221,7 +214,7 @@ jobs:
     name: postgres-pr
     needs: [selecao, postgres]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Resultado

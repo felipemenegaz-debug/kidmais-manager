@@ -226,6 +226,8 @@ const ESTADO_POSTGRES = {
   "lib/ia-persistencia/audio-transcrito.postgres.test.ts": { descartavel: "082" },
   "lib/whatsapp/atendimento/migration-144.postgres.test.ts": { descartavel: "131" },
   // 26/11 ecos do app WhatsApp Business (F1): 131 (082+117), 112 (082 sem a 117), 079 (sem a 082: eco não grava); a 135 é aplicada pela suíte no 131.
+  // F3 do Wall-e no Essencial (30/12): silêncio depois da resposta pelo celular e volta na virada do mês; a suíte aplica a 135 e a 144.
+  "lib/whatsapp/atendimento/silencio-celular.postgres.test.ts": { descartavel: "131" },
   "lib/whatsapp/atendimento/ecos.postgres.test.ts": { descartavel: "131", tambem: ["112", "079"] },
   // Modelo 082: o "atual" não tem as tabelas do atendimento nem ia_uso_modelo (055a).
   "lib/whatsapp/atendimento/resultado.postgres.test.ts": { descartavel: "082" },
@@ -446,7 +448,7 @@ const ESTADO_POSTGRES = {
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
   // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188"] },
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -519,6 +521,9 @@ const ESTADO_POSTGRES = {
   // Porta da festa (29/12): ciclo da 187 sobre a 185; o serviço roda na 187 e, na 185 (sem ela), prova o 503.
   "lib/porta/migration-187.postgres.test.ts": { descartavel: "185" },
   "lib/porta/porta.postgres.test.ts": { descartavel: "187", tambem: ["185"] },
+  // Visita e degustação (30/12): ciclo da 189 sobre a 187; o serviço roda na 189 e, na 187 (sem ela), prova o 503 e a perda como antes.
+  "lib/visitas/migration-189.postgres.test.ts": { descartavel: "187" },
+  "lib/visitas/visitas.postgres.test.ts": { descartavel: "189", tambem: ["187"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },
@@ -611,7 +616,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

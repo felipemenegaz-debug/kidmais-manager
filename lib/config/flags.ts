@@ -185,6 +185,7 @@ export const FLAGS = [
   { nome: "AREA_FAMILIA_LINK_CLIENTE_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "AREA_FAMILIA_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "PORTA_FESTA_ENABLED", tipo: "liberacao-gradual", dono: "porta", convencao: '"true" liga a chegada dos convidados (exige a 187); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
+  { nome: "VISITAS_ENABLED", tipo: "liberacao-gradual", dono: "visitas", convencao: '"true" liga a visita e a degustação marcadas pelo cliente (exige a 189); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
   { nome: "LEMBRETES_ENABLED", tipo: "liberacao-gradual", dono: "lembretes", convencao: '"true" liga a lista de lembretes (só leitura; não envia nada); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
   { nome: "EQUIPE_ENABLED", tipo: "liberacao-gradual", dono: "equipe", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "EQUIPE_LIMPEZA_PRAZO", tipo: "trava-de-seguranca", dono: "equipe", convencao: 'modo: "contar" só conta e escreve no log; "apagar" remove (não tem volta; exige a 185); ausente ou outro valor = desligada', leitura: modo(["contar", "apagar"], null), revisarEm: LONGA },

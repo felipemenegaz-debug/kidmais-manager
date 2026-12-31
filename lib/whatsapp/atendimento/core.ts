@@ -7,6 +7,9 @@ import { ALERGIA } from './walle/alergia.ts';
 export const LIMITE_PADRAO_RESPOSTAS = 20;
 /** Respostas aprovadas (perguntas frequentes) por empresa e ambiente. A fatia 7 mostra quando o limite está esgotado. */
 export const LIMITE_PERGUNTAS_APROVADAS = 30;
+/** F3 do Essencial (D-WE-3): dias de silêncio do Wall-e depois que a equipe responde pelo celular. */
+export const DIAS_SILENCIO = [1, 7, 15] as const;
+export const DIAS_SILENCIO_PADRAO = 7;
 export const configuracaoSchema = z.object({
   ativo: z.boolean(), nome: z.string().trim().min(2).max(100),
   perguntas: z.array(z.object({ id: z.string().regex(/^[a-z0-9_-]{1,40}$/), pergunta: z.string().trim().min(3).max(250), resposta: z.string().trim().min(3).max(1500) }).strict()).max(LIMITE_PERGUNTAS_APROVADAS),
@@ -20,8 +23,11 @@ export const configuracaoSchema = z.object({
   // Opcionais: sem horário, a frase da passagem não muda; sem e-mails, nenhum aviso sai (horario.ts, aviso-equipe.ts).
   horarioEquipe: horarioEquipeSchema.optional(),
   avisoEquipe: avisoEquipeSchema.optional(),
+  // F3 do Essencial: só gravado quando a escolha não é a padrão (7 dias).
+  silencioCelularDias: z.union([z.literal(1), z.literal(7), z.literal(15)]).optional(),
 }).strict().refine(v => new Set(v.perguntas.map(p => p.id)).size === v.perguntas.length, 'Identificadores repetidos.');
 export type ConfiguracaoAtendimento = z.infer<typeof configuracaoSchema>;
+export const diasDeSilencio = (c: Pick<ConfiguracaoAtendimento, 'silencioCelularDias'> | null | undefined) => c?.silencioCelularDias ?? DIAS_SILENCIO_PADRAO;
 /** Texto fixo quando a IA não pode responder (modelo indisponível ou orçamento recusado): encaminha sem inventar conteúdo.
  *  Limite diário de respostas esgotado NÃO usa este texto: a conversa vai para a equipe em silêncio (M1, worker). */
 /**
