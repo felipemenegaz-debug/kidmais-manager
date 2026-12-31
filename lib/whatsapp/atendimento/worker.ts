@@ -639,11 +639,12 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
     const naoEnviada = erro instanceof Error && ['ATENDIMENTO_ENVIO_RECUSADO', 'ATENDIMENTO_TRANSPORTE_NAO_CONFIGURADO'].includes(erro.message);
     return await withTransaction(async tx => {
       const final = (await tx.query<{ estado: string }>("UPDATE whatsapp_atendimento_mensagens SET estado=CASE WHEN estado='ENVIANDO' AND NOT $2::boolean THEN 'INCERTO' ELSE 'FALHOU' END WHERE id=$1 AND estado IN ('PROCESSANDO','ENVIANDO') RETURNING estado", [mensagem.id, naoEnviada])).rows[0]?.estado;
-      // F3 do Essencial: a falha foi antes de responder e a equipe já está na conversa pelo celular: a entrada termina e a
-      // conversa segue quieta. Se esta leitura também falhar, a tarefa fica para recuperarTrabalhosInterrompidos.
-      if (final && mensagem.direcao === 'ENTRADA') {
-        await tx.query('SELECT id FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [conversa.id]);
-        if (await estaCalada(tx, mensagem, conversa.id, await configuracaoPortao(tx, mensagem.empresa_id, true))) return 'PROCESSADA' as const;
+      // F3 do Essencial: a falha foi antes de responder. Só chama a equipe se a tarefa ainda era nossa e da versão atual da
+      // conversa (eco, devolução ou mensagem nova já a invalidaram, como em recuperarTrabalhosInterrompidos) e se a equipe não
+      // está na conversa pelo celular. Nos outros casos a entrada termina e a conversa fica como está. Se esta leitura também falhar, a tarefa fica para recuperarTrabalhosInterrompidos.
+      if (mensagem.direcao === 'ENTRADA') {
+        const versao = (await tx.query<{ versao: string }>('SELECT versao FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [conversa.id])).rows[0]?.versao;
+        if (!final || String(versao) !== String(mensagem.versao_conversa) || await estaCalada(tx, mensagem, conversa.id, await configuracaoPortao(tx, mensagem.empresa_id, true))) return 'PROCESSADA' as const;
       }
       // M3 (revisão de 69dc301) e M2 (revisão de 5699dfc): mesmo tratamento da falha informada depois pelo provedor
       // (correlacionarStatus) — irmãs na fila canceladas com GRUPO_INCOMPLETO, memória ajustada, equipe chamada. O que já saiu

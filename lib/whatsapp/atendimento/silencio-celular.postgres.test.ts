@@ -57,11 +57,11 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     }
     const BASE = { ativo: true, nome: "Buffet sintético", perguntas: [], limites: { respostasPor24h: 100 }, wallE: { ativo: true } };
     // Ganchos do worker: antes de cada leitura do portão e na leitura do silêncio (com a configuração já lida).
-    let noPortao: (motivo: string) => Promise<void> = async () => {}, naLeituraDoSilencio: () => Promise<void> = async () => {};
+    let noPortao: (motivo: string) => Promise<void> = async () => {}, naLeituraDoSilencio: (tx: DbExecutor) => Promise<void> = async () => {};
     const ganchos = {
       "./multiempresa.ts": { ...multiempresaReal,
         lerPortao: async (motivo: string, f: () => Promise<unknown>) => { await noPortao(motivo); return multiempresaReal.lerPortao(motivo, f); } },
-      "./silencio-celular.ts": { ...silencioReal, automaticaCalada: async (...a: Parameters<typeof silencioReal.automaticaCalada>) => { await naLeituraDoSilencio(); return silencioReal.automaticaCalada(...a); } },
+      "./silencio-celular.ts": { ...silencioReal, automaticaCalada: async (...a: Parameters<typeof silencioReal.automaticaCalada>) => { await naLeituraDoSilencio(a[0]); return silencioReal.automaticaCalada(...a); } },
     };
     // Antes de cada consulta do serviço e do worker: o gancho pode falhar como o banco falharia.
     let naConsulta: (sql: string) => Promise<void> = async () => {};
@@ -217,15 +217,16 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
     assert.equal((await conversa(A, s4j)).estado, "IA"); assert.equal(await usadas(), gasto, "S4: Wall-e fora do ar e calada: nada consumido");
     // O salvamento que chega DEPOIS de o prazo ser lido espera a passagem terminar: nunca fica no meio. Com o texto fixo, a
     // trava da empresa já segurava; na passagem em silêncio, só a trava da configuração.
-    const bloqueado = async (trecho: string, terminou: () => boolean) => {
+    /** O salvamento está parado por uma trava que ESTA sessão da passagem segura? */
+    const bloqueado = async (passagemPid: number, trecho: string, terminou: () => boolean) => {
       for (const fim = Date.now() + 15_000; Date.now() < fim && !terminou(); await new Promise((r) => setTimeout(r, 50)))
-        if ((await q("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0 AND strpos(query, $1) > 0", [trecho])).rows.length) return true;
+        if ((await q("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $2::int = ANY(pg_blocking_pids(pid)) AND strpos(query, $1) > 0", [trecho, passagemPid])).rows.length) return true;
       return false;
     };
     for (const emSilencio of [false, true]) {
       await A.configurar({ silencioCelularDias: 1 });
       const x = await atendida(A); await eco(A, x, 2 * DIA); let salvou = false, salvando: Promise<void> | null = null, esperou = false;
-      noModelo = async () => { naLeituraDoSilencio = async () => { naLeituraDoSilencio = async () => {}; salvando = A.configurar().then(() => { salvou = true; }); esperou = await bloqueado(emSilencio ? "INSERT INTO whatsapp_atendimento_config" : "FROM empresas", () => salvou); }; if (!emSilencio) falhar(); };
+      noModelo = async () => { naLeituraDoSilencio = async (tx) => { naLeituraDoSilencio = async () => {}; const { pid } = (await tx.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]; salvando = A.configurar().then(() => { salvou = true; }); esperou = await bloqueado(pid, emSilencio ? "INSERT INTO whatsapp_atendimento_config" : "FROM empresas", () => salvou); }; if (!emSilencio) falhar(); };
       if (emSilencio) { passagem = { motivos: ["NEGOCIACAO"], em: new Date().toISOString(), resumo: "" }; silencio = true; }
       await receber(A, x, "E o preço?"); await A.worker.processarAtendimento(deps as never); noModelo = async () => {}; passagem = null; silencio = false; await noPrazo(salvando!, 15_000, "S4: salvamento depois da passagem");
       assert.equal(esperou, true, `S4: o salvamento espera a passagem${emSilencio ? " em silêncio" : ""}`); assert.equal((await conversa(A, x)).estado, "AGUARDANDO_HUMANO"); await processar(A);
@@ -260,6 +261,11 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
       assert.equal(await A.worker.processarAtendimento(deps as never), calada ? "PROCESSADA" : "ENCAMINHADA", `S4: falha geral, calada ${calada}`);
       assert.equal((await conversa(A, x)).estado, calada ? "IA" : "AGUARDANDO_HUMANO"); assert.equal((await estados(A, x, "ENTRADA")).at(-1), "FALHOU");
     }
+    // A equipe respondeu e devolveu ao Wall-e com a tarefa em andamento: a falha dela é de uma versão que já passou.
+    await A.configurar();
+    const s4n = await atendida(A); await receber(A, s4n, "E o preço?"); falharNa(/AS texto_origem FROM/, async () => { await eco(A, s4n); await agir(A, s4n, "retomar"); });
+    assert.equal(await A.worker.processarAtendimento(deps as never), "PROCESSADA", "S4: falha de tarefa antiga não é passagem"); assert.equal((await conversa(A, s4n)).estado, "IA", "S4: falha de tarefa antiga não desfaz a devolução");
+    assert.equal((await estados(A, s4n, "ENTRADA")).at(-1), "FALHOU"); assert.equal(await responde(A, s4n), true, "S4: e o Wall-e responde a próxima");
 
     // S5
     const s5 = await atendida(A); await eco(A, s5); await agir(A, s5, "encerrar");
