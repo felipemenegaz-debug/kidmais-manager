@@ -14,7 +14,7 @@ const pessoas = z.number().int().min(1).max(50);
 
 /** Recado dos horários: texto puro, uma ou mais linhas. Vazio = sem recado. Controle e emoji pela metade são recusados antes do trim: a auditoria (jsonb) não os aceita. */
 const recadoDosHorarios = z.string().transform(t => t.replace(/\r\n?/g, '\n').replace(/\t/g, ' '))
-  .pipe(z.string().refine(t => !/[\p{Cc}\p{Cs}]/u.test(t.replaceAll('\n', '')), 'O recado tem um caractere que não pode ser usado.').trim().max(RECADO_HORARIOS_MAX, `Use até ${RECADO_HORARIOS_MAX} letras no recado.`))
+  .pipe(z.string().refine(t => !/[\p{Cc}\p{Cs}]/u.test(t.replaceAll('\n', ' ')), 'O recado tem um caractere que não pode ser usado.').trim().max(RECADO_HORARIOS_MAX, `Use até ${RECADO_HORARIOS_MAX} letras no recado.`))
   .transform(t => t || null).nullable();
 
 /** Ordem e sobreposição dos períodos do mesmo dia; no máximo três por dia (regra 2). */
