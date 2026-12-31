@@ -37,7 +37,9 @@ export const salvarHorariosSchema = z.object({
 /** A chave é sorteada no aparelho da família: repetir o envio devolve o mesmo pedido e o mesmo link. */
 export const pedidoFamiliaSchema = z.object({
   unidadeId: uuid.nullable(), tipo: tipoVisita, codigo: z.string().regex(/^[A-Za-z0-9_-]{22}$/).optional(), data, inicio: horaCurta,
-  nome, telefone, pessoas, festaData: data.optional(), festaConvidados: z.number().int().min(1).max(5000).optional(), chave: z.string().uuid(),
+  nome, telefone, pessoas, festaData: data.optional(), festaConvidados: z.number().int().min(1).max(5000).optional(),
+  /** Caixa desmarcada por padrão: só chega quando a família marcou. */
+  autorizaWhatsapp: z.literal(true).optional(), chave: z.string().uuid(),
 }).strict();
 export type PedidoFamilia = z.infer<typeof pedidoFamiliaSchema>;
 

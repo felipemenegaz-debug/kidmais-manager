@@ -14,7 +14,7 @@ export function apiPublica(caminho: string, empresa?: string | null) {
  * os links já enviados.
  * A base opcional mantém as páginas do fluxo global sob /b/<código>, sem alterar o escopo das APIs.
  */
-export type PaginaPublica = "/fechamento" | "/orcamento" | "/disponibilidade" | "/saloes";
+export type PaginaPublica = "/fechamento" | "/orcamento" | "/disponibilidade" | "/saloes" | "/visita";
 
 export function paginaPublica(caminho: PaginaPublica, empresa?: string | null, base?: string | null, embutida = false) {
   // Página embutida (/e/<código>): o buffet com código próprio e, desde 10/12/2026, a empresa do endereço antigo (base);

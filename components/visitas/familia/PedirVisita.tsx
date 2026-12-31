@@ -1,0 +1,99 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type { Horario } from '@/lib/visitas/regras';
+import { paginaPublica } from '@/lib/fechamentos/rota-publica';
+import { diaCurto, horaCurta } from '../textos';
+import { chamar, ErroDaVisita, textoDoErro, useFragmento } from './api';
+import { EscolhaDeHorario } from './EscolhaDeHorario';
+import { NOME } from './textos-familia';
+import styles from './familia.module.css';
+
+export type Livres = { unidades: Array<{ id: string | null; nome: string }>; unidadeId: string | null; hoje: string | null; duracaoMin: number; horarios: Horario[] };
+const VAZIO = { nome: '', telefone: '', pessoas: '2', festaData: '', festaConvidados: '', autoriza: false, website: '' };
+
+/** O que ainda falta no formulário, na ordem da tela; a conferência que vale é a do servidor. */
+export function faltaNoPedido(f: typeof VAZIO): string | null {
+  const digitos = f.telefone.replace(/\D/g, '').length;
+  if (f.nome.trim().length < 2) return 'Informe o seu nome.';
+  if (digitos < 10 || digitos > 15) return 'Informe o WhatsApp com DDD.';
+  if (f.festaConvidados && !(Number.isInteger(Number(f.festaConvidados)) && Number(f.festaConvidados) >= 1 && Number(f.festaConvidados) <= 5000)) return 'Confira o número de convidados.';
+  return null;
+}
+
+/** A família escolhe um horário e pede a visita (189, fatia 3). Com `#convite=…`, é a degustação da unidade que convidou. */
+export default function PedirVisita({ empresa, whatsapp }: { empresa: string; whatsapp: string | null }) {
+  const fragmento = useFragmento(), convite = /^convite=([A-Za-z0-9_-]{22})$/.exec(fragmento ?? '')?.[1], comConvite = !!fragmento?.startsWith('convite=');
+  const tipo = comConvite ? 'DEGUSTACAO' : 'VISITA', nome = NOME[tipo];
+  const [unidade, setUnidade] = useState<string | null | undefined>(undefined), [versao, setVersao] = useState(0);
+  const [lido, setLido] = useState<{ de: string; livres: Livres | null } | null>(null);
+  const [escolhido, setEscolhido] = useState<Horario | null>(null), [f, setF] = useState(VAZIO);
+  const [enviando, setEnviando] = useState(false), [erro, setErro] = useState('');
+  const envio = useRef<{ pedido: string; chave: string } | null>(null);
+  const consulta = fragmento === null ? null : JSON.stringify([tipo, convite, unidade, versao]);
+
+  useEffect(() => {
+    if (!consulta) return;
+    let ativo = true;
+    // Convite cortado ao copiar: não há o que perguntar.
+    const pedir = comConvite && !convite ? Promise.resolve<Livres>({ unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] })
+      : chamar<Livres>('horarios', empresa, { tipo, codigo: convite, unidadeId: unidade });
+    pedir.then((livres) => { if (ativo) setLido({ de: consulta, livres }); })
+      .catch((e: unknown) => { if (ativo) setLido({ de: consulta, livres: e instanceof ErroDaVisita && e.codigo === 'VISITA_INDISPONIVEL' ? { unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] } : null }); });
+    return () => { ativo = false; };
+  }, [consulta, empresa, tipo, convite, comConvite, unidade]);
+
+  const carregando = !lido || lido.de !== consulta, livres = lido?.livres ?? null;
+  const mudar = (m: Partial<typeof VAZIO>) => { setF((a) => ({ ...a, ...m })); setErro(''); };
+
+  async function enviar() {
+    if (enviando || !escolhido || !livres) return;
+    const falta = faltaNoPedido(f);
+    if (falta) { setErro(falta); return; }
+    const pedido = { unidadeId: livres.unidadeId, tipo, codigo: convite, data: escolhido.data, inicio: escolhido.inicio, nome: f.nome.trim(), telefone: f.telefone, pessoas: Number(f.pessoas),
+      festaData: f.festaData || undefined, festaConvidados: f.festaConvidados ? Number(f.festaConvidados) : undefined, autorizaWhatsapp: f.autoriza || undefined };
+    // A mesma chave enquanto o pedido é o mesmo: tocar de novo depois de uma queda não cria outro.
+    const texto = JSON.stringify(pedido);
+    if (envio.current?.pedido !== texto) envio.current = { pedido: texto, chave: crypto.randomUUID() };
+    setEnviando(true); setErro('');
+    try {
+      const { token } = await chamar<{ token: string }>('pedir', empresa, { ...pedido, chave: envio.current.chave, website: f.website });
+      // Carga inteira de propósito: a página do pedido lê o link depois do # ao abrir, e o router só troca o endereço depois de desenhar.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign(`${paginaPublica('/visita', empresa)}/pedido#${token}`);
+    } catch (e) {
+      setErro(textoDoErro(e, 'Não foi possível confirmar se o pedido chegou. Confira a conexão e toque de novo: ele não vai se repetir.')); setEnviando(false);
+      if (e instanceof ErroDaVisita && e.codigo === 'HORARIO_OCUPADO') { setEscolhido(null); setVersao((v) => v + 1); }
+    }
+  }
+
+  const semHorario = livres && !livres.horarios.length;
+  return <>
+    <section className={styles.abertura}><p className={styles.olho}>Venha conhecer</p>
+      <h1>{comConvite ? 'Escolha o dia da sua degustação.' : 'Conheça o espaço antes de decidir a festa.'}</h1><p>Escolha um dia e um horário. O buffet confere e responde o seu pedido.</p></section>
+    {livres && livres.unidades.length > 1 && <div className={styles.unidades} role="group" aria-label="Unidade">{livres.unidades.map((u) =>
+      <button key={u.id ?? ''} type="button" aria-pressed={u.id === livres.unidadeId} disabled={enviando} onClick={() => { if (u.id !== livres.unidadeId) { setUnidade(u.id); setEscolhido(null); setErro(''); } }}>{u.nome}</button>)}</div>}
+    {erro && !escolhido && <p className={styles.erro} role="alert">{erro}</p>}
+    {!lido && <p className={styles.carregando} role="status">Buscando os horários…</p>}
+    {lido && !livres && <section className={styles.cartao}><h2>Não foi possível carregar os horários</h2><p>Confira a conexão e tente de novo.</p><button type="button" className={styles.primario} disabled={carregando} onClick={() => setVersao((v) => v + 1)}>Tentar de novo</button></section>}
+    {semHorario && <section className={styles.cartao}><h2>Nenhum horário aberto agora</h2><p>Fale com o buffet para combinar a sua {nome}.</p>
+      {whatsapp && <a className={styles.secundario} href={whatsapp} target="_blank" rel="noopener noreferrer">Falar com o buffet no WhatsApp</a>}</section>}
+    {livres && !semHorario && <EscolhaDeHorario key={livres.unidadeId ?? ''} horarios={livres.horarios} duracaoMin={livres.duracaoMin} nome={nome} escolhido={escolhido} aoEscolher={(h) => { setEscolhido(h); setErro(''); }}>
+      <form className={styles.form} noValidate onSubmit={(e) => { e.preventDefault(); void enviar(); }}>
+        <div className={styles.passo}><span aria-hidden="true">3</span><div><h2>Seus dados</h2></div></div>
+        <label>Seu nome<input name="nome" autoComplete="name" maxLength={120} required value={f.nome} onChange={(e) => mudar({ nome: e.target.value })} /></label>
+        <label>WhatsApp com DDD<input name="tel" type="tel" inputMode="tel" autoComplete="tel" maxLength={30} required placeholder="(00) 00000-0000" value={f.telefone} onChange={(e) => mudar({ telefone: e.target.value })} /></label>
+        <label>Quantas pessoas vão<select name="pessoas" value={f.pessoas} onChange={(e) => mudar({ pessoas: e.target.value })}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+        <div className={styles.par}>
+          <label>Data da festa (opcional)<input name="festa" type="date" min={livres.hoje ?? undefined} value={f.festaData} onChange={(e) => mudar({ festaData: e.target.value })} /></label>
+          <label>Convidados (opcional)<input name="convidados" type="number" inputMode="numeric" min={1} max={5000} value={f.festaConvidados} onChange={(e) => mudar({ festaConvidados: e.target.value })} /></label>
+        </div>
+        <label className={styles.linha}><input type="checkbox" name="aceita" checked={f.autoriza} onChange={(e) => mudar({ autoriza: e.target.checked })} />Quero receber mensagens do buffet pelo WhatsApp</label>
+        <div className={styles.armadilha} aria-hidden="true"><label>Site<input name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => mudar({ website: e.target.value })} /></label></div>
+        {erro && <p className={styles.erro} role="alert">{erro}</p>}
+        <button type="submit" className={styles.primario} disabled={enviando}>{enviando ? 'Enviando…' : `Pedir ${nome}: ${escolhido ? `${diaCurto(escolhido.data)}, ${horaCurta(escolhido.inicio)}` : ''}`}</button>
+        <p className={styles.miudo}>A {nome} só vale depois que o buffet confirmar. Usamos seus dados para responder este pedido e falar da sua festa.</p>
+      </form>
+    </EscolhaDeHorario>}
+  </>;
+}

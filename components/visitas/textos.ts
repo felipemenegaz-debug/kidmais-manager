@@ -93,17 +93,21 @@ export function visitasDoDia(itens: Visita[], data: string, unidadeId: string | 
   ]).sort((a, b) => a.inicio.localeCompare(b.inicio));
 }
 
-/** Mensagem pronta para o WhatsApp do buffet. O sistema não envia. Sem link: a página da família chega na fatia 3. `manteve`: a equipe acabou de recusar só a mudança. */
-export function mensagem(v: Visita, buffet: string, manteve = false) {
+/** Recusada ou cancelada, a degustação não pode ser pedida de novo pela página: a mensagem segue sem link. */
+export const levaLink = (v: Pick<Visita, 'tipo' | 'situacao'>) => v.tipo === 'VISITA' || !['RECUSADA', 'CANCELADA'].includes(v.situacao);
+
+/** Mensagem pronta para o WhatsApp do buffet. O sistema não envia. `link`: página do pedido; sem ele, a família responde na conversa. `manteve`: a equipe acabou de recusar só a mudança. */
+export function mensagem(v: Visita, buffet: string, manteve = false, link: string | null = null, onde = '') {
   const oi = v.nome?.trim() ? `Olá, ${v.nome.trim().split(/\s+/)[0]}!` : 'Olá!';
   const tipo = v.tipo === 'VISITA' ? 'visita' : 'degustação', quem = buffet.trim() || 'Nossa equipe';
+  const pelo = (se: string) => (link ? `\n${se}, use este link: ${link}` : ` ${se}, responda por aqui.`);
   const corpo = v.situacao === 'OUTRO_HORARIO' && v.novoHorario
-    ? `${quem} sugere outro horário para a sua ${tipo}: ${quando(v.novoHorario)}. Pode ser?${v.seguraOAtual ? ` Até você responder, continua valendo ${quando(v)}.` : ''}`
-    : v.situacao === 'CONFIRMADA' && manteve ? `Não conseguimos mudar o horário. A sua ${tipo} continua marcada: ${quando(v)}. Se não puder, responda por aqui.`
-    : v.situacao === 'CONFIRMADA' ? `${quem} confirma a sua ${tipo}: ${quando(v)}. Se precisar mudar, responda por aqui.`
-      : v.situacao === 'RECUSADA' ? `Não conseguimos receber vocês em ${quando(v)}. Se quiser outro horário, responda por aqui.`
-        : v.situacao === 'CANCELADA' ? `Precisamos cancelar a sua ${tipo} de ${quando(v)}. Se quiser outro horário, responda por aqui.`
-          : `A sua ${tipo} não ficou marcada. Se quiser um horário, responda por aqui.`;
+    ? `${quem} sugere outro horário para a sua ${tipo}: ${quando(v.novoHorario)}. Pode ser?${v.seguraOAtual ? ` Até você responder, continua valendo ${quando(v)}.` : ''}${link ? `\nConfirme por aqui: ${link}` : ''}`
+    : v.situacao === 'CONFIRMADA' && manteve ? `Não conseguimos mudar o horário. A sua ${tipo} continua marcada: ${quando(v)}.${onde && `\nEndereço: ${onde}.`}${pelo('Se não puder')}`
+    : v.situacao === 'CONFIRMADA' ? `${quem} confirma a sua ${tipo}: ${quando(v)}.${onde && `\nEndereço: ${onde}.`}${pelo('Se precisar mudar')}`
+      : v.situacao === 'RECUSADA' ? `Não conseguimos receber vocês em ${quando(v)}.${pelo('Se quiser outro horário')}`
+        : v.situacao === 'CANCELADA' ? `Precisamos cancelar a sua ${tipo} de ${quando(v)}.${pelo('Se quiser outro horário')}`
+          : `A sua ${tipo} não ficou marcada.${pelo('Se quiser um horário')}`;
   return `${oi} ${corpo}${v.recado ? `\n${v.recado}` : ''}`;
 }
 

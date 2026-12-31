@@ -4,10 +4,10 @@ import { useEffect, useState } from 'react';
 import { linkWhatsApp } from '@/lib/equipe/convites-mensagem';
 import type { detalharVisita } from '@/lib/visitas/painel';
 import { MotivoPerda } from '../admin/oportunidades/MotivoPerda';
-import { useMarketing } from '../admin/marketing/comum';
+import { enviarMarketing, useMarketing } from '../admin/marketing/comum';
 import { chaveDoHorario, EscolherHorario, Janela } from './Janela';
 import { API_VISITAS } from './usar-visitas';
-import { diaBr, maisDias, mensagem, nomeDe, quando, type DadosVisitas, type Visita } from './textos';
+import { diaBr, levaLink, maisDias, mensagem, nomeDe, quando, type DadosVisitas, type Visita } from './textos';
 import styles from './visitas.module.css';
 
 export type TipoDialogo = 'aprovar' | 'aceitou' | 'sugerir' | 'recusar' | 'cancelar' | 'avisar' | 'faltou' | 'fechou' | 'funil';
@@ -42,6 +42,15 @@ export function DialogoVisita({ tipo, visita: v, manteve, dados, gravando, falha
   const [resposta, setResposta] = useState(''), [volta, setVolta] = useState(maisDias(dados.hoje, 2)), [contato, setContato] = useState('WhatsApp');
   const [motivo, setMotivo] = useState(''), [observacao, setObservacao] = useState('');
   const [copia, setCopia] = useState('');
+  // O banco guarda só o hash do link, então cada aviso leva um link novo; os anteriores continuam abrindo.
+  const pagina = tipo === 'avisar' && levaLink(v) ? dados.pagina : null;
+  const [link, setLink] = useState<{ url: string | null } | null>(null), [tentativa, setTentativa] = useState(0);
+  useEffect(() => {
+    if (!pagina) return;
+    let ativo = true;
+    enviarMarketing<{ token?: string }>(API_VISITAS, { acao: 'link', id: v.id }).then((r) => { if (ativo) setLink({ url: r.token ? `${pagina}/pedido#${r.token}` : null }); }).catch(() => { if (ativo) setLink({ url: null }); });
+    return () => { ativo = false; };
+  }, [pagina, v.id, tentativa]);
 
   const nome = nomeDe(v), base = { id: v.id, revisao: v.revisao }, troca = v.situacao === 'TROCA_PEDIDA';
   const funil = { recebidaPor, acaoEsperada: lido?.acaoAberta?.id ?? null }, comRecado = recado.trim() ? { recado: recado.trim() } : {};
@@ -93,15 +102,17 @@ export function DialogoVisita({ tipo, visita: v, manteve, dados, gravando, falha
     case 'cancelar': return <Janela {...janela} titulo="Cancelar visita" aoEnviar={() => aoGravar({ acao: 'cancelar', ...base, ...comRecado })}>
       <p className={styles.ajuda}>{nome}, {quando(v)}. O horário volta a ficar livre.</p>{campoRecado}{pe('Cancelar visita')}</Janela>;
     case 'avisar': {
-      const texto = mensagem(v, dados.buffet, manteve);
+      const unidade = dados.unidades.find((u) => u.id === v.unidadeId)?.nome, preparando = !!pagina && !link;
+      const texto = mensagem(v, dados.buffet, manteve, link?.url, dados.endereco && [unidade, dados.endereco].filter(Boolean).join(', '));
       const copiar = async () => { setCopia(''); try { await navigator.clipboard.writeText(texto); setCopia('Mensagem copiada. Cole na conversa da família.'); } catch { setCopia('Não foi possível copiar. Selecione o texto e copie.'); } };
       return <Janela {...janela} titulo="Avisar a família" aoEnviar={() => aoGravar({ acao: 'avisada', ...base })}>
         <p className={styles.ajuda}>O sistema não manda sozinho. Envie esta mensagem à família pelo seu WhatsApp e depois toque em “Já avisei”.</p>
-        <div className={styles.campos}><label className={styles.cheio}>Mensagem para {nome}<textarea className={styles.mensagem} readOnly value={texto} /></label></div>
+        <div className={styles.campos}><label className={styles.cheio}>Mensagem para {nome}<textarea className={styles.mensagem} readOnly aria-busy={preparando} value={preparando ? 'Preparando a mensagem…' : texto} /></label></div>
+        {pagina && link && !link.url && <div className={styles.falha} role="alert"><p>Não foi possível criar o link do pedido. A mensagem está sem ele.</p><button type="button" onClick={() => { setLink(null); setTentativa((n) => n + 1); }}>Tentar de novo</button></div>}
         <p className={styles.ajuda} role="status">{copia}</p>{erro}
         <div className={styles.acoes}>
-          {v.telefone && <button type="button" className={styles.principal} onClick={() => window.open(linkWhatsApp(v.telefone!, texto), '_blank', 'noopener,noreferrer')}>Abrir no WhatsApp</button>}
-          <button type="button" onClick={() => void copiar()}>Copiar mensagem</button>
+          {v.telefone && <button type="button" className={styles.principal} disabled={preparando} onClick={() => window.open(linkWhatsApp(v.telefone!, texto), '_blank', 'noopener,noreferrer')}>Abrir no WhatsApp</button>}
+          <button type="button" disabled={preparando} onClick={() => void copiar()}>Copiar mensagem</button>
           <button type="submit" disabled={gravando}>{gravando ? 'Salvando…' : 'Já avisei'}</button>
           <button type="button" className={styles.leve} disabled={gravando} onClick={aoFechar}>Avisar depois</button>
         </div></Janela>;

@@ -103,6 +103,8 @@ CREATE TABLE public.visitas (
   pessoas smallint NOT NULL CONSTRAINT kidmais189_visita_pessoas CHECK (pessoas BETWEEN 1 AND 50),
   festa_data date,
   festa_convidados smallint CONSTRAINT kidmais189_visita_convidados CHECK (festa_convidados BETWEEN 1 AND 5000),
+  -- A família marcou "Quero receber mensagens do buffet pelo WhatsApp". Vira autorização do cliente (086) quando a visita entra no funil dele.
+  autoriza_whatsapp boolean NOT NULL DEFAULT false,
   -- Fim do prazo para o buffet responder. Passou, o horário está livre: nenhuma rotina precisa rodar.
   vence_em timestamptz,
   -- Outro horário esperando resposta: do BUFFET (a família aceita) ou da FAMILIA, numa visita confirmada (o buffet aceita).

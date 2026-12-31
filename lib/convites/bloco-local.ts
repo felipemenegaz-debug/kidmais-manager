@@ -25,6 +25,22 @@ export function enderecoUtilizavel(e: Endereco) {
   return [rua, t(e.complemento), [t(e.bairro), cidade].filter(Boolean).join(', ')].filter(Boolean).join(' - ').slice(0, 400);
 }
 
+/** Nome e endereço da única unidade do cadastro da empresa. Null: sem perfil, perfil ambíguo ou mais de uma unidade. */
+export async function unidadeDoPerfil(tx: DbExecutor, empresaId: string): Promise<{ nome: string; endereco: string } | null> {
+  if (!(await estruturaPerfilInstalada(tx))) return null;
+  // Perfil ambíguo recusa em JavaScript (nenhuma consulta falha): segue sem o cadastro, nunca com o de outra empresa.
+  // Falha de SQL sobe: a transação já está abortada.
+  const perfil = await perfilDoTenantOuNulo(tx, empresaId).catch((erro: unknown) => { if (erro instanceof ClienteServiceError) return null; throw erro; });
+  const unidades = perfil ? (await tx.query<LinhaUnidade>(
+    `SELECT u.nome, u.mesmo_endereco_sede, u.logradouro, u.numero, u.sem_numero, u.complemento, u.bairro, u.cidade, u.uf,
+            p.sede_logradouro, p.sede_numero, p.sede_sem_numero, p.sede_complemento, p.sede_bairro, p.sede_cidade, p.sede_uf
+       FROM perfil_unidades u JOIN perfil_empresas p ON p.id = u.empresa_id WHERE u.empresa_id = $1::uuid ORDER BY u.id LIMIT 2`, [perfil])).rows : [];
+  if (unidades.length !== 1) return null;
+  const u = unidades[0];
+  return { nome: (u.nome ?? '').trim(), endereco: enderecoUtilizavel(u.mesmo_endereco_sede ? { logradouro: u.sede_logradouro, numero: u.sede_numero, sem_numero: u.sede_sem_numero,
+    complemento: u.sede_complemento, bairro: u.sede_bairro, cidade: u.sede_cidade, uf: u.sede_uf } : u) };
+}
+
 /**
  * Unidade da festa lida do cadastro NO MOMENTO da publicação (P3 da D-LIB-5). A V1 tem uma unidade por perfil e nenhum
  * vínculo explícito com `estabelecimentos`: o cadastro só é usado quando a empresa tem um único estabelecimento e o perfil
@@ -35,24 +51,8 @@ async function blocoDaUnidade(tx: DbExecutor, empresaId: string, estabelecimento
     `SELECT e.nome, (SELECT count(*)::int FROM estabelecimentos x WHERE x.empresa_id = e.empresa_id AND x.status <> 'DESATIVADO') AS total
        FROM estabelecimentos e WHERE e.id = $1::uuid AND e.empresa_id = $2::uuid`, [estabelecimentoId, empresaId])).rows[0] : undefined;
   if (!estabelecimento) return { origem: 'UNIDADE', nome: ((await nomePublicoDaEmpresa(tx, empresaId, { propagarErroDeBanco: true })) ?? 'Buffet').slice(0, 400), endereco: '' };
-  let unidade: LinhaUnidade | undefined;
-  if (estabelecimento.total === 1 && await estruturaPerfilInstalada(tx)) {
-    // Perfil ambíguo recusa em JavaScript (nenhuma consulta falha): segue sem o cadastro, nunca com o de outra empresa.
-    // Falha de SQL sobe: a transação já está abortada.
-    const perfil = await perfilDoTenantOuNulo(tx, empresaId).catch((erro: unknown) => { if (erro instanceof ClienteServiceError) return null; throw erro; });
-    const unidades = perfil ? (await tx.query<LinhaUnidade>(
-      `SELECT u.nome, u.mesmo_endereco_sede, u.logradouro, u.numero, u.sem_numero, u.complemento, u.bairro, u.cidade, u.uf,
-              p.sede_logradouro, p.sede_numero, p.sede_sem_numero, p.sede_complemento, p.sede_bairro, p.sede_cidade, p.sede_uf
-         FROM perfil_unidades u JOIN perfil_empresas p ON p.id = u.empresa_id WHERE u.empresa_id = $1::uuid ORDER BY u.id LIMIT 2`, [perfil])).rows : [];
-    if (unidades.length === 1) unidade = unidades[0];
-  }
-  const nome = (unidade?.nome?.trim() || estabelecimento.nome.trim()).slice(0, 400);
-  if (!unidade) return { origem: 'UNIDADE', nome, endereco: '' };
-  const endereco = unidade.mesmo_endereco_sede
-    ? enderecoUtilizavel({ logradouro: unidade.sede_logradouro, numero: unidade.sede_numero, sem_numero: unidade.sede_sem_numero,
-      complemento: unidade.sede_complemento, bairro: unidade.sede_bairro, cidade: unidade.sede_cidade, uf: unidade.sede_uf })
-    : enderecoUtilizavel(unidade);
-  return { origem: 'UNIDADE', nome, endereco };
+  const unidade = estabelecimento.total === 1 ? await unidadeDoPerfil(tx, empresaId) : null;
+  return { origem: 'UNIDADE', nome: (unidade?.nome || estabelecimento.nome.trim()).slice(0, 400), endereco: unidade?.endereco ?? '' };
 }
 
 /**

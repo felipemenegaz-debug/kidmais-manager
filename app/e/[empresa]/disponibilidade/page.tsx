@@ -2,6 +2,7 @@ import DisponibilidadePublica from "@/components/disponibilidade/Disponibilidade
 import { MarcaPublicaProvider } from "@/components/fechamento/MarcaPublica";
 import CapturarCliqueMeta from "@/components/marketing/meta/CapturarCliqueMeta";
 import { idDaEmpresaPublicaLegada } from "@/lib/comercial/empresa-publica-legada";
+import { linkParaVisitar } from "@/lib/visitas/pagina-publica";
 import { exigirPaginaEmbutidaOuLegada } from "../pagina-embutida";
 
 export const dynamic = "force-dynamic";
@@ -14,14 +15,14 @@ export default async function DisponibilidadeEmbutidaPage({ params }: { params: 
     const empresaIdMeta = idDaEmpresaPublicaLegada();
     return <>
       {empresaIdMeta && <CapturarCliqueMeta empresaId={empresaIdMeta} />}
-      <DisponibilidadePublica base={pagina.codigo} />
+      <DisponibilidadePublica base={pagina.codigo} visita={await linkParaVisitar(pagina.codigo)} />
     </>;
   }
   const { empresa } = pagina;
   return (
     <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}>
       <CapturarCliqueMeta empresaId={empresa.id} />
-      <DisponibilidadePublica empresa={empresa.codigo} />
+      <DisponibilidadePublica empresa={empresa.codigo} visita={await linkParaVisitar(empresa.codigo)} />
     </MarcaPublicaProvider>
   );
 }

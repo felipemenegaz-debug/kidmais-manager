@@ -749,6 +749,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   for (const d of EVENTOS) if (d.prefixo === "[Kidmais equipe]") pilotoOuAntes.add(`${d.prefixo} ${d.evento}`);
   // 6c-1: os dois pares do `[db]` são usados por lib/log/consulta-lenta.ts (conferido pela regra do servidor inteiro e por lib/log/consulta-lenta.test.ts).
   for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
+  // Visita marcada pela família (189): os dois pares são usados por lib/visitas/aviso-equipe.ts (conferidos pela regra do servidor inteiro).
+  for (const par of ["[visitas] aviso à equipe não saiu", "[visitas] aviso à equipe falhou"]) pilotoOuAntes.add(par);
   // 6b-2d: os pares do atendimento são conferidos pelo próprio lote (abaixo), com a mesma regra de nenhuma declaração sobrando.
   for (const [, p, e] of LOTE_6B2D) pilotoOuAntes.add(`${p} ${e}`);
   // 6b-2e-1: idem, conferidos pelo lote do MCP e do OAuth (abaixo).

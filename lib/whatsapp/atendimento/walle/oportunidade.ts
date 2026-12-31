@@ -454,7 +454,7 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
     }
     // 189: a visita não guarda nome nem telefone; saem o recado e os dados da festa. O link enviado à família deixa de abrir
     // pela marca de anonimizado (lib/visitas).
-    if (comVisitas) await tx.query('UPDATE visitas SET recado=NULL,festa_data=NULL,festa_convidados=NULL,revisao=revisao+1,atualizada_em=clock_timestamp() WHERE empresa_id=$1 AND contato_id=$2', [empresa, v.contato_id]);
+    if (comVisitas) await tx.query('UPDATE visitas SET recado=NULL,festa_data=NULL,festa_convidados=NULL,autoriza_whatsapp=false,revisao=revisao+1,atualizada_em=clock_timestamp() WHERE empresa_id=$1 AND contato_id=$2', [empresa, v.contato_id]);
     await tx.query('UPDATE whatsapp_atendimento_oportunidades SET anonimizado_em=clock_timestamp(),conversa_id=NULL WHERE contato_id=$1', [v.contato_id]);
     if (v.residuo) revisarIds.push(v.contato_id); else anonimizados++;
   }
