@@ -36,10 +36,11 @@ function convites(comConvite: boolean, noPlano = true) {
 }
 
 type Post = { url: string; corpo: Record<string, unknown> };
-function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: number; json: () => Promise<unknown> }>>, eq: unknown = equipe, prestadores: unknown[] = []) {
+function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: number; json: () => Promise<unknown> }>>, eq: unknown = equipe, prestadores: unknown[] = [], recusa: (url: string) => boolean = () => false) {
   const posts: Post[] = [];
   const adminFetch = async (url: string, init?: { method?: string; body?: string }) => {
     if (init?.method === 'POST') { posts.push({ url, corpo: JSON.parse(init.body!) }); return respostasPost.shift()!(); }
+    if (recusa(url)) return { status: 503, json: async () => ({ ok: false, erro: 'Indisponível.' }) };
     const data = url.endsWith('/equipe') ? (typeof eq === 'function' ? (eq as () => unknown)() : eq) : url.includes('prestadores') ? { prestadores } : c();
     return { status: 200, json: async () => ({ ok: true, data: await data }) };
   };
@@ -1842,4 +1843,110 @@ test('proposta C (Astra r5): todas as vagas encerradas e sem sugestão possível
   const a = await pronto(montar(convitesB2, [], eq as unknown as typeof equipe, prestadoresB2));
   const mais = elementos(a).find(e => e.type === 'details' && 'data-mais' in e.props);
   assert.match(texto(a), /Pacote não identificado\./); assert.doesNotMatch(texto(mais), /Pacote não identificado/);
+});
+
+/** Texto da área que o leitor de tela lê (uma só, sempre montada). */
+const anuncioDe = (a: unknown) => { const xs = elementos(a).filter(e => 'data-anuncio' in e.props); assert.equal(xs.length, 1); assert.equal(xs[0].props.role, 'status'); return texto(xs[0]); };
+const ENVIANDO = 'Enviando… aguarde a resposta.';
+
+test('leitor de tela (31/12): "Gerando o link novo de…" é lido pela área fixa, uma vez só; na lista fica só para a vista', async () => {
+  await comJanela(async () => {
+    let soltar!: () => void; const espera = new Promise<void>(r => { soltar = r; });
+    const m = await filaAberta([async () => { await espera; return ok({ vagaId: G(2), ofertaId: 'of2', segredo: 'N'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })(); }]);
+    let a = await clicar(m, 'Gerar link novo: Bia Lima');
+    const gerando = /^Gerando o link novo de Bia\. Até lá, fica fora das mensagens\.$/;
+    assert.match(anuncioDe(a), gerando);
+    const ps = elementos(a).filter(e => e.type === 'p' && gerando.test(texto(e)));
+    assert.equal(ps.length, 2, 'a área fixa e a frase à vista na lista');
+    assert.equal(ps.filter(e => e.props.role === 'status').length, 1, 'anunciado uma vez só');
+    soltar(); for (let i = 0; i < 8; i++) await tique();
+    a = m.render(); assert.doesNotMatch(anuncioDe(a), /Gerando|Enviando/);
+  }, { prazoMinutos: '1440' });
+});
+
+test('leitor de tela (31/12): reabrir o convite de quem foi para a espera diz "Enviando…", não "Gerando o link novo"', async () => {
+  await comJanela(async () => {
+    let estado = 'ABERTA', soltar!: () => void; const espera = new Promise<void>(r => { soltar = r; });
+    const naEspera = () => (estado === 'ESPERA' ? { espera: [{ ofertaId: 'of2', prestadorId: 'p2', nome: 'Bia Lima', desde: '2027-06-01T10:00', podeReabrir: true }] } : {});
+    const m = await filaAberta([ok({ vagaIds: ['x'] }), async () => { await espera; return ok({ vagaId: G(2), ofertaId: 'nova', segredo: 'R'.repeat(43), prazo: '2027-06-04T15:00:00.000Z' })(); }], () => estado, undefined, naEspera);
+    estado = 'ESPERA'; await clicar(m, 'Mais uma vaga de Garçom');
+    await acionar(elementos(linhaDe(m.render(), 'Bia Lima')!).find(e => e.type === 'button' && /^Reabrir convite/.test(texto(e)))!);
+    const a = m.render();
+    assert.equal(m.posts.at(-1)!.corpo.acao, 'reabrir_espera');
+    assert.equal(anuncioDe(a), ENVIANDO); assert.doesNotMatch(texto(a), /Gerando o link novo/);
+    soltar(); for (let i = 0; i < 8; i++) await tique();
+  }, { prazoMinutos: '1440' });
+});
+
+test('leitor de tela (31/12): na chamada com três comandos o "Enviando…" não sai da área entre um e outro; fechar o formulário o tira', async () => {
+  await comJanela(async () => {
+    const srv = servidor([]); let segurar = false; const presas: Array<() => void> = [];
+    const eq = () => (segurar ? new Promise(r => { presas.push(() => r(equipe)); }) : equipe);
+    const m = comServidor(srv, eq);
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    segurar = true;
+    await salvar(m);
+    // Cada recarga entre comandos fica presa: o texto continua o mesmo, então nada novo é anunciado.
+    for (const feitos of [['adicionar_reserva'], ['adicionar_reserva', 'aprovar_reserva']]) {
+      for (let i = 0; i < 20; i++) await tique();
+      assert.deepEqual(acoes(m), feitos); assert.equal(presas.length, 1, 'parada na recarga');
+      assert.equal(anuncioDe(m.render()), ENVIANDO);
+      presas.shift()!();
+    }
+    for (let i = 0; i < 20; i++) await tique();
+    assert.deepEqual(acoes(m), ['adicionar_reserva', 'aprovar_reserva', 'criar_oferta']);
+    segurar = false; presas.shift()!();
+    assert.match(anuncioDe(await assentar(m)), /^Convite criado para Bia Lima\./);
+  }, CAMPOS);
+  await comJanela(async () => {
+    const srv = servidor([]); let segurar = false; let soltar: () => void = () => undefined;
+    const m = comServidor(srv, () => (segurar ? new Promise(r => { soltar = () => r(equipe); }) : equipe));
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    segurar = true;
+    await salvar(m);
+    assert.equal(anuncioDe(m.render()), ENVIANDO);
+    assert.equal(anuncioDe(await clicar(m, 'Cancelar')), '', 'a chamada acabou ali: nada mais está sendo enviado');
+    segurar = false; soltar();
+    assert.equal(anuncioDe(await assentar(m)), ''); assert.deepEqual(acoes(m), ['adicionar_reserva']);
+  }, CAMPOS);
+});
+
+test('releitura recusada pelo servidor (ok: false), em qualquer das três leituras, também oferece "Recarregar a equipe"', async () => {
+  for (const qual of [/\/equipe$/, /prestadores/, /\/convites$/]) await comJanela(async () => {
+    let recusar = false;
+    const m = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES })], equipe, [], url => recusar && qual.test(url));
+    await pronto(m);
+    recusar = true;
+    let a = await clicar(m, 'Remover Ana Souza');
+    let alerta = elementos(a).find(e => e.props.role === 'alert');
+    assert.ok(alerta, String(qual)); assert.match(texto(alerta), /O comando foi salvo, mas não foi possível recarregar a equipe/);
+    assert.ok(botao(alerta, 'Recarregar a equipe'));
+    a = await clicar(m, 'Recarregar a equipe');
+    alerta = elementos(a).find(e => e.props.role === 'alert');
+    assert.ok(alerta && botao(alerta, 'Recarregar a equipe'), 'recusou de novo: o botão continua');
+    recusar = false;
+    a = await clicar(m, 'Recarregar a equipe');
+    assert.equal(elementos(a).some(e => e.props.role === 'alert'), false);
+    assert.equal(botao(a, 'Recarregar a equipe'), undefined);
+  });
+});
+
+test('leitor de tela (31/12): a área esvazia quando o envio termina em erro, em avisos ou sem confirmação', async () => {
+  const finais: Array<[string, Resposta]> = [
+    ['erro', async () => ({ status: 409, json: async () => ({ ok: false, codigo: 'CONFLITO', erro: 'Não foi possível.' }) })],
+    ['avisos', async () => ({ status: 409, json: async () => ({ ok: false, codigo: 'AVISOS', erro: 'Confira', avisos: [{ tipo: 'CONFLITO', mensagem: 'Já tem outra festa.' }] }) })],
+    ['incerto', async () => { throw new Error('rede'); }],
+  ];
+  for (const [nome, final] of finais) await comJanela(async () => {
+    let soltar!: () => void; const espera = new Promise<void>(r => { soltar = r; });
+    const m = montar(() => convites(false), [async () => { await espera; return final(); }]);
+    await pronto(m);
+    assert.equal(anuncioDe(await clicar(m, 'Remover Ana Souza')), ENVIANDO, nome);
+    soltar(); for (let i = 0; i < 8; i++) await tique();
+    const a = m.render();
+    assert.equal(anuncioDe(a), '', nome);
+    assert.ok(elementos(a).some(e => /^alert/.test(String(e.props.role ?? ''))), nome + ': quem fala agora é o alerta');
+  });
 });
