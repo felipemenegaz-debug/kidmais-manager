@@ -16,7 +16,7 @@ import { contextoNaFila, destinatariosAutorizados, limparAvisoEquipe, marcaNaFil
 import { registroDaPausa, registroDoBloqueio } from './walle/entendimento.ts';
 import { clientesDoNumero, pesquisaInstalada, suprimirPesquisas } from '../../satisfacao/supressao.ts';
 import { elegivelParaMensagem } from '../../marketing/automacoes/preferencias.ts';
-import { chaveMultiempresa, direitoAudioAtendimento, empresaOperaAtendimento, escritaPermitida, identificadorUnico, limparColisoesExpiradas, marcarEcoComIdDeSaida, pilotoOpcional, saidasDoIdentificador, travarAudioDaEmpresa, travarProvedor } from './multiempresa.ts';
+import { chaveMultiempresa, direitoAudioAtendimento, empresaOperaAtendimento, escritaPermitida, identificadorUnico, lerPortao, limparColisoesExpiradas, marcarEcoComIdDeSaida, pilotoOpcional, saidasDoIdentificador, travarAudioDaEmpresa, travarProvedor } from './multiempresa.ts';
 // O worker usa o mesmo resumo de pausa (sem importar o entendimento do Wall-e).
 export { registroDaPausa };
 
@@ -340,7 +340,7 @@ export async function encaminharAudioNaoTranscrito(tx: DbExecutor, conversa: Con
   if (conversa.estado !== 'IA' || conversa.nao_contatar) return;
   if (await tem082(tx)) {
     // F3: a equipe já está respondendo pelo celular; a conversa não entra na fila nem perde a volta do Wall-e.
-    if (await silencioPeloCelular(tx, conversa.id, await configuracao(tx, conversa.empresa_id))) return;
+    if (await lerPortao('LEITURA_SILENCIO', async () => silencioPeloCelular(tx, conversa.id, await configuracao(tx, conversa.empresa_id)))) return;
     const passagem = { ...passagemSemRespostaAutomatica(conversa.contexto, em, false), origem: 'AUDIO_NAO_TRANSCRITO' };
     await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb${marcaNaFila(true, "'AGUARDANDO_HUMANO'", '$2::jsonb')},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1`, [conversa.id, JSON.stringify(passagem)]);
   } else {

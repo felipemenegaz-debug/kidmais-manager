@@ -388,8 +388,12 @@ async function limparAudiosSemDireito(empresa: string, ambiente: string) {
     return 0;
   }
 }
+/** Silêncio em vigor para esta tarefa, lido pelo portão: falha passageira da leitura devolve a tarefa à fila, nunca a equipe. */
+const estaCalada = (tx: DbExecutor, mensagem: Mensagem, conversaId: string, config: ConfiguracaoAtendimento | null) =>
+  lerPortao('LEITURA_SILENCIO', async () => automaticaCalada(tx, mensagem, conversaId, config, await tem082(tx)));
 async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Conversa, config: ConfiguracaoAtendimento) {
-    const calada = await automaticaCalada(tx, mensagem, conversa.id, config, await tem082(tx));
+    // Sem travar a configuração: a reserva corre sob a trava do rodízio, onde nada espera. Quem decide é o passo seguinte.
+    const calada = await estaCalada(tx, mensagem, conversa.id, config);
     const valido = !calada && mensagemAindaValida(mensagem,conversa);
     if (mensagem.entrada_midia_tipo === 'AUDIO' && mensagem.texto === null && (!valido || entradaVencida(mensagem))) {
       const obsoleta = await existeEntradaPosteriorTratada(tx, mensagem);
@@ -407,10 +411,11 @@ async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Co
 /**
  * F3 do Essencial: o buffet aumentou os dias de silêncio enquanto a tarefa corria. O resultado automático não é aplicado (nem
  * saída, nem passagem, nem consumo): a entrada termina como histórico e a conversa segue com o Wall-e, quieta. Sob a trava da
- * conversa, ANTES de gravar qualquer coisa. Pedido de parar ou de pausa não passa por aqui: vale também no silêncio.
+ * conversa, ANTES de gravar qualquer coisa, com a configuração lida em FOR SHARE: um salvamento simultâneo ou já vale aqui ou
+ * espera esta transação. Pedido de parar ou de pausa não passa por aqui: vale também no silêncio.
  */
 async function calouNoMeio(tx: DbExecutor, mensagem: Mensagem, conversaId: string, config: ConfiguracaoAtendimento | null) {
-  if (!(await automaticaCalada(tx, mensagem, conversaId, config, await tem082(tx)))) return false;
+  if (!(await estaCalada(tx, mensagem, conversaId, config))) return false;
   await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
   return true;
 }
@@ -585,7 +590,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       const vigente = await configuracaoPortao(tx, empresa, true);
       const revogada = !mensagem.autor_usuario_id && !ehEncaminhamentoFixo(mensagem) && ((await tx.query("SELECT 1 FROM whatsapp_atendimento_config c JOIN whatsapp_atendimento_mensagens m ON m.empresa_id=c.empresa_id AND m.ambiente=c.ambiente WHERE m.id=$1 AND c.empresa_id=$2 AND c.ambiente=$3 AND c.atualizada_em > m.criada_em", [mensagem.id, empresa, ambiente])).rows.length > 0
         || !(await materialAindaAutorizado(tx, mensagem, empresa, ambiente)));
-      const calada = await automaticaCalada(tx, mensagem, atual.id, vigente, await tem082(tx));
+      const calada = await estaCalada(tx, mensagem, atual.id, vigente);
       const valida = !calada && mensagemAindaValida(mensagem,atual);
       const ok = empresaAtiva && autorAtivo && !revogada && contatoPermitido(atual.contato) && valida && atendimentoAtivo() && vigente?.ativo && await opera(tx);
       // Fatia 9 (Astra r4 da fatia 8, P-F8-3): a contingência fica isenta da revogação, mas o texto é RECOMPOSTO aqui com a
@@ -725,16 +730,17 @@ async function pausarSemMarca(mensagem: Mensagem) {
  */
 async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSemResposta, 'LIMITE_DIARIO' | 'LIMITE_MENSAL'>, limite: LimitePassagem, opera?: (tx: DbExecutor) => Promise<boolean>) {
   const empresa = mensagem.empresa_id;
-  await withTransaction(async tx => {
+  return withTransaction(async tx => {
     const empresaAtiva = await empresaAtivaPortao(tx, empresa);
     const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 FOR UPDATE', [mensagem.conversa_id, empresa, mensagem.ambiente])).rows[0];
-    if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !(await configuracaoPortao(tx, empresa))?.ativo || (opera && !(await opera(tx)))) {
-      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return;
+    const vigente = await configuracaoPortao(tx, empresa, true);
+    if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !vigente?.ativo || (opera && !(await opera(tx)))) {
+      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return 'ENCAMINHADA' as const;
     }
-    if (await calouNoMeio(tx, mensagem, atual.id, await configuracao(tx, empresa))) return;
+    if (await calouNoMeio(tx, mensagem, atual.id, vigente)) return 'PROCESSADA' as const;
     await encaminharSemResposta(tx, atual, mensagem, origem, limite);
+    return 'ENCAMINHADA' as const;
   });
-  return 'ENCAMINHADA' as const;
 }
 /** F2 do Essencial: o que a equipe lê quando o limite do mês parou a conversa. Sem contagem ⇒ não apurável; com saldo ⇒ a
  *  resposta é que não cabia (texto + PDF), e o Wall-e segue nas outras conversas. */
@@ -811,6 +817,8 @@ async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Men
       return 'PROCESSADA' as const;
     }
     await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4 AND estado='PROCESSANDO'", escopo);
+    // Trava o prazo do silêncio que encaminharAudioNaoTranscrito relê.
+    await configuracaoPortao(tx, empresa, true);
     await encaminharAudioNaoTranscrito(tx, atual);
     return 'ENCAMINHADA' as const;
   });
@@ -862,7 +870,7 @@ async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem, origem: 
   await withTransaction(async tx => {
     const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
     if (!atual || !mensagemAindaValida(mensagem, atual)) { await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return; }
-    if (!pedePausa(passagem) && await calouNoMeio(tx, mensagem, atual.id, await configuracao(tx, empresa))) return;
+    if (!pedePausa(passagem) && await calouNoMeio(tx, mensagem, atual.id, await configuracaoPortao(tx, empresa, true))) return;
     // Rodada 22: pedido de parar sem bloqueio definitivo marca a conversa: nenhum envio automático depois (só a equipe).
     // B5: a marca sempre registra a origem (FILA = barreira do worker; WALLE = silêncio do Wall-e).
     const marca = passagem.motivos.includes('PARAR_A_CONFIRMAR') ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em: passagem.em, origem } } : {};
@@ -879,16 +887,16 @@ async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem, origem: 
  */
 async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' | 'PROCESSADA', opera: (tx: DbExecutor) => Promise<boolean>, agoraFrase: () => Date, causa: CausaSilencio = 'FALHA_AO_RESPONDER') {
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
-  await withTransaction(async tx => {
+  return withTransaction(async tx => {
     const empresaAtiva = await empresaAtivaPortao(tx, empresa);
     const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 FOR UPDATE', [mensagem.conversa_id, empresa, ambiente])).rows[0];
-    const vigente = empresaAtiva && atual && mensagemAindaValida(mensagem, atual) && atendimentoAtivo() ? await configuracaoPortao(tx, empresa) : null;
+    const vigente = empresaAtiva && atual && mensagemAindaValida(mensagem, atual) && atendimentoAtivo() ? await configuracaoPortao(tx, empresa, true) : null;
     const valido = Boolean(vigente?.ativo && await opera(tx));
     if (!valido || !vigente) {
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
-      registrar('[Atendimento WhatsApp]', 'entrada cancelada pelo portão', { motivo: 'PORTAO_ENCAMINHAMENTO' }); return;
+      registrar('[Atendimento WhatsApp]', 'entrada cancelada pelo portão', { motivo: 'PORTAO_ENCAMINHAMENTO' }); return 'ENCAMINHADA' as const;
     }
-    if (await calouNoMeio(tx, mensagem, atual.id, vigente)) return;
+    if (await calouNoMeio(tx, mensagem, atual.id, vigente)) return 'PROCESSADA' as const;
     // 3b: o texto fixo de encaminhamento também conta para a Meta; sem vaga no teto, a equipe recebe em silêncio. O estado
     // final da entrada fica DENTRO do savepoint (Astra r2, P3): sem vaga, ele é desfeito e encaminharSemResposta acha a
     // entrada em PROCESSANDO e a deixa PROCESSADA (LIMITE_MENSAL), em vez de FALHOU.
@@ -906,8 +914,8 @@ async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' |
       com082 ? [atual.id, empresa, ambiente, mensagem.id, texto, versao, fonteEncaminhamento()] : [atual.id, empresa, ambiente, mensagem.id, texto, versao])).rows.length;
     });
     if (coube !== true) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL', coube);
+    return 'ENCAMINHADA' as const;
   });
-  return 'ENCAMINHADA' as const;
 }
 
 /**
