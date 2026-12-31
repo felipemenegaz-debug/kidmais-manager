@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Client } from "pg";
 import type { DbExecutor } from "../db/contracts.ts";
-import { gravarFaixasPacote, lerFaixasPacote, pacotesComPrecoAConfirmar } from "./pacote-precos.ts";
+import { aplicarPrecoDaRevisao, gravarFaixasPacote, lerFaixasPacote, pacotesComPrecoAConfirmar, publicarTabelaSucessora, substituirPrecosPacoteNaTabela } from "./pacote-precos.ts";
 import { conectarDescartavel, encerrarDescartavel } from "./postgres-descartavel.ts";
 import { buscarPrecoPacoteAplicavel } from "./repositories/comercial.repository.ts";
 
@@ -153,7 +153,7 @@ test("faixas antigas continuam cobrando e ficam a confirmar, com proposta", asyn
   const leitura = await lerFaixasPacote(tx, A, pacoteA, limites);
   assert.equal(leitura.aConfirmar, true);
   assert.deepEqual(leitura.proposta?.map((p) => [p.convidados, p.valor]), [[50, "4500.00"], [60, "4900.00"], [90, "6100.00"], [100, "6100.00"]]);
-  assert.equal((await pacotesComPrecoAConfirmar(tx, A)).has(pacoteA), true);
+  assert.equal((await pacotesComPrecoAConfirmar(tx, A)).has(pacoteA), false, "faixas se editam direto: a conversão não é pendência");
   const preco = await buscarPrecoPacoteAplicavel({ tabelaPrecoId: tabela, pacoteId: pacoteA, categoriaHorario: "PADRAO", convidados: 53 }, tx);
   assert.equal(preco?.tipoCalculo, "FIXO");
   assert.equal(preco?.valor, 4500, "até confirmar, 53 paga a faixa 50–59");
@@ -225,6 +225,97 @@ test("o servidor recusa preço menor que o anterior sem gravar nada", async () =
     /igual ou maior/,
   );
   assert.equal(await corrente(A), antes);
+});
+
+test("importar com nobre e promocional e editar na tela: só o horário mudado muda de preço", async () => {
+  const C = await empresa("C");
+  const p = await pacote(C, `P92C${sufixo}`.toUpperCase());
+  const vizinho = await pacote(C, `P92V${sufixo}`.toUpperCase());
+  const grade = (base: number) => [
+    { min: 50, max: 50, valor: base }, { min: 51, max: 60, valor: base + 700 }, { min: 61, max: 100, valor: base + 1400 },
+  ];
+  await emTransacao(() => publicarTabelaSucessora(tx, C, ctx(C), async (t) => {
+    for (const id of [p, vizinho]) {
+      await substituirPrecosPacoteNaTabela(tx, t, id, { tipo: "FAIXAS", grades: [{ categoria: "NOBRE", faixas: grade(8890) }, { categoria: "PADRAO", faixas: grade(8490) }] });
+    }
+    return {};
+  }));
+  const importada = await corrente(C);
+  const cotar = async (tabelaPrecoId: string, pacoteId: string, categoriaHorario: "PADRAO" | "NOBRE") => Promise.all(
+    [50, 51, 55, 60, 61, 100].map(async (convidados) => (await buscarPrecoPacoteAplicavel({ tabelaPrecoId, pacoteId, categoriaHorario, convidados }, tx))?.valor),
+  );
+  const leitura = await lerFaixasPacote(tx, C, p, limites);
+  assert.equal(leitura.porFaixa, true);
+  assert.equal(leitura.editavel, false, "preço único não entra: apagaria a diferença");
+  const grades = leitura.grades!.map((g) => ({ categoria: g.categoria as "NOBRE" | "PADRAO", faixas: g.faixas }));
+
+  await emTransacao(() => gravarFaixasPacote(tx, C, p, { grades, anteriores: grades }, limites, ctx(C)));
+  assert.equal(await corrente(C), importada, "salvar sem mudar o preço não publica tabela");
+
+  const mudadas = grades.map((g) => g.categoria === "NOBRE"
+    ? { ...g, faixas: g.faixas.map((f) => f.convidadosMin === 51 ? { ...f, valor: "9.790" } : f) } : g);
+  await emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas, anteriores: grades }, limites, ctx(C)));
+  const editada = await corrente(C);
+  const atuais = async () => (await lerFaixasPacote(tx, C, p, limites)).grades!.map((g) => ({ categoria: g.categoria as "NOBRE" | "PADRAO", faixas: g.faixas }));
+  const lidas = await atuais();
+  assert.notEqual(editada, importada);
+  assert.deepEqual(await cotar(editada, p, "NOBRE"), [8890, 9790, 9790, 9790, 10290, 10290]);
+  assert.deepEqual(await cotar(editada, p, "PADRAO"), [8490, 9190, 9190, 9190, 9890, 9890]);
+  assert.deepEqual(await cotar(editada, vizinho, "NOBRE"), [8890, 9590, 9590, 9590, 10290, 10290], "o outro pacote não muda");
+  assert.deepEqual(await cotar(importada, p, "NOBRE"), [8890, 9590, 9590, 9590, 10290, 10290], "a tabela já usada não é reescrita");
+
+  // Recusas sem gravar nada: preço único, horário faltando e faixa apagada.
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, [{ convidadosMin: 50, convidadosMax: 100, valor: "9000" }], limites, ctx(C))), /conforme o horário/);
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas.slice(0, 1), anteriores: lidas }, limites, ctx(C))), /horários deste pacote mudaram/);
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: mudadas.map((g) => ({ ...g, faixas: g.faixas.filter((f) => f.convidadosMin !== 51) })), anteriores: lidas }, limites, ctx(C))), /falta o preço de 51 a 60 convidados/);
+  // Outra aba, aberta antes, muda só o promocional: enviaria também o nobre antigo e desfaria o reajuste.
+  const abaAntiga = grades.map((g) => g.categoria === "PADRAO" ? { ...g, faixas: g.faixas.map((f) => ({ ...f, valor: String(Number(f.valor) + 50) })) } : g);
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, p, { grades: abaAntiga, anteriores: grades }, limites, ctx(C))), /mudaram depois que você abriu a tela/);
+  await recusa(emTransacao(() => aplicarPrecoDaRevisao(tx, C, p, vizinho, { grades: abaAntiga, anteriores: grades }, limites, ctx(C))), /mudaram depois que você abriu a tela/);
+  assert.equal(await corrente(C), editada);
+
+  // Pacote já usado em festa: a revisão recebe o preço novo e o pacote original mantém o dele.
+  const revisado = await pacote(C, `P92R${sufixo}`.toUpperCase());
+  const daRevisao = mudadas.map((g) => g.categoria === "PADRAO" ? { ...g, faixas: g.faixas.map((f) => ({ ...f, valor: String(Number(f.valor) + 100) })) } : { ...g, faixas: g.faixas.map((f) => ({ ...f, valor: f.valor === "9.790" ? "9790.00" : f.valor })) });
+  await emTransacao(() => aplicarPrecoDaRevisao(tx, C, p, revisado, { grades: daRevisao, anteriores: lidas }, limites, ctx(C)));
+  const final = await corrente(C);
+  assert.deepEqual(await cotar(final, revisado, "PADRAO"), [8590, 9290, 9290, 9290, 9990, 9990]);
+  assert.deepEqual(await cotar(final, revisado, "NOBRE"), [8890, 9790, 9790, 9790, 10290, 10290]);
+  assert.deepEqual(await cotar(final, p, "PADRAO"), [8490, 9190, 9190, 9190, 9890, 9890]);
+
+  // Faixa sem fim só é publicada em pacote sem máximo. Salvar na tela define o máximo, e a faixa passa a terminar nele.
+  const aberto = await pacote(C, `P92F${sufixo}`.toUpperCase());
+  await tx.query("UPDATE pacotes SET convidados_maximos = NULL WHERE id = $1::uuid", [aberto]);
+  const importar = (precos: Parameters<typeof substituirPrecosPacoteNaTabela>[3]) => emTransacao(() => publicarTabelaSucessora(tx, C, ctx(C), async (t) => {
+    await substituirPrecosPacoteNaTabela(tx, t, aberto, precos);
+    return {};
+  }));
+  await importar({ tipo: "FAIXAS", grades: [{ categoria: "GERAL", faixas: [{ min: 50, max: null, valor: 8000 }] }] });
+  // Pacote já usado que ganha o máximo SEM mexer no preço: a revisão mantém o valor e fecha a faixa; o original não muda.
+  const revisadoAberto = await pacote(C, `P92G${sufixo}`.toUpperCase());
+  await emTransacao(() => aplicarPrecoDaRevisao(tx, C, aberto, revisadoAberto, null, limites, ctx(C)));
+  const faixasDe = async (id: string) => (await tx.query<{ minimo: number; maximo: number | null; valor: string }>(
+    "SELECT convidados_min AS minimo, convidados_max AS maximo, valor::text AS valor FROM precos_pacote WHERE tabela_preco_id = $1::uuid AND pacote_id = $2::uuid AND ativo",
+    [await corrente(C), id])).rows.map((r) => [r.minimo, r.maximo, Number(r.valor)]);
+  assert.deepEqual(await faixasDe(revisadoAberto), [[50, 100, 8000]]);
+  assert.deepEqual(await faixasDe(aberto), [[50, null, 8000]]);
+
+  const sem = [{ categoria: "GERAL" as const, faixas: [{ convidadosMin: 50, convidadosMax: null, valor: "8000.00" }] }];
+  const semNova = [{ ...sem[0], faixas: [{ ...sem[0].faixas[0], valor: "8.500" }] }];
+  await emTransacao(async () => {
+    await tx.query("UPDATE pacotes SET convidados_maximos = 100 WHERE id = $1::uuid", [aberto]);
+    return gravarFaixasPacote(tx, C, aberto, { grades: semNova, anteriores: sem }, limites, ctx(C));
+  });
+  assert.deepEqual(await cotar(await corrente(C), aberto, "NOBRE"), [8500, 8500, 8500, 8500, 8500, 8500]);
+  const escopo = await tx.query<{ cobertura_continua: boolean; valor: string; maximo: number | null }>(
+    `SELECT e.cobertura_continua, pp.valor::text AS valor, pp.convidados_max AS maximo FROM tabela_preco_escopos e
+       JOIN precos_pacote pp ON pp.tabela_preco_id = e.tabela_preco_id AND pp.pacote_id = e.pacote_id
+      WHERE e.tabela_preco_id = $1::uuid AND e.pacote_id = $2::uuid`, [await corrente(C), aberto]);
+  assert.deepEqual(escopo.rows.map((r) => [r.cobertura_continua, Number(r.valor), r.maximo]), [[true, 8500, 100]]);
+
+  // Uma importação troca o modelo de cobrança com a tela aberta: a resposta manda abrir o pacote de novo.
+  await importar({ tipo: "POR_CONVIDADO", minimo: 50, maximo: 100, valor: 190 });
+  await recusa(emTransacao(() => gravarFaixasPacote(tx, C, aberto, { grades: sem, anteriores: semNova }, limites, ctx(C))), /mudaram depois que você abriu a tela/);
 });
 
 test("rollback da 092 recusado enquanto houver pontos", async () => {

@@ -54,18 +54,13 @@ const edicao = {
   faixas: {
     editavel: true,
     aviso: null,
-    faixas: [
-      { convidadosMin: 20, convidadosMax: 30, valor: '6490.00' },
-      { convidadosMin: 31, convidadosMax: 40, valor: '7390.00' },
-      { convidadosMin: 41, convidadosMax: 50, valor: '8190.00' },
-    ],
-    // 092: faixas antigas esperam a confirmação da conversão para quantidades cheias.
+    faixas: [],
+    // Preço por convidado espera a confirmação da conversão para quantidades cheias.
     aConfirmar: true,
+    porConvidado: { valor: '190.00' },
     proposta: [
-      { convidados: 20, valor: '6490.00' },
-      { convidados: 31, valor: '7390.00' },
-      { convidados: 41, valor: '8190.00' },
-      { convidados: 50, valor: '8190.00' },
+      { convidados: 20, valor: '3800.00' },
+      { convidados: 50, valor: '9500.00' },
     ],
   },
 };
@@ -84,6 +79,18 @@ const edicaoPontos = {
       { convidados: 40, valor: '8190.00' },
       { convidados: 50, valor: '8990.00' },
     ],
+  },
+};
+
+/** Preços por faixa com nobre e promocional, editáveis na tabela. */
+const grade = (base: number) => Array.from({ length: 11 }, (_, i) => ({ convidadosMin: i ? 41 + i * 10 : 50, convidadosMax: 50 + i * 10, valor: (base + i * 700).toFixed(2) }));
+const edicaoHorarios = {
+  ...edicao,
+  pacote: { ...pacotes[0], convidadosMinimos: 50, convidadosMaximos: 150 },
+  faixas: {
+    editavel: false, porFaixa: true, aConfirmar: false, faixas: [],
+    aviso: 'Este pacote tem preços diferentes conforme o horário.',
+    grades: [{ categoria: 'NOBRE', porConvidado: false, faixas: grade(8890) }, { categoria: 'PADRAO', porConvidado: false, faixas: grade(8490) }],
   },
 };
 
@@ -113,8 +120,8 @@ export default function PreviewUx({ tela, estado }: { tela: 'pacotes' | 'buffet'
           categorias,
           itens: buffet.itens,
           filtro,
-          edicao: estado === 'editar' ? edicao : estado === 'pontos' ? edicaoPontos : null,
-          precosAConfirmar: estado === 'pontos' ? [] : [pacotes[0].id],
+          edicao: estado === 'editar' ? edicao : estado === 'pontos' ? edicaoPontos : estado === 'horarios' ? edicaoHorarios : null,
+          precosAConfirmar: estado === 'pontos' || estado === 'horarios' ? [] : [pacotes[0].id],
         }} />}
     </AdminShell>
   </div>;

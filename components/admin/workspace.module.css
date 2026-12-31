@@ -107,10 +107,13 @@ small.muted { display:block; margin-top:8px; font-size:10px; }
 .pacoteCard { padding:20px; margin:0 0 12px; }
 .pacoteCard h3 { margin:0 0 8px; color:var(--main-text); font-size:16px; }
 .pacoteCard p { margin:4px 0; color:var(--secondary-text); }
-.menu { position:relative; }
+/* Cada cartão isola o próprio empilhamento (.glass): o cartão com o menu aberto sobe inteiro, senão o seguinte cobre o menu. */
+.pacoteCard:has(.menu[open]) { z-index:5; }
+/* O menu abre alinhado à esquerda das ações: preso ao botão, saía da tela no celular. */
+.pacoteCard .rowActions { position:relative; }
 .menu summary { list-style:none; cursor:pointer; min-width:44px; min-height:40px; display:grid; place-items:center; border:1px solid var(--input-border); border-radius:10px; }
 .menu summary::-webkit-details-marker { display:none; }
-.menu[open] > div { position:absolute; right:0; z-index:4; min-width:180px; padding:8px; border-radius:12px; background:var(--card-bg); border:1px solid var(--input-border); display:flex; flex-direction:column; gap:8px; }
+.menu[open] > div { position:absolute; left:0; margin-top:4px; z-index:4; min-width:180px; padding:8px; border-radius:12px; background:var(--card-bg); border:1px solid var(--input-border); display:flex; flex-direction:column; gap:8px; }
 .intro { color:var(--secondary-text); margin-top:0; }
 @media(max-width:960px) {
  .layout { grid-template-columns:1fr; }
