@@ -309,3 +309,24 @@ export async function bloqueioWhatsappDoDestino(tx: DbExecutor, empresaId: strin
   if (typeof r.rows[0]?.bloqueado !== "boolean") throw new Error("consulta de bloqueio sem resultado");
   return r.rows[0].bloqueado;
 }
+
+/**
+ * Em lote, para listas: quais destes destinos têm o PARAR do atendimento. Mesma regra de bloqueioWhatsappDoDestino (controles e
+ * conversas na mesma instrução, com e sem DDI, qualquer ambiente; erro sobe). Quem vai ENVIAR continua conferindo um a um, na hora.
+ */
+export async function bloqueiosWhatsappDosDestinos(tx: DbExecutor, empresaId: string, destinos: readonly string[]): Promise<Set<string>> {
+  if (destinos.length === 0) return new Set();
+  const t = (await tx.query<{ controles: boolean; conversas: boolean }>(
+    `SELECT to_regclass('public.whatsapp_atendimento_controles_contato') IS NOT NULL AS controles,
+            to_regclass('public.whatsapp_atendimento_conversas') IS NOT NULL AS conversas`)).rows[0];
+  if (!t) throw new Error("catálogo do atendimento ilegível");
+  const partes = [
+    ...(t.controles ? ["SELECT contato FROM whatsapp_atendimento_controles_contato WHERE empresa_id = $1::uuid AND nao_contatar AND contato = ANY ($2::text[])"] : []),
+    ...(t.conversas ? ["SELECT contato FROM whatsapp_atendimento_conversas WHERE empresa_id = $1::uuid AND nao_contatar AND contato = ANY ($2::text[])"] : []),
+  ];
+  if (partes.length === 0) return new Set();
+  const nacional = (d: string) => (d.startsWith("55") ? d.slice(2) : d);
+  const r = await tx.query<{ contato: string }>(partes.join(" UNION "), [empresaId, [...new Set(destinos.flatMap((d) => [d, nacional(d)]))]]);
+  const marcados = new Set(r.rows.map((l) => l.contato));
+  return new Set(destinos.filter((d) => marcados.has(d) || marcados.has(nacional(d))));
+}
