@@ -399,8 +399,7 @@ async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Co
       const obsoleta = await existeEntradaPosteriorTratada(tx, mensagem);
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
       if (obsoleta) return 'PROCESSADA' as const;
-      await encaminharAudioNaoTranscrito(tx, conversa);
-      return 'ENCAMINHADA' as const;
+      return await encaminharAudioNaoTranscrito(tx, conversa) ? 'PROCESSADA' as const : 'ENCAMINHADA' as const;
     }
     // Revisão final (M4): entrada válida, mas parada na fila além do prazo: equipe, sem resposta automática.
     if (valido && entradaVencida(mensagem)) { await encaminharSemResposta(tx, conversa, mensagem, 'ENTRADA_VENCIDA'); return 'VENCIDA' as const; }
@@ -638,8 +637,14 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
     }
     // Recusa do provedor ou transporte sem configuração: nada saiu, termina FALHOU. Demais falhas no envio: INCERTO.
     const naoEnviada = erro instanceof Error && ['ATENDIMENTO_ENVIO_RECUSADO', 'ATENDIMENTO_TRANSPORTE_NAO_CONFIGURADO'].includes(erro.message);
-    await withTransaction(async tx => {
+    return await withTransaction(async tx => {
       const final = (await tx.query<{ estado: string }>("UPDATE whatsapp_atendimento_mensagens SET estado=CASE WHEN estado='ENVIANDO' AND NOT $2::boolean THEN 'INCERTO' ELSE 'FALHOU' END WHERE id=$1 AND estado IN ('PROCESSANDO','ENVIANDO') RETURNING estado", [mensagem.id, naoEnviada])).rows[0]?.estado;
+      // F3 do Essencial: a falha foi antes de responder e a equipe já está na conversa pelo celular: a entrada termina e a
+      // conversa segue quieta. Se esta leitura também falhar, a tarefa fica para recuperarTrabalhosInterrompidos.
+      if (final && mensagem.direcao === 'ENTRADA') {
+        await tx.query('SELECT id FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [conversa.id]);
+        if (await estaCalada(tx, mensagem, conversa.id, await configuracaoPortao(tx, mensagem.empresa_id, true))) return 'PROCESSADA' as const;
+      }
       // M3 (revisão de 69dc301) e M2 (revisão de 5699dfc): mesmo tratamento da falha informada depois pelo provedor
       // (correlacionarStatus) — irmãs na fila canceladas com GRUPO_INCOMPLETO, memória ajustada, equipe chamada. O que já saiu
       // continua com o cliente; INCERTO nunca é reenviado.
@@ -648,8 +653,8 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       if (final && await temControlesPrivacidade(tx)) await tratarSaidaQueFalhou(tx, saidaDe(mensagem as MensagemDeGrupo), { certamenteNaoSaiu: final === 'FALHOU', causa });
       const com082 = await tem082(tx);
       await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082, "'AGUARDANDO_HUMANO'", null, '$2::text')},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'`, com082 ? [conversa.id, causa] : [conversa.id]);
+      return 'ENCAMINHADA' as const;
     });
-    return 'ENCAMINHADA';
   }
 }
 
@@ -819,8 +824,7 @@ async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Men
     await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4 AND estado='PROCESSANDO'", escopo);
     // Trava o prazo do silêncio que encaminharAudioNaoTranscrito relê.
     await configuracaoPortao(tx, empresa, true);
-    await encaminharAudioNaoTranscrito(tx, atual);
-    return 'ENCAMINHADA' as const;
+    return await encaminharAudioNaoTranscrito(tx, atual) ? 'PROCESSADA' as const : 'ENCAMINHADA' as const;
   });
 }
 /**
