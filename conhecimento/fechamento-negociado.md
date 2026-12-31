@@ -16,7 +16,7 @@ A Equipe pode montar a proposta e salvar o rascunho. Publicar, revisar uma propo
 4. Em **Cobrança**, escolha **Por convidado** ou **Valor fechado do pacote** e digite o valor.
 5. Inclua os adicionais, se houver. Eles entram pelo preço da tabela.
 6. Escolha a forma de pagamento e a **Validade da proposta**. O sistema sugere três dias, e você pode mudar.
-7. Se quiser, escreva o **Motivo interno da exceção**. Só a equipe vê.
+7. Escreva o **Motivo interno da exceção**, com pelo menos 3 caracteres. Ele é obrigatório, e só a equipe vê.
 8. Clique em **Ver prévia** e confira o valor do contrato e a comparação com a tabela.
 9. Clique em **Publicar proposta**. Para terminar depois, use **Salvar rascunho**.
 
