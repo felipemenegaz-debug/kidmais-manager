@@ -253,5 +253,6 @@ test("CEP na proposta: trocar de CEP com a busca falhando não deixa seguir com 
     clicar(await t.desenhar(), "Voltar");
     a = await t.desenhar();
     assert.deepEqual(["Endereço", "Bairro", "Cidade", "UF"].map((r) => campo(a, r)), ["Quadra 713", "Asa Sul", "Brasília", "DF"]);
+    assert.doesNotMatch(texto(a), /Endereço encontrado|Buscando/, "a resposta tardia foi descartada");
   } finally { t.fim(); }
 });
