@@ -75,6 +75,8 @@ export const RETRATO_175 = "lib/exportacao/colunas-esperadas-175.json";
 export const RETRATO_186 = "lib/exportacao/colunas-esperadas-186.json";
 /** 187 (porta da festa): o da 175 com as três tabelas da porta. */
 export const RETRATO_187 = "lib/exportacao/colunas-esperadas-187.json";
+/** 188 (pausas dos lembretes): o da 187 com as duas tabelas dos lembretes. */
+export const RETRATO_188 = "lib/exportacao/colunas-esperadas-188.json";
 /** 189 (visitas): só as quatro tabelas dela, somadas ao retrato das outras migrations presentes. */
 export const RETRATO_189 = "lib/exportacao/colunas-esperadas-189.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).

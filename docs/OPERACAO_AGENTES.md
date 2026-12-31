@@ -23,11 +23,19 @@ Leitura somente de metadados pelo Render MCP (`list_services`/`list_deploys`, wo
 | `kidmais-manager-production` (produção) | `srv-dak77m2d0e5s73b8rkkg` | `production` | OFF | manual |
 
 - PR previews OFF nos dois serviços.
-- Pela configuração lida, merge/push em `staging` não dispara deploy (só o CI do GitHub Actions); produção só muda por merge em `production` seguido de deploy manual autorizado.
+- Pela configuração lida, merge/push em `staging` não dispara deploy (só o CI do GitHub Actions), salvo o que altera o `render.yaml` (ver "Antes de todo deploy"); produção só muda por merge em `production` seguido de deploy manual autorizado.
 - Staging e produção têm fluxos separados: cada ambiente tem banco, migrations autorizadas e deploy manual próprios.
 - `kidmais-production-admin-019` não apareceu no workspace consultado; seu status (aposentado ou em outro workspace) deve ser confirmado separadamente se ainda for relevante.
 - A configuração do Render é mutável pelo painel: revalidar branch e auto-deploy dos serviços, por leitura, imediatamente antes de merges e deploys relevantes. Esta tabela é evidência datada, não garantia.
 - O deploy da AI Foundation exige coordenação com as migrations 055a–d, 056 e 057 (ver [INTELIGENCIA_PRODUCAO_V1.md](INTELIGENCIA_PRODUCAO_V1.md)): o código novo exige o schema novo e a 056/057 mudam o modelo de permissões. Não aplicar as migrations e manter o código antigo rodando, nem publicar o código novo sem o schema; o cutover de cada ambiente é uma operação coordenada (backup/clone, migrations com precheck/postcheck, deploy manual, smoke), com autorização explícita.
+
+### Antes de todo deploy (30/12/2026)
+
+- Onde o comando de build do serviço for `npm run build:render`, o Render só monta o sistema: não roda testes, lint nem `tsc`. Quem barra código quebrado é o CI. Rodar `node scripts/ci-verde.cjs --sha <sha completo>` e publicar só com saída 0. Em production, vale depois que o `ci.yml` novo chegar à branch `production`; até lá, segue o procedimento atual, com o check completo no build.
+- O deploy é do lote de PRs prontas, não de cada PR: skill `juntar-deploys` do workspace (Claude e Codex). Ninguém fica parado esperando lote.
+- Mudança só de variável não pede build novo, salvo `NEXT_PUBLIC_*`.
+- O Blueprint de staging tem sincronização automática: merge que altera o `render.yaml` pode aplicar o arquivo inteiro ao serviço e disparar deploy antes do CI do push. Esse merge entra sozinho, com o ambiente reservado, o CI da PR verde e a branch atualizada com a ponta de staging.
+- Detalhes e volta: [DEPLOY_ENXUTO_20261230.md](DEPLOY_ENXUTO_20261230.md).
 
 Revalidar identidade, configuração e efeitos relevantes antes de uma escrita. Esta política não cria proteção de branch nem altera permissões do GitHub, Render ou Codex.
 

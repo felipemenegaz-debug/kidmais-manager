@@ -374,6 +374,7 @@ test("Porta (187) no banco real: repetição, dois aparelhos, outra empresa, hor
         const naRegra = (body: string) => regraRota.POST(pedir("/api/admin/configuracoes/porta", body), {});
         const esperado = { ok: false, erro: "Dados inválidos. Confira os campos.", codigo: "DADOS_INVALIDOS" };
         for (const [rotulo, p] of [["adultos 51", naFesta(JSON.stringify(marcar({ tipo: "SEM_CONVITE", adultos: 51 })))], ["JSON quebrado", naFesta("{")], ["festa sem id", naFesta("{}", "x")],
+          ["nome com um emoji só", naFesta(JSON.stringify(marcar({ tipo: "SEM_CONVITE", nome: "\u{1F600}" })))],
           ["regra inválida", naRegra(JSON.stringify({ ...regra, limiteFixo: 3, revisao: 0 }))], ["regra quebrada", naRegra("{")]] as Array<[string, Promise<Response>]>) {
           const r = await p; assert.deepEqual([r.status, await r.json()], [400, esperado], rotulo);
         }

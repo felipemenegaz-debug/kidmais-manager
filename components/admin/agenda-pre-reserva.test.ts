@@ -56,7 +56,7 @@ test('rota antiga da pré-reserva leva à seção da Agenda; menu sem Pré-reser
   const config = itensNavegacao({ gestaoEmpresa: true, plataforma: true }).filter((i) => i.grupo === 'Configurações');
   assert.equal(config[0].rotulo, 'Perfil da empresa');
   assert.equal(config.some((i) => /pre-reserva/.test(i.href) || i.rotulo === 'Pré-reserva'), false);
-  const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
+  const hub = readFileSync('components/admin/HubConfiguracoes.tsx', 'utf8');
   assert.doesNotMatch(hub, /route:'pre-reserva'/);
   assert.ok(hub.indexOf("route:'perfil-empresa'") < hub.indexOf("route:'origens'"));
   // As devoluções de pré-reserva continuam no Financeiro.

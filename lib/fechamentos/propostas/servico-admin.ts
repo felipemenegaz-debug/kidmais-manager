@@ -25,7 +25,7 @@ import { avisoPrazoVencido, limiteQuitacaoPix } from "../../pagamentos/services/
 import { PagamentoServiceError } from "../../pagamentos/services/errors.ts";
 import { comporProposta, type Composicao } from "./composicao.ts";
 import {
-  conjuntoDaVersao, exigirOpcoes, gravarOpcoes, LETRAS, naOpcao, opcoesDaProposta, opcoesInstaladas, soltarOpcoesDoRascunho, type LinhaOpcao,
+  conjuntoDaVersao, exigirOpcoes, gravarOpcoes, LETRAS, naOpcao, opcoesDaProposta, opcoesInstaladas, soltarOpcoesDoRascunho, versaoDaConclusao, type LinhaOpcao,
 } from "./conjunto.ts";
 import { PropostaError } from "./erros.ts";
 import { situacaoPosConclusao, type EstadoPosConclusao } from "./situacao-pos-conclusao.ts";
@@ -1172,14 +1172,9 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
   const opcaoDe = new Map(opcoes.map((o) => [o.versaoId, o]));
   const emPreparacao = versoes.filter((v) => !v.publicada);
   const rascunho = emPreparacao.find((v) => opcaoDe.get(v.id)?.recomendada) ?? emPreparacao[0] ?? null;
-  // Opção escolhida pela família: a versão que a CONCLUSÃO gravou no próprio evento (a revisão do pedido troca a vigente depois, e
-  // os horários são os do início de cada transação, então não servem para ordenar). O conjunto mostrado é o dela.
+  // O conjunto mostrado é o da opção escolhida, não o da vigente (a revisão do pedido troca a vigente depois).
   const daConclusao = p.situacao === "CONCLUIDA" && opcoes.length
-    ? (await tx.query<{ versao: string | null }>(
-      `SELECT dados_depois->>'versaoVigenteId' AS versao FROM auditoria
-        WHERE entidade_tipo = 'PROPOSTA_FECHAMENTO' AND entidade_id = $1::uuid AND acao = 'PROPOSTA_FECHAMENTO_CONCLUIDA'
-          AND dados_antes->>'empresaId' = $2 ORDER BY criado_em LIMIT 1`, [propostaId, tenant.empresaComprovada])).rows[0]?.versao ?? null
-    : null;
+    ? await versaoDaConclusao(tx, tenant.empresaComprovada, propostaId) : null;
   const escolhidaId = p.situacao === "CONCLUIDA" ? daConclusao ?? vigente?.id ?? null : null;
   const detalhar = (conjunto: LinhaOpcao[] | null) => conjunto?.map((o) => {
     const v = versoes.find((x) => x.id === o.versaoId)!;

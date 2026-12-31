@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   acompanharAbertura, provaVencida, type JanelaComEventos,
-  CADASTRO_VAZIO, cadastroCompleto, cadastroDoContexto, corpoDaConclusao, esquecerAbertura, FORMAS_PROPOSTA, rotuloForma, tokenDaAbertura,
+  CADASTRO_VAZIO, cadastroCompleto, cadastroDoContexto, compararOpcoes, corpoDaConclusao, esquecerAbertura, FORMAS_PROPOSTA, opcaoEmFoco, rotuloForma, tokenDaAbertura,
   type Cadastro, type EntradaCorpo, type JanelaDaAba,
 } from "./proposta-cliente-dados.ts";
 
@@ -192,4 +192,31 @@ test("r2 (P2): PJ EXISTENTE não leva nome fantasia nem representante no corpo (
   for (const k of ["nomeFantasia", "representanteNome", "representanteCpf"]) assert.equal(k in cliente, false, k);
   assert.equal(provaVencida("PROVA_INVALIDA_OU_EXPIRADA"), true);
   assert.equal(provaVencida("IDENTIDADE_OBRIGATORIA"), false);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Orçamento com 2 ou 3 opções (186)
+
+const pacoteDe = (inclusos: string[], buffet: Array<[string, number]> = [], adicionais: string[] = []) => ({
+  pacoteComposicao: { inclusos: inclusos.map((nome) => ({ nome })), itensEspecificos: [], buffet: buffet.map(([nome, escolhasMax]) => ({ nome, escolhasMax })) },
+  adicionais: adicionais.map((nome) => ({ nome })),
+});
+
+test("186: o que é igual em todas, o que cada opção tem a mais e a comparação saem do pacote congelado", () => {
+  const r = compararOpcoes([
+    pacoteDe(["Decoração", "Monitores"], [["Salgados", 1]], ["Bolo decorado"]),
+    pacoteDe(["Decoração", "Monitores", "Bolo decorado"], [["Salgados", 2]]),
+  ]);
+  assert.deepEqual(r.comuns, ["Decoração", "Monitores", "Salgados (1 escolha)"]);
+  assert.deepEqual(r.aMais, [[], ["Bolo decorado", "Salgados (até 2 escolhas)"]]);
+  assert.deepEqual(r.linhas, [{ item: "Salgados", celulas: ["1 escolha", "até 2 escolhas"] }],
+    "bolo pago numa e incluído na outra não aparece como falta");
+  assert.deepEqual(compararOpcoes([pacoteDe(["A"]), pacoteDe(["A"])]), { comuns: ["A"], aMais: [[], []], linhas: [] });
+});
+
+test("186: em foco fica a marcada; versão que não existe mais (revisão) volta para a recomendada", () => {
+  const opcoes = [{ versaoId: "a", recomendada: false }, { versaoId: "b", recomendada: true }];
+  assert.equal(opcaoEmFoco(opcoes, null).versaoId, "b");
+  assert.equal(opcaoEmFoco(opcoes, "a").versaoId, "a");
+  assert.equal(opcaoEmFoco(opcoes, "antiga").versaoId, "b");
 });

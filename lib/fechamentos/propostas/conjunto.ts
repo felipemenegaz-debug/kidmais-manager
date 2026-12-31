@@ -44,6 +44,17 @@ export function conjuntoDaVersao(opcoes: LinhaOpcao[], versaoId: string | null):
   return dela ? opcoes.filter((o) => o.conjuntoId === dela.conjuntoId) : null;
 }
 
+/**
+ * Versão que a CONCLUSÃO gravou no próprio evento: a opção escolhida pela família. A revisão do pedido troca a vigente depois, e os
+ * horários são os do início de cada transação, então não servem para ordenar. null = proposta não concluída.
+ */
+export async function versaoDaConclusao(tx: DbExecutor, empresaId: string, propostaId: string): Promise<string | null> {
+  return (await tx.query<{ versao: string | null }>(
+    `SELECT dados_depois->>'versaoVigenteId' AS versao FROM auditoria
+      WHERE entidade_tipo = 'PROPOSTA_FECHAMENTO' AND entidade_id = $1::uuid AND acao = 'PROPOSTA_FECHAMENTO_CONCLUIDA'
+        AND dados_antes->>'empresaId' = $2 ORDER BY criado_em LIMIT 1`, [propostaId, empresaId])).rows[0]?.versao ?? null;
+}
+
 /** Tira do conjunto as versões ainda não publicadas (o rascunho é regravado por inteiro). As publicadas são imutáveis. */
 export async function soltarOpcoesDoRascunho(tx: DbExecutor, empresaId: string, propostaId: string) {
   if (!(await opcoesInstaladas(tx))) return;

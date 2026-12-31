@@ -360,14 +360,15 @@ const marcaDe = (nome: string) => Object.assign(function Marca() { return null; 
 const contextoFalso = () => ({ Provider: function Provider(p: { children?: unknown }) { return p.children; } });
 
 function montarShell(p: Pagina, opcoes: { vitrine?: boolean; caminho?: string } = {}) {
-    const Aviso = marcaDe('AvisoSemUso');
+    const Aviso = marcaDe('AvisoSemUso'), telaInteira = contextoFalso();
     const pedidos: Array<string | null> = [];
-    const estado = { usuario: 'u1' as string | null, rede: true };
+    const estado = { usuario: 'u1' as string | null, rede: true, status: 200 };
     g.fetch = async (url: string, init: RequestInit) => {
         assert.equal(url, '/api/admin/autenticacao');
         pedidos.push(new Headers(init.headers).get('x-kidmais-sem-uso'));
         if (!estado.rede) throw new TypeError('Failed to fetch');
-        return { json: async () => ({ ok: true, data: estado.usuario ? { usuarioId: estado.usuario, nome: 'Ana', sessaoId: 's1', csrf: 'c', recursos: {}, comercial: { nivel: 'ATIVO' },
+        if (estado.status !== 200) return { status: estado.status, json: async () => ({ ok: false, erro: 'x' }) };
+        return { status: 200, json: async () => ({ ok: true, data: estado.usuario ? { usuarioId: estado.usuario, nome: 'Ana', sessaoId: 's1', csrf: 'c', recursos: {}, comercial: { nivel: 'ATIVO' },
             contexto: { empresas: [{ id: 'e1', nome: 'Buffet', papel: 'X' }], empresaAtual: { id: 'e1', nome: 'Buffet' }, gestaoNaEmpresa: true, plataforma: false, desenvolvedor: false, selecaoNecessaria: false } } : { usuarioId: null, csrf: 'c' } }) };
     };
     const rotas: string[] = [];
@@ -384,6 +385,7 @@ function montarShell(p: Pagina, opcoes: { vitrine?: boolean; caminho?: string } 
         '@/lib/admin/navegacao': { itemAtivo: () => false, itensNavegacao: () => [] },
         './sair': { lembrarCsrf() {}, sairDaSessao: async () => {} },
         './PermissoesAdmin': { PermissoesAdminContext: contextoFalso() },
+        './tela-inteira': { TelaInteiraContext: telaInteira },
         './inteligencia/PerguntarKidmais': { BotaoPerguntarKidmais: marcaDe('B'), PerguntarKidmaisProvider: marcaDe('P') },
         './LogoEmpresa': { default: marcaDe('LogoEmpresa'), LogoEmpresaContext: contextoFalso(), MarcaEmpresa: marcaDe('MarcaEmpresa'), useLogoEmpresa: () => null },
         './AvisoContexto': { default: marcaDe('AvisoContexto') }, './AvisoSemUso': { default: Aviso }, '@/lib/http/uso-da-pagina': p.uso,
@@ -396,7 +398,9 @@ function montarShell(p: Pagina, opcoes: { vitrine?: boolean; caminho?: string } 
     const props = { children: jsx.jsx('main', { id: 'dados' }), ...(opcoes.vitrine ? { vitrine: { nome: 'Vitrine', caminho } } : {}) };
     const desenhar = async () => { shell.render('default', props); shell.efeitos(); for (let i = 0; i < 5; i++) await tique(); return shell.render('default', props); };
     const aviso = (arvore: unknown) => elementos(arvore).find((e) => e.type === Aviso) as Elemento | undefined;
-    return { pedidos, estado, rotas, desenhar, aviso };
+    /** O que a tela filha recebe para pedir a tela inteira. */
+    const acionador = (arvore: unknown) => elementos(arvore).find((e) => e.type === telaInteira.Provider)!.props.value as (ativa: boolean) => void;
+    return { pedidos, estado, rotas, desenhar, aviso, acionador };
 }
 
 test('menu: a leitura de 15 s leva a marca depois de 60 s sem uso, com o Atendimento aberto; com uso, não leva', async () => {
@@ -444,4 +448,31 @@ test('"Continuar" usa a leitura do painel: aceita diz true; recusada ou sem resp
     assert.equal(await ler(true), false);
     assert.deepEqual(p.idas, ['/admin/login']);
     assert.equal(s.aviso(await s.desenhar()), undefined, 'a tela com dados sai');
+});
+
+test('tela inteira (porta da festa): sem menu por cima; internet que cai e sistema fora não levam ao login; sessão encerrada leva', async () => {
+    const p = pagina(), s = montarShell(p);
+    let arvore = await s.desenhar();
+    const partes = () => { const de = (t: string) => elementos(arvore).filter((e) => (e.type as { displayName?: string })?.displayName === t).length;
+        return [elementos(arvore).find((e) => e.type === 'aside')!.props.hidden, elementos(arvore).filter((e) => e.props['aria-controls'] === 'menu-admin').length, de('AvisoComercial'), de('A'), elementos(arvore).filter((e) => e.props.id === 'dados').length]; };
+    assert.deepEqual(partes(), [false, 1, 1, 1, 1]);
+    s.acionador(arvore)(true);
+    arvore = await s.desenhar();
+    assert.deepEqual(partes(), [true, 0, 0, 0, 1], 'só a tela da porta');
+    const ler = s.aviso(arvore)!.props.lerSessao as (semMarca: boolean) => Promise<boolean>;
+    s.estado.rede = false;
+    assert.equal(await ler(true), false);
+    Object.assign(s.estado, { rede: true, status: 503 });
+    assert.equal(await ler(true), false);
+    assert.deepEqual([s.rotas, p.idas], [[], []]);
+    s.estado.status = 401;
+    assert.equal(await ler(true), false);
+    assert.deepEqual(p.idas, ['/admin/login']);
+    // Fora dela, tudo volta a ser como antes.
+    const outro = montarShell(p); arvore = await outro.desenhar();
+    outro.acionador(arvore)(true); outro.acionador(await outro.desenhar())(false); arvore = await outro.desenhar();
+    assert.deepEqual(partes(), [false, 1, 1, 1, 1]);
+    outro.estado.status = 503;
+    await (outro.aviso(arvore)!.props.lerSessao as (semMarca: boolean) => Promise<boolean>)(true);
+    assert.deepEqual(p.idas, ['/admin/login', '/admin/login']);
 });

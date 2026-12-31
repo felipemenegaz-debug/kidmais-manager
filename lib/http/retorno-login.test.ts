@@ -30,3 +30,10 @@ test('UX-1: depois do login, volta ao consentimento só no formato exato; regra 
     assert.equal(destinoAposLogin('/admin/conexoes-ia'), '/admin/conexoes-ia');
     assert.equal(destinoAposLogin('/desenvolvedor'), '/desenvolvedor');
 });
+
+test('porta da festa: a sessão que vence volta à mesma porta; nenhum outro caminho da festa', () => {
+  const porta = '/admin/festas/00000000-0000-4000-8000-0000000000f1/porta';
+  assert.equal(loginComRetorno(porta, '?visao=lista'), `/admin/login?voltar=${encodeURIComponent(porta)}`);
+  assert.equal(destinoAposLogin(porta), porta);
+  for (const outro of [porta + '/', porta + '/x', '/admin/festas/x/porta', '/admin/festas/00000000-0000-4000-8000-0000000000f1', '//x' + porta]) assert.equal(loginComRetorno(outro, ''), '/admin/login', outro);
+});

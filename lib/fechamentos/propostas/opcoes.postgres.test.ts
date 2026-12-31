@@ -69,6 +69,12 @@ async function montar(db: Client = a) {
   await id(db, `INSERT INTO precos_pacote (tabela_preco_id, pacote_id, convidados_min, tipo_calculo, valor, categoria_horario) VALUES ($1::uuid, $2::uuid, 1, 'FIXO', 900, 'PADRAO') RETURNING id`, [tabela, pacote2]);
   const escopo = await id(db, `INSERT INTO tabela_preco_escopos (tabela_preco_id, pacote_id, categoria_horario, cobertura_continua) VALUES ($1::uuid, $2::uuid, 'PADRAO', true) RETURNING id`, [tabela, pacote2]);
   await db.query(`INSERT INTO tabela_preco_escopo_faixas (escopo_id, convidados_min, convidados_max) VALUES ($1::uuid, 1, NULL)`, [escopo]);
+  // Preço por convidado só a partir de 20: a sugestão do editor segue a linha da tabela, e abaixo dela não há sugestão.
+  const porConvidado = cod().toUpperCase();
+  const pacote3 = await id(db, `INSERT INTO pacotes (empresa_id, codigo, nome, ordem_exibicao, ativo, vigente) VALUES ($1::uuid, $2, 'Festa por convidado', 3, true, true) RETURNING id`, [e, porConvidado]);
+  await db.query(`INSERT INTO precos_pacote (tabela_preco_id, pacote_id, convidados_min, tipo_calculo, valor, categoria_horario) VALUES ($1::uuid, $2::uuid, 20, 'POR_CONVIDADO', 45.50, 'PADRAO')`, [tabela, pacote3]);
+  const escopo3 = await id(db, `INSERT INTO tabela_preco_escopos (tabela_preco_id, pacote_id, categoria_horario, cobertura_continua) VALUES ($1::uuid, $2::uuid, 'PADRAO', true) RETURNING id`, [tabela, pacote3]);
+  await db.query(`INSERT INTO tabela_preco_escopo_faixas (escopo_id, convidados_min, convidados_max) VALUES ($1::uuid, 20, NULL)`, [escopo3]);
   const cat = cod(), adicionalCodigo = cod().toUpperCase();
   const catAdicional = await id(db, `INSERT INTO adicional_categorias (codigo, nome) VALUES ($1, 'Categoria proposta') RETURNING id`, [cat]);
   const adicional = await id(db, `INSERT INTO adicionais (empresa_id, codigo, nome, categoria, categoria_id, unidade_cobranca, ordem_exibicao) VALUES ($1::uuid, $2, 'Pula-pula', $3, $4::uuid, 'PACOTE', 1) RETURNING id`,
@@ -81,7 +87,7 @@ async function montar(db: Client = a) {
   await db.query(`INSERT INTO empresa_regras_pagamento (empresa_id, pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util, motivo)
      VALUES ($1::uuid, 10, 3, 'Cartão', false, 'Cenário sintético 186')`, [e]);
   const nativo = await catalogoNativo(db, c);
-  return { c, nativo, gestao: nativo.representante, equipe: c.tenant, pacote2, segundo, adicionalCodigo };
+  return { c, nativo, gestao: nativo.representante, equipe: c.tenant, pacote2, segundo, porConvidado, adicionalCodigo };
 }
 type Empresa = Awaited<ReturnType<typeof montar>>;
 type Corpo = Record<string, unknown>;
@@ -142,8 +148,9 @@ test("sem a 186: proposta de um pacote prepara, publica, revisa, abre e conclui 
     assert.equal((await detalhe(f, p.propostaId)).conjunto, null);
     const v = await abrir(f, p.token);
     assert.equal(v.versaoId, r.versaoId); assert.ok(!("opcoes" in v));
-    await concluir(f, conclusao(p.token, v));
+    const { protocolo } = await concluir(f, conclusao(p.token, v));
     await conferirAdiados();
+    assert.deepEqual(await publico().abrirProposta(executor(a), f.c.empresa, { token: p.token }), { situacao: "CONCLUIDA", protocolo });
     assert.deepEqual((await fechamentos(p.propostaId)).map((x) => x.versao), [r.versaoId]);
   });
 });
@@ -184,6 +191,9 @@ test("publicar 2 opções e concluir a que não é a recomendada: um link, valor
     await recusa(() => concluir(f, { ...corpo, versaoId: outra.versaoId, conteudoHash: outra.conteudoHash }), "PROPOSTA_JA_CONCLUIDA");
     await recusa(() => concluir(f, conclusao(pub.token, outra)), "PROPOSTA_JA_CONCLUIDA");
     assert.deepEqual(await fechamentos(pub.propostaId), [{ versao: escolhida.versaoId, pacote: f.pacote2, valor: "2000.00" }]);
+    // Quem reabre o link (ou perdeu a resposta e trocou de opção) vê qual opção virou pedido.
+    assert.deepEqual(await publico().abrirProposta(executor(a), f.c.empresa, { token: pub.token }),
+      { situacao: "CONCLUIDA", protocolo: r.protocolo, opcao: { nome: "Essencial", valorContratoCentavos: 180_000 } });
     const depois = await detalhe(f, pub.propostaId);
     assert.equal(depois.situacao, "CONCLUIDA"); assert.equal(depois.vigente!.id, escolhida.versaoId);
     assert.equal(depois.conjunto!.escolhidaId, escolhida.versaoId); assert.equal(depois.conjunto!.opcoes.length, 2);
@@ -473,7 +483,7 @@ test("depois da escolha, a revisão vale só para a escolhida; o painel continua
     const v = await abrir(f, pub.token, x), escolhida = v.opcoes![0];
     // A transação da primeira revisão começa ANTES da conclusão: o horário dela é mais antigo que o da escolha.
     await y.query("BEGIN"); await y.query("SELECT now()");
-    await emCommit(x, () => concluir(f, conclusao(pub.token, escolhida), x));
+    const { protocolo } = await emCommit(x, () => concluir(f, conclusao(pub.token, escolhida), x));
     const corpo = umPacote(f, { pacote: f.segundo, adicionais: [], cobranca: { modo: "VALOR_FECHADO", valorCentavos: 210_000 } });
     const revisar = async (extra: Corpo, db: Client = x) => {
       const estadoEsperado = (await detalhe(f, pub.propostaId, x)).estado;
@@ -493,6 +503,9 @@ test("depois da escolha, a revisão vale só para a escolhida; o painel continua
     assert.equal(d.vigente!.id, r2.versaoId); assert.notEqual(r1.versaoId, r2.versaoId);
     assert.equal(d.conjunto!.escolhidaId, escolhida.versaoId); assert.deepEqual(d.conjunto!.opcoes.map((o) => o.nome), ["Essencial", "Completa"]);
     assert.equal(d.rascunho, null);
+    // O link da família continua dizendo o que ela escolheu ao enviar, não a versão revisada depois.
+    assert.deepEqual(await publico().abrirProposta(executor(x), f.c.empresa, { token: pub.token }),
+      { situacao: "CONCLUIDA", protocolo, opcao: { nome: "Essencial", valorContratoCentavos: 180_000 } });
     assert.deepEqual(await fechamentos(pub.propostaId, x), [{ versao: r2.versaoId, pacote: f.pacote2, valor: "2200.00" }]);
     assert.equal((await x.query(`SELECT 1 FROM proposta_fechamento_opcoes`)).rowCount, 2);
   });
@@ -509,5 +522,26 @@ test("criação repetida com a mesma chave devolve a mesma opção (a recomendad
       assert.deepEqual([de_novo.propostaId, de_novo.versaoId, de_novo.numero, de_novo.conteudo.pacote.id], [r.propostaId, r.versaoId, r.numero, r.conteudo.pacote.id]);
       assert.equal(await versoes(r.propostaId), 2);
     }
+  });
+});
+
+test("preço da tabela para o editor: linha dos convidados cobrados, só da empresa comprovada; sem linha ou com período de outra empresa, sem sugestão", { skip: !opt(), timeout: 300_000 }, async () => {
+  const { precoDaTabelaNoTenant } = carregar<typeof import("./preco-tabela.ts")>("lib/fechamentos/propostas/preco-tabela.ts");
+  await emTx(async () => {
+    const f = await montar(), outra = await montar();
+    const ler = (extra: Record<string, string | null> = {}, tenant = f.gestao) =>
+      precoDaTabelaNoTenant(executor(a), T(tenant), { pacote: f.segundo, data: DATA, configuracaoId: f.nativo.turno, convidados: "30", cobrados: "30", ...extra });
+    assert.deepEqual(await ler(), { modo: "VALOR_FECHADO", centavos: 90_000 });
+    assert.deepEqual(await ler({ pacote: f.porConvidado }), { modo: "POR_CONVIDADO", centavos: 4_550 });
+    assert.equal(await ler({ pacote: f.porConvidado, convidados: "19", cobrados: "19" }), null, "abaixo da primeira linha");
+    assert.deepEqual(await ler({ pacote: f.porConvidado, convidados: "19", cobrados: "20" }), { modo: "POR_CONVIDADO", centavos: 4_550 }, "a linha é a dos cobrados");
+    await a.query("UPDATE pacotes SET convidados_maximos = 50 WHERE empresa_id = $1::uuid AND codigo = $2", [f.c.empresa, f.porConvidado]);
+    assert.deepEqual(await ler({ pacote: f.porConvidado, convidados: "50", cobrados: "51" }), { modo: "POR_CONVIDADO", centavos: 4_550 }, "o limite do pacote é dos reais");
+    assert.equal(await ler({ pacote: f.porConvidado, convidados: "51", cobrados: "51" }), null, "acima do que o pacote comporta, a prévia recusaria");
+    assert.equal(await ler({ configuracaoId: randomUUID() }), null);
+    await a.query("UPDATE configuracao_agenda SET empresa_id = $2::uuid WHERE id = $1::uuid", [outra.nativo.turno, outra.c.empresa]);
+    assert.equal(await ler({ configuracaoId: outra.nativo.turno }), null, "período de outra empresa");
+    await recusa(() => ler({ pacote: outra.segundo }), "PACOTE_INVALIDO");
+    for (const extra of [{ pacote: null }, { data: "2027-02-30" }, { configuracaoId: "x" }, { convidados: "0" }, { convidados: "40000" }, { convidados: "1e3" }, { cobrados: null }, { cobrados: "29" }] as Array<Record<string, string | null>>) await recusa(() => ler(extra), "DADOS_INVALIDOS");
   });
 });

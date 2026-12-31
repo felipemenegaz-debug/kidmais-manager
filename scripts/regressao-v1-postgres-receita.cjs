@@ -231,6 +231,8 @@ const MODELOS = {
   "186": { banco: "kidmais_v1_modelo_186", ate: "186", sem: ["098"] },
   // Porta da festa (187, LOCAL 29/12/2026): o inventário inteiro até a 187 (a suíte da migration parte do modelo 185).
   "187": { banco: "kidmais_v1_modelo_187", ate: "187", sem: ["098"] },
+  // Pausas dos lembretes (188, LOCAL 30/12/2026): o inventário inteiro até a 188 (a suíte da migration parte do modelo 187).
+  "188": { banco: "kidmais_v1_modelo_188", ate: "188", sem: ["098"] },
   // Visita e degustação (189, LOCAL 30/12/2026): o inventário inteiro até a 189 (a suíte da migration parte do modelo 187).
   "189": { banco: "kidmais_v1_modelo_189", ate: "189", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },

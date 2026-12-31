@@ -195,3 +195,47 @@ export function acompanharAbertura(empresa: string, j: JanelaComEventos, novoId:
 export function esquecerAbertura(empresa: string, j: JanelaDaAba) {
   esquecerTodas(empresa, j);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Orçamento com 2 ou 3 opções (186)
+
+type ItensDaOpcao = {
+  pacoteComposicao: { inclusos: Array<{ nome: string }>; itensEspecificos: Array<{ nome: string }>; buffet: Array<{ nome: string; escolhasMax: number }> };
+  adicionais: Array<{ nome: string }>;
+};
+
+const escolhasDoCardapio = (n: number) => (n === 1 ? "1 escolha" : `até ${n} escolhas`);
+
+/** Itens do pacote congelado de uma opção: nome → quantidade de escolhas do cardápio (0 = item comum). */
+function itensDoPacote(o: ItensDaOpcao) {
+  const c = o.pacoteComposicao;
+  return new Map([...[...c.inclusos, ...c.itensEspecificos].map((i) => [i.nome.trim(), 0] as const), ...c.buffet.map((b) => [b.nome.trim(), b.escolhasMax] as const)]);
+}
+
+/**
+ * O que muda entre as opções, tirado do pacote congelado de cada uma (nada é digitado pelo buffet): `comuns` = em todas; `aMais[i]` = só
+ * o que a opção i tem além disso; `linhas` = item por item. A categoria do cardápio é a mesma pelo NOME: com quantidades diferentes ela
+ * está em todas, "a mais" só em quem tem mais que a menor, e a comparação mostra a quantidade. Adicional contratado conta como "tem":
+ * o mesmo item pago numa opção e incluído no pacote de outra não aparece como falta.
+ */
+export function compararOpcoes(opcoes: ItensDaOpcao[]) {
+  const pacotes = opcoes.map(itensDoPacote);
+  const adicionais = opcoes.map((o) => new Set(o.adicionais.map((a) => a.nome.trim())));
+  const comQuantidade = (item: string, n: number) => (n ? `${item} (${escolhasDoCardapio(n)})` : item);
+  const emTodas = new Map([...(pacotes[0] ?? [])].filter(([item]) => pacotes.every((p) => p.has(item)))
+    .map(([item]) => [item, Math.min(...pacotes.map((p) => p.get(item)!))] as const));
+  const todos = [...new Set([...pacotes.flatMap((p) => [...p.keys()]), ...adicionais.flatMap((a) => [...a])])];
+  return {
+    comuns: [...emTodas].map(([item, n]) => comQuantidade(item, n)),
+    aMais: pacotes.map((p) => [...p].filter(([item, n]) => !emTodas.has(item) || n > emTodas.get(item)!).map(([item, n]) => comQuantidade(item, n))),
+    linhas: todos.map((item) => ({ item, celulas: opcoes.map((_, i) => {
+      const n = pacotes[i].get(item);
+      return n ? escolhasDoCardapio(n) : n === 0 || adicionais[i].has(item) ? "Sim" : "Não";
+    }) })).filter((l) => new Set(l.celulas).size > 1),
+  };
+}
+
+/** Opção em foco: a que a família marcou, se ainda existe na proposta aberta; senão, a recomendada. */
+export function opcaoEmFoco<T extends { versaoId: string; recomendada: boolean }>(opcoes: T[], marcada: string | null): T {
+  return opcoes.find((o) => o.versaoId === marcada) ?? opcoes.find((o) => o.recomendada) ?? opcoes[0];
+}

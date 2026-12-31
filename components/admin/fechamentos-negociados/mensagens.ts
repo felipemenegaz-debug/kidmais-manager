@@ -31,6 +31,9 @@ const FIXAS: Record<string, string> = {
   DADOS_INVALIDOS: 'Confira os campos: há algum valor faltando ou fora do formato.',
   NAO_INSTALADO: 'O fechamento negociado ainda não está disponível nesta instalação.',
   NAO_ENCONTRADO: 'Página não encontrada.',
+  // Orçamento com opções (186).
+  OPCOES_DESLIGADAS: 'As propostas com mais de uma opção não estão disponíveis agora. Deixe um pacote só para continuar.',
+  SEM_SALAO_COMUM: 'Nenhum salão livre neste horário serve a todas as opções. Troque o pacote de uma delas ou o horário.',
   // Etapa 5: revisão de proposta concluída.
   UNIDADE_INVARIANTE: 'A unidade de um pedido concluído não muda. Para outra unidade, cancele o pedido e faça uma nova proposta.',
   NOME_REFERENCIA_FIXO: 'O nome de referência de uma proposta concluída não muda.',
@@ -52,7 +55,9 @@ export function mensagemDoErro(status: number, corpo: CorpoDeErro): string {
   const codigo = typeof corpo?.codigo === 'string' ? corpo.codigo : '';
   const erro = typeof corpo?.erro === 'string' ? corpo.erro.trim() : '';
   if (COM_TEXTO_DO_SERVIDOR.has(codigo) && erro) return erro;
-  if (FIXAS[codigo]) return FIXAS[codigo];
+  // Orçamento com opções: o servidor diz qual opção tem o problema no começo da frase; a frase fixa continua dizendo.
+  const opcao = /^Opção [ABC], .+?: /.exec(erro)?.[0] ?? '';
+  if (FIXAS[codigo]) return `${opcao}${FIXAS[codigo]}`;
   if (status === 401) return 'Sua sessão terminou. Entre de novo para continuar.';
   if (status === 403) return 'Esta ação é feita pela Gestão.';
   if (status === 409) return MENSAGEM_CONFLITO;

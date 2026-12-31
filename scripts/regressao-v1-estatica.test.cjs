@@ -122,8 +122,8 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   assert.throws(() => estadoDaSuite(raiz, path.join(raiz, "lib", "nova", "nova.postgres.test.ts")), /sem estado declarado/);
   // Fidelidade 3b (Astra r3): as suítes de comportamento da área também rodam sobre a 160; link do cliente: também sobre a 161, e o mapa da guarda e a exportação rodam nas duas e na 162 (atribuição de anúncios); a exportação, também na 164 (contrato com assinaturas).
   // M02-F1 (167): o mapa da guarda e a exportação também rodam sobre a 167 (equipe da festa).
-  assert.deepEqual(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"], { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "189"] });
-  for (const modelo of ["160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "189"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
+  assert.deepEqual(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"], { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189"] });
+  for (const modelo of ["160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
   for (const suite of ["area-familia", "leitura", "acoes", "varias-festas", "festas-passadas"]) {
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("160"), `${suite} sobre a 160`);
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("161"), `${suite} sobre a 161`);
@@ -366,7 +366,7 @@ test("Astra r1 (P3): a 135 que falha dentro do BEGIN dela mostra o erro original
 test("lista de testes acima do limite do Windows vai em lotes: mesma ordem, nenhum perdido ou repetido (24/12/2026)", () => {
   const runner = require("./regressao-v1-estatica.cjs");
   const testes = Array.from({ length: 9 }, (_, i) => `lib/t${i}.test.ts`); // 13 caracteres cada, 14 com o espaço
-  const etapas = runner.etapasDoCheck(testes, 60).filter((etapa) => etapa.nome.startsWith("Testes unitários V1"));
+  const etapas = runner.etapasDoCheck(testes, 60, 16).filter((etapa) => etapa.nome.startsWith("Testes unitários V1"));
   assert.deepEqual(etapas.map((etapa) => etapa.nome), ["Testes unitários V1 (1 de 3)", "Testes unitários V1 (2 de 3)", "Testes unitários V1 (3 de 3)"]);
   assert.deepEqual(etapas.flatMap((etapa) => etapa.argumentos.slice(2)), testes);
   assert.ok(etapas.every((etapa) => etapa.opcoes.semIdentidadeDoDeploy && etapa.argumentos[1] === "--test" && etapa.argumentos.slice(2).join(" ").length <= 60));
