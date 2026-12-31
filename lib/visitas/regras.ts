@@ -12,9 +12,13 @@ export type Horario = { data: string; inicio: string; fim: string };
 export type Intervalo = { data: string; inicio: number; fim: number; id?: string };
 export type Configuracao = {
   duracaoMin: number; folgaMin: number; vagas: number; antecedenciaDias: number; janelaDias: number; festaImpede: boolean; margemFestaMin: number;
+  /** Texto puro para todas as famílias, na página do pedido (fatia 3). */
+  recado: string | null;
   periodos: ReadonlyArray<{ dia: number; inicio: string; fim: string }>; diasFechados: readonly string[];
 };
-export const PADRAO: Configuracao = { duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60, periodos: [], diasFechados: [] };
+/** O mesmo limite da 189 (kidmais189_config_recado). */
+export const RECADO_HORARIOS_MAX = 200;
+export const PADRAO: Configuracao = { duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60, recado: null, periodos: [], diasFechados: [] };
 
 const HORA = 3_600_000;
 /** D-VI-4: 48 horas, ou 3 horas antes da visita, o que vier primeiro. */

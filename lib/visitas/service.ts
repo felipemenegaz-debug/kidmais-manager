@@ -96,12 +96,12 @@ export async function salvarHorarios(tx: DbExecutor, g: Gestor, entrada: unknown
   await travarVagas(tx, g.empresaId, i.unidadeId, i.tipo);
   const antes = await lerConfiguracao(tx, g.empresaId, i.unidadeId, i.tipo);
   if ((antes?.revisao ?? 0) !== i.revisao) recusar('VISITA_MUDOU', 'Os horários foram alterados por outra pessoa. Atualize a tela.');
-  const campos = [i.ativa, i.duracaoMin, i.folgaMin, i.vagas, i.antecedenciaDias, i.janelaDias, i.festaImpede, i.margemFestaMin, g.usuarioId];
+  const campos = [i.ativa, i.duracaoMin, i.folgaMin, i.vagas, i.antecedenciaDias, i.janelaDias, i.festaImpede, i.margemFestaMin, g.usuarioId, i.recado];
   const id = antes ? antes.id : randomUUID();
-  if (antes) await tx.query(`UPDATE visita_configuracoes SET ativa=$3,duracao_min=$4,folga_min=$5,vagas=$6,antecedencia_dias=$7,janela_dias=$8,festa_impede=$9,margem_festa_min=$10,atualizado_por=$11::uuid,
+  if (antes) await tx.query(`UPDATE visita_configuracoes SET ativa=$3,duracao_min=$4,folga_min=$5,vagas=$6,antecedencia_dias=$7,janela_dias=$8,festa_impede=$9,margem_festa_min=$10,atualizado_por=$11::uuid,recado=$12,
       atualizado_em=clock_timestamp(),revisao=revisao+1 WHERE empresa_id=$1::uuid AND id=$2::uuid`, [g.empresaId, id, ...campos]);
-  else await tx.query(`INSERT INTO visita_configuracoes(empresa_id,id,ativa,duracao_min,folga_min,vagas,antecedencia_dias,janela_dias,festa_impede,margem_festa_min,atualizado_por,estabelecimento_id,tipo,codigo_convite)
-      VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid,$12::uuid,$13,$14)`, [g.empresaId, id, ...campos, i.unidadeId, i.tipo, randomBytes(16).toString('base64url')]);
+  else await tx.query(`INSERT INTO visita_configuracoes(empresa_id,id,ativa,duracao_min,folga_min,vagas,antecedencia_dias,janela_dias,festa_impede,margem_festa_min,atualizado_por,recado,estabelecimento_id,tipo,codigo_convite)
+      VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid,$12,$13::uuid,$14,$15)`, [g.empresaId, id, ...campos, i.unidadeId, i.tipo, randomBytes(16).toString('base64url')]);
   await tx.query('DELETE FROM visita_periodos WHERE empresa_id=$1::uuid AND configuracao_id=$2::uuid', [g.empresaId, id]);
   await tx.query('DELETE FROM visita_dias_fechados WHERE empresa_id=$1::uuid AND configuracao_id=$2::uuid', [g.empresaId, id]);
   await tx.query(`INSERT INTO visita_periodos(empresa_id,configuracao_id,dia_semana,inicio,fim) SELECT $1::uuid,$2::uuid,p.dia,p.inicio,p.fim FROM jsonb_to_recordset($3::jsonb) AS p(dia smallint,inicio time,fim time)`,

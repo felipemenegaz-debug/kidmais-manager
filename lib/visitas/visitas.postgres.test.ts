@@ -43,7 +43,7 @@ async function pessoa(e: string, papel: "REPRESENTANTE_AUTORIZADO" | "ADMINISTRA
   if (capacidade) await a.query("INSERT INTO marketing_membership_capacidades(empresa_id,membership_id,capacidade,concedido_por,motivo) VALUES($1,$2,$3,$4,'Teste visita')", [e, p.membership, capacidade, u]);
   return { ...p, g: { empresaId: e, usuarioId: u, membershipId: p.membership, gestao: papel === "REPRESENTANTE_AUTORIZADO" } };
 }
-const horarios = (m: Record<string, unknown> = {}) => ({ unidadeId: null, tipo: "VISITA", revisao: 0, ativa: true, duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60,
+const horarios = (m: Record<string, unknown> = {}) => ({ unidadeId: null, tipo: "VISITA", revisao: 0, ativa: true, duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60, recado: null,
   periodos: [0, 1, 2, 3, 4, 5, 6].map(dia => ({ dia, inicio: "09:00", fim: "12:00" })), diasFechados: [], ...m });
 async function montar(m: Record<string, unknown> = {}) {
   const e = await porTransacao(a)(() => empresa(a, "Buffet sintético VI")), dona = await pessoa(e);
@@ -435,6 +435,13 @@ test("horários: só a Gestão muda, revisão conferida, dia fechado, bloqueio d
   await recusa(publico(tx => v.horariosParaFamilia(tx, e, { unidadeId: null, tipo: "VISITA" })), "VISITA_INDISPONIVEL");
   const tela = await painel(e, tx => v.consultarHorarios(tx, e));
   assert.deepEqual(tela.lista.map(l => [l.tipo, l.configuracao.ativa]), [["VISITA", false], ["DEGUSTACAO", true]]);
+  // Recado: um por tipo, guardado como texto, apagado com vazio; a família ainda não recebe (fatia 3) e o banco segura o limite.
+  const com = await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 2, recado: " Há vaga na rua lateral.\r\n<b>Toque</b> a campainha. " })));
+  assert.equal(com.recado, "Há vaga na rua lateral.\n<b>Toque</b> a campainha.");
+  assert.deepEqual((await painel(e, tx => v.consultarHorarios(tx, e))).lista.map(l => l.configuracao.recado), [com.recado, null]);
+  assert.deepEqual(Object.keys(await publico(tx => v.horariosParaFamilia(tx, e, { unidadeId: null, tipo: "VISITA" }))).sort(), ["duracaoMin", "horarios"]);
+  for (const ruim of ["", " x", "a".repeat(201)]) await assert.rejects(painel(e, tx => tx.query("UPDATE visita_configuracoes SET recado=$2 WHERE empresa_id=$1::uuid", [e, ruim])), /kidmais189_config_recado/);
+  assert.equal((await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 3, recado: "  " })))).recado, null);
 });
 
 test("exclusão a pedido do titular limpa o recado, os dados da festa e os links da visita", { timeout: 180_000 }, async t => {

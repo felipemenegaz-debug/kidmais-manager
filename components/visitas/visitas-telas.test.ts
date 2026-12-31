@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { achar, carregarComponente, cssFalso, elementos, moduloReal, talvez, texto, tique } from '../admin/teste-componente.ts';
+import * as regras from '../../lib/visitas/regras.ts';
 import * as textos from './textos.ts';
 import type { DadosVisitas, Visita } from './textos.ts';
 
@@ -231,12 +232,12 @@ test('rever próxima ação: trocar só quando o servidor permite', () => {
 
 // ---- Horários ---------------------------------------------------------------------------------------------------------------------------
 
-const config = (m: Record<string, unknown> = {}) => ({ unidadeId: null, tipo: 'VISITA', ativa: true, duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 45, festaImpede: true, margemFestaMin: 60, codigoConvite: 'x', revisao: 2, periodos: [{ dia: 2, inicio: '14:00', fim: '18:00' }], diasFechados: [], ...m });
+const config = (m: Record<string, unknown> = {}) => ({ unidadeId: null, tipo: 'VISITA', ativa: true, duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 45, festaImpede: true, margemFestaMin: 60, recado: null, codigoConvite: 'x', revisao: 2, periodos: [{ dia: 2, inicio: '14:00', fim: '18:00' }], diasFechados: [], ...m });
 function horarios(gestao: boolean, falha: unknown = null, enviar: (u: string, c: unknown) => Promise<unknown> = async () => config({ revisao: 3 })) {
   const d = falha ? null : { hoje: '2027-01-11', gestao, lista: ['VISITA', 'DEGUSTACAO'].map((tipo) => ({ unidade: { id: null, nome: '' }, tipo, configuracao: config({ tipo }), livres: [{ data: '2027-01-12', inicio: '14:00', fim: '14:45' }] })) };
   return carregarComponente('components/visitas/HorariosVisita.tsx', {
     'next/link': { default: 'a' }, 'next/navigation': { useRouter: () => ({}) }, '../admin/marketing/comum': { useMarketing: () => ({ dados: d, falha, recarregar() {}, setDados() {} }), enviarMarketing: enviar },
-    '../admin/marketing/protecao-saida': { useProtecaoDeSaida: () => ({ pendente: null }) }, './usar-visitas': { API_VISITAS: '/api/admin/visitas' }, './textos': textos, './visitas.module.css': cssFalso,
+    '../admin/marketing/protecao-saida': { useProtecaoDeSaida: () => ({ pendente: null }) }, '@/lib/visitas/regras': regras, './usar-visitas': { API_VISITAS: '/api/admin/visitas' }, './textos': textos, './visitas.module.css': cssFalso,
   });
 }
 
@@ -253,6 +254,17 @@ test('horários: salvar manda a revisão lida, sem o código do convite; erro do
   const alterada = c.render(); assert.match(texto(alterada), /Salve para ver os horários com as mudanças/);
   (achar(alterada, 'form').props.onSubmit as (e: unknown) => void)({ preventDefault() {} }); await tique(); await tique();
   assert.equal(enviados[0].revisao, 2); assert.equal(enviados[0].ativa, false); assert.ok(!('codigoConvite' in enviados[0])); assert.match(texto(c.render()), /alterados por outra pessoa/);
+});
+
+test('horários: recado para a família é opcional, com limite, e vai junto ao salvar', async () => {
+  const enviados: Array<Record<string, unknown>> = [], c = horarios(true, null, async (_u, x) => { enviados.push(x as Record<string, unknown>); throw new Error('parou'); });
+  const campo = () => achar(c.render(), 'textarea').props;
+  assert.deepEqual([campo().value, campo().maxLength], ['', 200]);
+  (campo().onChange as (e: unknown) => void)({ target: { value: 'Entrada pela lateral.' } }); assert.equal(campo().value, 'Entrada pela lateral.');
+  (achar(c.render(), 'form').props.onSubmit as (e: unknown) => void)({ preventDefault() {} }); await tique(); await tique();
+  assert.equal(enviados[0].recado, 'Entrada pela lateral.');
+  (campo().onChange as (e: unknown) => void)({ target: { value: '' } });
+  assert.equal(achar(c.render(), 'button', 'Salvar horários').props.disabled, true, 'apagar o que digitou volta ao salvo');
 });
 
 test('horários: conferência antes de enviar e estados de erro', () => {

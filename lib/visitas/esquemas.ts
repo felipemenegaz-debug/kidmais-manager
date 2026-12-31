@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MOTIVOS_PERDA, perdaSchema } from '../oportunidades/modelo.ts';
-import { minutos, TIPOS_VISITA } from './regras.ts';
+import { minutos, RECADO_HORARIOS_MAX, TIPOS_VISITA } from './regras.ts';
 
 const uuid = z.string().uuid().transform(v => v.toLowerCase());
 const horaCurta = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
@@ -11,6 +11,10 @@ const nome = z.string().trim().min(2, 'Informe o nome.').max(120);
 const revisao = z.number().int().min(1);
 const recado = z.string().trim().min(1).max(300).optional();
 const pessoas = z.number().int().min(1).max(50);
+
+/** Recado dos horários: texto puro, uma ou mais linhas. Vazio = sem recado. */
+const recadoDosHorarios = z.string().transform(t => t.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim()).pipe(z.string().max(RECADO_HORARIOS_MAX, `Use até ${RECADO_HORARIOS_MAX} letras no recado.`)
+  .regex(/^[^\u0000-\u0009\u000b-\u001f\u007f]*$/, 'O recado tem um caractere que não pode ser usado.')).transform(t => t || null).nullable();
 
 /** Ordem e sobreposição dos períodos do mesmo dia; no máximo três por dia (regra 2). */
 const periodos = z.array(z.object({ dia: z.number().int().min(0).max(6), inicio: horaCurta, fim: horaCurta }).strict()).max(21).superRefine((lista, ctx) => {
@@ -24,7 +28,7 @@ export const salvarHorariosSchema = z.object({
   unidadeId: uuid.nullable(), tipo: tipoVisita, revisao: z.number().int().min(0), ativa: z.boolean(),
   duracaoMin: z.union([z.literal(30), z.literal(45), z.literal(60), z.literal(90)]), folgaMin: z.union([z.literal(0), z.literal(15), z.literal(30)]),
   vagas: z.number().int().min(1).max(5), antecedenciaDias: z.number().int().min(0).max(30), janelaDias: z.number().int().min(1).max(90),
-  festaImpede: z.boolean(), margemFestaMin: z.number().int().min(0).max(240), periodos,
+  festaImpede: z.boolean(), margemFestaMin: z.number().int().min(0).max(240), recado: recadoDosHorarios, periodos,
   diasFechados: z.array(data).max(366).transform(l => [...new Set(l)].sort()),
 }).strict().refine(c => c.antecedenciaDias <= c.janelaDias, { path: ['janelaDias'], message: 'Os dias à frente precisam passar da antecedência.' })
   .refine(c => !c.ativa || c.periodos.some(p => minutos(p.fim) - minutos(p.inicio) >= c.duracaoMin), { path: ['periodos'], message: 'Escolha pelo menos um período em que caiba uma visita.' });

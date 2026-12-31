@@ -33,14 +33,14 @@ export async function unidades(tx: DbExecutor, empresaId: string) {
 
 export type ConfiguracaoLida = Configuracao & { id: string; unidadeId: string | null; tipo: TipoVisita; ativa: boolean; codigoConvite: string; revisao: number };
 type LinhaConfig = { id: string; estabelecimento_id: string | null; tipo: TipoVisita; ativa: boolean; duracao_min: number; folga_min: number; vagas: number; antecedencia_dias: number; janela_dias: number;
-  festa_impede: boolean; margem_festa_min: number; codigo_convite: string; revisao: number; periodos: Configuracao['periodos']; dias: string[] };
+  festa_impede: boolean; margem_festa_min: number; recado: string | null; codigo_convite: string; revisao: number; periodos: Configuracao['periodos']; dias: string[] };
 export async function lerConfiguracoes(tx: DbExecutor, empresaId: string): Promise<ConfiguracaoLida[]> {
   return (await tx.query<LinhaConfig>(`SELECT c.*, c.id::text AS id, c.estabelecimento_id::text AS estabelecimento_id,
       coalesce((SELECT jsonb_agg(jsonb_build_object('dia',p.dia_semana,'inicio',to_char(p.inicio,'HH24:MI'),'fim',to_char(p.fim,'HH24:MI')) ORDER BY p.dia_semana,p.inicio) FROM visita_periodos p WHERE p.configuracao_id=c.id),'[]'::jsonb) AS periodos,
       coalesce((SELECT jsonb_agg(d.data::text ORDER BY d.data) FROM visita_dias_fechados d WHERE d.configuracao_id=c.id),'[]'::jsonb) AS dias
     FROM visita_configuracoes c WHERE c.empresa_id=$1::uuid ORDER BY c.tipo DESC, c.id`, [empresaId])).rows.map(l => ({
     id: l.id, unidadeId: l.estabelecimento_id, tipo: l.tipo, ativa: l.ativa, duracaoMin: l.duracao_min, folgaMin: l.folga_min, vagas: l.vagas, antecedenciaDias: l.antecedencia_dias,
-    janelaDias: l.janela_dias, festaImpede: l.festa_impede, margemFestaMin: l.margem_festa_min, codigoConvite: l.codigo_convite, revisao: l.revisao, periodos: l.periodos, diasFechados: l.dias }));
+    janelaDias: l.janela_dias, festaImpede: l.festa_impede, margemFestaMin: l.margem_festa_min, recado: l.recado, codigoConvite: l.codigo_convite, revisao: l.revisao, periodos: l.periodos, diasFechados: l.dias }));
 }
 export const lerConfiguracao = async (tx: DbExecutor, empresaId: string, unidadeId: string | null, tipo: TipoVisita) =>
   (await lerConfiguracoes(tx, empresaId)).find(c => c.unidadeId === unidadeId && c.tipo === tipo) ?? null;

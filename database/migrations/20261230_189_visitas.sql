@@ -7,7 +7,8 @@
 -- coluna, função ou linha existente muda. oportunidades_acoes ganha só a UNIQUE (empresa_id, id), para a visita não apontar para ação de outra
 -- empresa (como a 147 fez em fechamentos).
 --
--- visita_configuracoes: horários de cada unidade, um para VISITA e outro para DEGUSTACAO. Começa desligada.
+-- visita_configuracoes: horários de cada unidade, um para VISITA e outro para DEGUSTACAO, com um recado opcional às famílias.
+-- Começa desligada.
 -- visita_periodos: até três períodos por dia da semana. visita_dias_fechados: dia sem visita, que continua aberto para vender festa.
 -- visitas: o pedido e o que aconteceu. Aponta para o cartão do funil (contato ou negociação) e NÃO copia nome nem telefone.
 -- visita_links: cada link enviado à família, guardado só como hash.
@@ -52,6 +53,8 @@ CREATE TABLE public.visita_configuracoes (
   margem_festa_min smallint NOT NULL DEFAULT 60 CONSTRAINT kidmais189_config_margem CHECK (margem_festa_min BETWEEN 0 AND 240),
   -- Vai no link da degustação, que não aparece na página pública. Não é senha: só separa quem foi convidado.
   codigo_convite text NOT NULL CONSTRAINT kidmais189_config_codigo CHECK (codigo_convite ~ '^[A-Za-z0-9_-]{22}$'),
+  -- Texto livre do buffet para todas as famílias (estacionamento, como chegar). A família vê na página do pedido.
+  recado text CONSTRAINT kidmais189_config_recado CHECK (recado = btrim(recado) AND length(recado) BETWEEN 1 AND 200),
   revisao integer NOT NULL DEFAULT 1 CONSTRAINT kidmais189_config_revisao CHECK (revisao > 0),
   atualizado_por uuid NOT NULL CONSTRAINT kidmais189_config_autor_fk REFERENCES public.usuarios_administrativos(id),
   atualizado_em timestamptz NOT NULL DEFAULT clock_timestamp(),

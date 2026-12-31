@@ -60,11 +60,15 @@ test('situação real: vencimento é lido, nunca aprova, e a confirmada volta ao
 });
 
 test('esquemas: ligado sem período é recusado, no máximo três por dia, e campo a mais não passa', () => {
-  const base = { unidadeId: null, tipo: 'VISITA', revisao: 0, ativa: true, duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60, periodos: [{ dia: 1, inicio: '09:00', fim: '12:00' }], diasFechados: [] };
+  const base = { unidadeId: null, tipo: 'VISITA', revisao: 0, ativa: true, duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 30, festaImpede: true, margemFestaMin: 60, recado: null, periodos: [{ dia: 1, inicio: '09:00', fim: '12:00' }], diasFechados: [] };
   const ok = (m: Record<string, unknown>) => salvarHorariosSchema.safeParse({ ...base, ...m }).success;
   assert.equal(ok({}), true); assert.equal(ok({ periodos: [] }), false); assert.equal(ok({ periodos: [], ativa: false }), true);
   assert.equal(ok({ periodos: ['08', '10', '12', '14'].map(h => ({ dia: 1, inicio: `${h}:00`, fim: `${h}:50` })) }), false);
   assert.equal(ok({ periodos: [{ dia: 1, inicio: '09:00', fim: '09:30' }] }), false, 'não cabe uma visita');
   assert.equal(ok({ antecedenciaDias: 20, janelaDias: 10 }), false); assert.equal(ok({ empresaId: 'x' }), false);
+  const recado = (r: unknown) => { const x = salvarHorariosSchema.safeParse({ ...base, recado: r }); return x.success ? x.data.recado : 'RECUSADO'; };
+  assert.deepEqual([recado(null), recado('  \n '), recado(' Entrada\r\npela\tlateral. '), recado('a'.repeat(200)), recado(` ${'a'.repeat(200)} `)], [null, null, 'Entrada\npela lateral.', 'a'.repeat(200), 'a'.repeat(200)]);
+  assert.equal(recado('<b>Oi</b>'), '<b>Oi</b>', 'texto puro: guardado como escrito, quem mostra é o React');
+  for (const r of ['a'.repeat(201), 'a\u0000b', 'a\u001bb', 5, undefined]) assert.equal(recado(r), 'RECUSADO', JSON.stringify(r));
   assert.equal(comandoVisitaSchema.safeParse({ acao: 'link', id: '00000000-0000-4000-8000-000000000000', empresaId: 'x' }).success, false);
 });

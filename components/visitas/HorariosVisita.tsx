@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { dialogo } from '@/components/JanelaConfirmacao';
 import type { consultarHorarios } from '@/lib/visitas/service';
-import type { TipoVisita } from '@/lib/visitas/regras';
+import { RECADO_HORARIOS_MAX, type TipoVisita } from '@/lib/visitas/regras';
 import { enviarMarketing, useMarketing } from '../admin/marketing/comum';
 import { useProtecaoDeSaida } from '../admin/marketing/protecao-saida';
 import { API_VISITAS } from './usar-visitas';
@@ -134,6 +134,8 @@ export default function HorariosVisita() {
                 {c.diasFechados.map((d) => <div key={d} className={styles.periodo}><span>{semana(d)}, {diaBr(d)}</span><button type="button" className={styles.texto} aria-label={`Retirar ${diaBr(d)}`} onClick={() => mudar({ diasFechados: c.diasFechados.filter((x) => x !== d) })}>Retirar</button></div>)}
                 <div className={styles.periodo}><input type="date" aria-label="Novo dia sem visita" min={dados.hoje} value={novoDia} onChange={(e) => setNovoDia(e.target.value)} />
                   <button type="button" disabled={!novoDia || novoDia < dados.hoje || c.diasFechados.includes(novoDia)} onClick={() => { mudar({ diasFechados: [...c.diasFechados, novoDia].sort() }); setNovoDia(''); }}>Adicionar dia</button></div></div>
+              <label className={styles.cheio}>Recado para a família (opcional)<textarea rows={2} maxLength={RECADO_HORARIOS_MAX} value={c.recado ?? ''} aria-describedby="ajuda-recado" onChange={(e) => mudar({ recado: e.target.value || null })} /></label>
+              <p id="ajuda-recado" className={`${styles.ajuda} ${styles.cheio}`}>Um aviso igual para todas, como estacionamento ou entrada. A família vai ver na página do pedido, que ainda não está no ar.</p>
             </div></section>
           </fieldset>
           {aviso?.falhou && <p className={styles.aviso} role="alert">{aviso.texto}</p>}

@@ -9,7 +9,7 @@
 .pagina .principal,.dialogo .principal{border-color:transparent;background:linear-gradient(135deg,#2563EB,#7C3AED)}
 .pagina .leve,.dialogo .leve{background:transparent;font-weight:500}
 .pagina .texto{min-height:44px;padding:0 6px;border:0;background:none;color:#5DE3B0;font-size:13px;text-decoration:underline;text-underline-offset:3px}
-.pagina button:focus-visible,.pagina a:focus-visible,.dialogo button:focus-visible,.pagina input:focus-visible,.pagina select:focus-visible,.dialogo input:focus-visible,.dialogo select:focus-visible,.dialogo textarea:focus-visible{outline:2px solid #5DE3B0;outline-offset:3px}
+.pagina button:focus-visible,.pagina a:focus-visible,.dialogo button:focus-visible,.pagina input:focus-visible,.pagina select:focus-visible,.pagina textarea:focus-visible,.dialogo input:focus-visible,.dialogo select:focus-visible,.dialogo textarea:focus-visible{outline:2px solid #5DE3B0;outline-offset:3px}
 .pagina button:disabled,.dialogo button:disabled{opacity:.5;cursor:not-allowed}
 .card{margin:0 0 18px;padding:22px;border:1px solid transparent;border-radius:12px;min-width:0;background:linear-gradient(115deg,#1c2237,#151B2E 28%,#0d1222) padding-box,linear-gradient(120deg,rgba(124,58,237,.65),rgba(93,227,176,.5),rgba(124,58,237,.65)) border-box}
 .pagina h2,.dialogo h2{margin:0 0 4px;font-size:18px;font-weight:700;color:#C9B6FF}
@@ -48,8 +48,8 @@
 .cheio{grid-column:1/-1}
 .pagina label,.dialogo label{display:flex;flex-direction:column;gap:6px;min-width:0;color:#B8C2D8;font-size:13px}
 .pagina .linha,.dialogo .linha{flex-direction:row;align-items:center;gap:10px;min-height:44px;color:#F5F7FC;font-size:14px;cursor:pointer}
-.pagina input,.pagina select,.dialogo input,.dialogo select,.dialogo textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(184,194,216,.3);border-radius:8px;background:#0d1222;color:#F5F7FC;font:14px/1.4 var(--admin-font);color-scheme:dark}
-.pagina input:disabled,.pagina select:disabled{opacity:.7}
+.pagina input,.pagina select,.pagina textarea,.dialogo input,.dialogo select,.dialogo textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(184,194,216,.3);border-radius:8px;background:#0d1222;color:#F5F7FC;font:14px/1.4 var(--admin-font);color-scheme:dark}
+.pagina input:disabled,.pagina select:disabled,.pagina textarea:disabled{opacity:.7}
 .pagina input[type=checkbox],.dialogo input[type=checkbox],.dialogo input[type=radio]{flex:none;width:20px;height:20px;min-height:0;margin:0;padding:0;accent-color:#7C3AED}
 .dia{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;align-items:start;padding:10px 0;border-top:1px solid rgba(255,255,255,.06)}
 .ajuda+.dia{margin-top:12px}
@@ -91,7 +91,7 @@
 @media(max-width:800px){
   .pagina{padding:20px 16px 40px}
   .card{padding:16px}
-  .pagina input,.pagina select,.dialogo input,.dialogo select,.dialogo textarea{font-size:16px}
+  .pagina input,.pagina select,.pagina textarea,.dialogo input,.dialogo select,.dialogo textarea{font-size:16px}
   .dia{grid-template-columns:minmax(0,1fr)}
   .pagina .sem{padding:0}
   .pagina .periodo input{flex:1 1 104px;width:auto}
