@@ -167,6 +167,29 @@ test('lista: filtros, busca sem acento e a saída "sem convite" com o nome busca
   clicar(achar(ver('FALTAM', ' Zélia '), 'button', 'Marcar como sem convite')); assert.deepEqual(abertos, [{ tipo: 'SEM_CONVITE', nome: 'Zélia' }]);
 });
 
+test('repetida em dois aparelhos: avisa na linha, no filtro e no painel, e some ao desfazer mesmo sem enviar', () => {
+  const farias = `f:${id(11)}`, dela = { chave: farias, adultos: 1, criancas: 1, criancasGratis: 0 };
+  const dados = dadosDe({ chegadas: [chegada({ ...dela }), chegada({ ...dela, id: id(51), aparelho: id(98) })] });
+  const { c } = tela(), linhas = (d: DadosDaPorta, e = estadoDe({ dados: d })) => c.render('Lista', { dados: d, visao: visaoDe(d, e), busca: '', filtro: 'JA', aberta: null, aoAbrir() {} });
+  const selo = (no: unknown) => elementos(no).filter(e => e.type === 'span' && /chegaram/.test(texto(e)) && !elementos(e).some(x => x.type === 'strong')).map(e => String(e.props.className)).join();
+  assert.match(texto(linhas(dados)), /Marcada em dois aparelhos\. Confira\..*4 chegaram/); assert.match(selo(linhas(dados)), /atencao/);
+  const t = tela({}, dados); assert.match(texto(t.ver()), /Já chegaram 1 a conferir/); assert.doesNotMatch(texto(t.ver()), /Faltam chegar 1 a conferir/);
+  assert.match(texto(painel({ tipo: 'FAMILIA', chave: farias }, dados).ver()), /marcada em dois aparelhos/);
+  const uma = dadosDe({ chegadas: [chegada({ ...dela })] });
+  assert.doesNotMatch(texto(linhas(uma)), /dois aparelhos/); assert.doesNotMatch(selo(linhas(uma)), /atencao/); assert.doesNotMatch(texto(tela({}, uma).ver()), /a conferir/);
+  const item = { aparelho: id(99), em: AGORA, tentada: false, situacao: 'ESPERA' as const, erro: null };
+  const desfez = estadoDe({ dados, fila: [{ ...item, id: id(71), comando: { acao: 'desfazer', chegadaId: id(51), motivo: null } }] });
+  assert.equal(visaoDe(dados, desfez).repetidas.size, 0, 'desfeita aqui, ainda sem enviar');
+  const outra = dadosDe({ chegadas: [chegada({ ...dela, aparelho: id(98) })] });
+  const marcou = estadoDe({ dados: outra, fila: [{ ...item, id: id(72), comando: { acao: 'marcar', tipo: 'FAMILIA', familiaId: id(11), adultos: 1, criancas: 1, criancasGratis: 0, babas: 0, criancaGratisMeses: 71 } }] });
+  assert.deepEqual([...visaoDe(outra, marcou).repetidas], [farias], 'marcada aqui, ainda sem enviar');
+  assert.equal(motorReal.montarVisao({ ...marcou, dados: uma }, uma, id(97), AGORA).repetidas.size, 0, 'identificador recriado: as duas são do mesmo aparelho');
+  const lida = estadoDe({ dados: uma, fila: [{ ...item, id: id(50), situacao: 'ENVIADA', comando: marcou.fila[0].comando }] });
+  assert.equal(visaoDe(uma, lida).repetidas.size, 0, 'enviada e já lida conta uma vez');
+  const geral = `g:${'a'.repeat(32)}`, link = { tipo: 'LINK_GERAL' as const, chave: geral, adultos: 1, criancas: 0, criancasGratis: 0 };
+  assert.deepEqual([...visaoDe(dadosDe({ chegadas: [chegada({ ...link }), chegada({ ...link, id: id(51), aparelho: id(98) })] })).repetidas], [geral], 'link geral');
+});
+
 test('atenção: recusada explica e sai com um toque; idade reabre; motivo escolhe', () => {
   const { c } = tela(), chamadas: unknown[] = [];
   const base = { aparelho: id(99), em: AGORA, tentada: true }, familia: Chegada = { acao: 'marcar', tipo: 'FAMILIA', familiaId: id(10), adultos: 1, criancas: 1, criancasGratis: 0, babas: 0, criancaGratisMeses: 71 };
