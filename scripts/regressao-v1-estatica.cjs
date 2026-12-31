@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { arquivosDoCheckEstatico } = require("./regressao-v1-selecao.cjs");
@@ -58,14 +59,20 @@ function lotesDeTestes(testes, maximo = MAXIMO_DA_LINHA) {
   return lotes;
 }
 
+// O Node roda "CPUs - 1" arquivos de teste por vez: um só no CI do GitHub (2 CPUs), onde cada arquivo é um processo curto.
+// Dois por vez, em 2 núcleos, baixaram a amostra de 101 arquivos de 111 s para 72 s (30/12/2026); três não ajudaram.
+function concorrenciaDosTestes(cpus = os.availableParallelism()) {
+  return cpus <= 2 ? ["--test-concurrency=2"] : [];
+}
+
 // As etapas do check, em ordem. Função pura (só monta nome, argumentos e opções) para o teste conferir quem recebe o teto.
-function etapasDoCheck(testes, maximo) {
+function etapasDoCheck(testes, maximo, cpus) {
   const lotes = lotesDeTestes(testes, maximo);
   return [
     { nome: "Worker de PDF atualizado", argumentos: ["scripts/gerar-pdf-worker.cjs", "--check"], opcoes: {} },
     ...lotes.map((lote, i) => ({
       nome: lotes.length === 1 ? "Testes unitários V1" : `Testes unitários V1 (${i + 1} de ${lotes.length})`,
-      argumentos: ["--experimental-strip-types", "--test", ...lote], opcoes: { semIdentidadeDoDeploy: true },
+      argumentos: ["--experimental-strip-types", "--test", ...concorrenciaDosTestes(cpus), ...lote], opcoes: { semIdentidadeDoDeploy: true },
     })),
     { nome: "Harness staging — somente mocks, sem rede/banco", argumentos: ["--test", "scripts/staging-smoke/smoke.test.mjs"], opcoes: { semIdentidadeDoDeploy: true } },
     { nome: "Lint", argumentos: [path.join(path.dirname(require.resolve("eslint/package.json")), "bin", "eslint.js"), "."], opcoes: {} },
@@ -88,7 +95,7 @@ function executar(nome, argumentos, opcoes = {}) {
 
 // Exportado para scripts/regressao-v1-estatica.test.cjs travar o heap dos testes (15/11/2026) e do TypeScript/build
 // (02/12/2026), e para scripts/build-producao.cjs reutilizar o teto; o check só roda como programa principal.
-module.exports = { HEAP_DOS_TESTES_MB, ambienteDosTestes, comHeap, etapasDoCheck };
+module.exports = { HEAP_DOS_TESTES_MB, ambienteDosTestes, comHeap, concorrenciaDosTestes, etapasDoCheck };
 if (require.main === module) principal();
 
 function principal() {

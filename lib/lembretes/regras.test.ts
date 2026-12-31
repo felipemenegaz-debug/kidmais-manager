@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { somarDias } from "../financeiro/calculos.ts";
-import { anteciparDiaUtil, montarLista, type Familia, type FestaProxima, type ParcelaAberta } from "./regras.ts";
-import { MOTIVOS, textoDaMensagem } from "./textos.ts";
+import { anteciparDiaUtil, chaveDaMensagem, montarLista, type Familia, type FestaProxima, type ParcelaAberta } from "./regras.ts";
+import type { ListaLembretes } from "./servico.ts";
+import { MOTIVOS, acaoDaLinha, avisoDaDecisao, textoDaMensagem } from "./textos.ts";
 
 /** Regras aprovadas em 29/12/2026. 2027-01-04 é segunda-feira; 10/01 é domingo. */
 const HOJE = "2027-01-04";
@@ -153,4 +154,119 @@ test("todo motivo tem texto e nenhum texto fala em chave Pix ou link", () => {
   for (const m of Object.values(MOTIVOS)) assert.ok(m.titulo && m.acao);
   const r = lista({ parcelas: [parcela("p1", "2027-01-14")] });
   assert.doesNotMatch(textoDaMensagem(r.livres[0], "Buffet X"), /http|chave|copia e cola/i);
+});
+
+/** Pausas avulsas valendo; o id é a própria chave. */
+const pausadas = (...chaves: string[]) => new Map(chaves.map((k) => [k, `id:${k}`]));
+
+test("pausar uma mensagem tira só ela, sem mudar o dia das outras; a família inteira tira todas", () => {
+  const e = { parcelas: [parcela("p1", "2027-01-14"), parcela("p2", "2027-01-14", { numero: 3 })], festas: [festa("f1", "2027-01-24")] };
+  const antes = lista(e);
+  const alvo = antes.livres.find((l) => l.tipo === "PARCELA_ANTES")!;
+  const mensagens = pausadas(...alvo.chaves);
+  const uma = lista({ ...e, pausas: { familias: new Map(), mensagens } });
+  assert.deepEqual(uma.livres.map((l) => [l.chave, l.envio]), antes.livres.filter((l) => l !== alvo).map((l) => [l.chave, l.envio]));
+  assert.deepEqual(uma.impedidas.map((l) => [l.chave, l.motivo, l.envio, l.parcelas.length]), [[alvo.chave, "PAUSADO_MENSAGEM", alvo.envio, 2]], "o grupo pausado continua junto");
+  const todas = lista({ ...e, familias: [familia(1)], pausas: { familias: new Map([["c1", "pf"]]), mensagens } });
+  assert.deepEqual(todas.livres, []);
+  assert.deepEqual(todas.impedidas.map((l) => [l.chave, l.motivo]), antes.livres.map((l) => [l.chave, "PAUSADO_FAMILIA"]), "cada mensagem pausada aparece");
+});
+
+test("pausa vale para aquele vencimento e perde para um impedimento de verdade", () => {
+  const pausas = { familias: new Map<string, string>(), mensagens: pausadas(chaveDaMensagem("PARCELA_NO_DIA", "p1", "2027-01-14")) };
+  assert.deepEqual(resumo(lista({ parcelas: [parcela("p1", "2027-01-14")], pausas }).livres), ["PARCELA_ANTES 2027-01-11"]);
+  assert.deepEqual(resumo(lista({ parcelas: [parcela("p1", "2027-01-15")], pausas }).livres), ["PARCELA_ANTES 2027-01-12", "PARCELA_NO_DIA 2027-01-15"], "venceu em outro dia: é outra mensagem");
+  const presa = lista({ parcelas: [parcela("p1", "2027-01-14", { bloqueio: "PIX_PRONTO" })], pausas: { ...pausas, familias: new Map([["c1", "pf"]]) } });
+  assert.deepEqual(presa.impedidas.map((l) => l.motivo), ["PIX_PRONTO"]);
+});
+
+test("parcela nova no mesmo dia não entra na mensagem pausada; primeira confirmação pausada não conta como enviada", () => {
+  const pausas = { familias: new Map<string, string>(), mensagens: pausadas(chaveDaMensagem("PARCELA_ANTES", "p1", "2027-01-14"), chaveDaMensagem("FESTA", "f9", "2027-01-25")) };
+  const r = lista({ parcelas: [parcela("p1", "2027-01-14"), parcela("p2", "2027-01-14")], festas: [festa("f9", "2027-01-25", { clienteId: "c2" })], pausas });
+  assert.deepEqual(r.livres.filter((l) => l.tipo === "PARCELA_ANTES").map((l) => l.parcelas.map((p) => p.parcelaId)), [["p2"]]);
+  assert.deepEqual(r.livres.filter((l) => l.festa).map((l) => [l.tipo, l.temPrimeiro]), [["FESTA_SEGUNDA", false]]);
+});
+
+test("pausar a parcela que faltava não junta dias nem adianta a mensagem de ninguém", () => {
+  // p1 já pausada quando p2 entrou no mesmo vencimento; f1 disputa o mesmo telefone na mesma semana.
+  const e = { parcelas: [parcela("p1", "2027-01-14"), parcela("p2", "2027-01-14"), parcela("p3", "2027-01-15")], festas: [festa("f1", "2027-01-24")] };
+  const k = (p: string) => chaveDaMensagem("PARCELA_ANTES", p, "2027-01-14");
+  const dias = (r: ReturnType<typeof lista>) => [...r.livres, ...r.impedidas].flatMap((l) => l.chaves.map((c) => `${c} ${l.envio}`)).sort();
+  const livre = lista(e), uma = lista({ ...e, pausas: { familias: new Map(), mensagens: pausadas(k("p1")) } });
+  const duas = lista({ ...e, pausas: { familias: new Map(), mensagens: pausadas(k("p1"), k("p2")) } });
+  assert.deepEqual(dias(uma), dias(livre));
+  assert.deepEqual(dias(duas), dias(livre));
+  assert.deepEqual(uma.livres.find((l) => l.chaves.includes(k("p2")))!.chaves, [k("p2")], "a livre só diz o que ela junta");
+  const linha = duas.impedidas.find((l) => l.motivo === "PAUSADO_MENSAGEM")!;
+  assert.deepEqual([linha.chaves, linha.pausas], [[k("p1"), k("p2")], [`id:${k("p1")}`, `id:${k("p2")}`]]);
+});
+
+test("quem passou do limite continua com esse motivo quando a família é pausada", () => {
+  // O mesmo telefone em duas famílias: c2 não cabe no dia do vencimento.
+  const e = { familias: [familia(1), familia(2, { telefone: familia(1).telefone })], parcelas: [parcela("p1", "2027-01-14"), parcela("p2", "2027-01-14", { clienteId: "c2" })] };
+  const antes = lista(e), limite = antes.impedidas.filter((l) => l.motivo === "LIMITE_DE_MENSAGENS");
+  assert.ok(limite.length > 0);
+  const dona = limite[0].clienteId;
+  const depois = lista({ ...e, pausas: { familias: new Map([[dona, "pf"]]), mensagens: new Map() } });
+  assert.deepEqual(depois.impedidas.filter((l) => l.motivo === "LIMITE_DE_MENSAGENS"), limite);
+  const pausada = depois.impedidas.filter((l) => l.motivo === "PAUSADO_FAMILIA");
+  assert.ok(pausada.length > 0 && pausada.every((l) => l.pausas.join() === "pf"));
+});
+
+test("aviso da decisão: diz como a lista ficou, parcela por parcela, mesmo no pedido repetido", () => {
+  const dados = { parcelas: [parcela("p1", "2027-01-14"), parcela("p2", "2027-01-14", { numero: 3 })], festas: [festa("f1", "2027-01-20")] };
+  const tela = (chaves: string[] = [], daFamilia = false, extra: Partial<Parameters<typeof montarLista>[0]> = {}) => {
+    const r = lista({ ...dados, ...extra, pausas: { familias: new Map(daFamilia ? [["c1", "x"]] : []), mensagens: new Map(chaves.map((k) => [k, "x"])) } });
+    return { livres: r.livres, impedidas: r.impedidas } as unknown as ListaLembretes;
+  };
+  const livre = tela(), l = livre.livres.find((x) => x.chaves.length === 2)!, total = livre.livres.length, vazia = { ...livre, livres: [], impedidas: [] };
+  assert.ok(total > 1);
+  const mensagem = { acao: "pausar" as const, operacao: "o", alcance: "MENSAGEM" as const, chaves: l.chaves };
+  const familiaToda = { acao: "pausar" as const, operacao: "o", alcance: "FAMILIA" as const, clienteId: "c1" };
+  const pausada = tela(l.chaves), todas = tela([], true);
+  const linhaM = pausada.impedidas[0], linhaF = todas.impedidas[0], voltar = { acao: "voltar" as const, pausas: ["x"] };
+  // O grupo se dividiu: uma parcela pausada e a outra livre.
+  const dividida = { ...livre, livres: [{ ...l, chaves: [l.chaves[1]] }], impedidas: [{ ...linhaM, chaves: [l.chaves[0]] }] } as ListaLembretes;
+  // Parte pausada e parte presa pelo Pix; parte livre e parte fora da lista.
+  const comPix = { ...livre, livres: [], impedidas: [{ ...linhaM, chaves: [l.chaves[0]] }, { ...linhaM, motivo: "PIX_CONFERIR", chaves: [l.chaves[1]] }] } as ListaLembretes;
+  const soUma = { ...livre, livres: [{ ...l, chaves: [l.chaves[0]] }], impedidas: [] } as ListaLembretes;
+  const desfeita = `Nada foi pausado, porque alguém já desfez essa pausa. ${l.familia} continua em Para lembrar.`;
+  const partes = `A mensagem de ${l.familia} mudou. Confira as parcelas dela em Para lembrar e em Não lembrar agora.`;
+  const sumiu = `Esta mensagem de ${l.familia} não aparece mais na lista.`;
+
+  assert.equal(avisoDaDecisao(mensagem, l, pausada), `1 mensagem pausada para ${l.familia}.`);
+  assert.equal(avisoDaDecisao(mensagem, l, livre), desfeita);
+  for (const parcial of [dividida, comPix, soUma]) for (const [p, x] of [[mensagem, l], [voltar, linhaM]] as const) assert.equal(avisoDaDecisao(p, x, parcial), partes);
+  assert.equal(avisoDaDecisao(mensagem, l, vazia), sumiu);
+
+  assert.equal(avisoDaDecisao(familiaToda, l, todas), `${total} mensagens pausadas para ${l.familia}.`);
+  const comNova = tela([], true, { parcelas: [...dados.parcelas, parcela("p3", "2027-01-28")] });
+  assert.ok(comNova.impedidas.length > total);
+  assert.equal(avisoDaDecisao(familiaToda, l, comNova), `${comNova.impedidas.length} mensagens pausadas para ${l.familia}.`, "conta a que entrou com a janela aberta");
+  assert.equal(avisoDaDecisao(familiaToda, l, livre), desfeita);
+  assert.equal(avisoDaDecisao(familiaToda, l, pausada), desfeita, "só uma mensagem pausada não é a família pausada");
+  assert.equal(avisoDaDecisao(familiaToda, l, vazia), `${l.familia} não tem mais mensagens na lista.`);
+
+  assert.equal(avisoDaDecisao(voltar, linhaM, livre), `A mensagem de ${l.familia} voltou para a lista.`);
+  assert.equal(avisoDaDecisao(voltar, linhaM, pausada), `Ainda há uma pausa para ${l.familia}. Veja em Não lembrar agora.`);
+  assert.equal(avisoDaDecisao(voltar, linhaM, vazia), sumiu);
+  assert.equal(avisoDaDecisao(voltar, linhaF, livre), `${l.familia} voltou para a lista.`);
+  assert.equal(avisoDaDecisao(voltar, linhaF, pausada), `${l.familia} voltou para a lista, mas ainda há mensagem pausada. Veja em Não lembrar agora.`);
+  assert.equal(avisoDaDecisao(voltar, linhaF, todas), `Ainda há uma pausa para ${l.familia}. Veja em Não lembrar agora.`);
+  const outroMotivo = tela([], false, { familias: [familia(1, { bloqueio: "PEDIU_PARA_PARAR" }), familia(2)] });
+  for (const linha of [linhaM, linhaF]) assert.equal(avisoDaDecisao(voltar, linha, outroMotivo), `A pausa de ${l.familia} acabou, mas ainda há outro motivo para não lembrar.`);
+
+  const liberar = { acao: "liberar" as const, parcelaId: "p1", fatos: [] };
+  assert.equal(avisoDaDecisao(liberar, l, livre), `Lembrete de ${l.familia} liberado. Ele está em Para lembrar.`);
+  assert.equal(avisoDaDecisao(liberar, l, outroMotivo), `Liberado, mas ainda há outro motivo para não lembrar ${l.familia}. Veja em Não lembrar agora.`);
+  assert.equal(avisoDaDecisao(liberar, l, vazia), `Esta parcela de ${l.familia} não aparece mais na lista.`, "quitada depois de liberar");
+});
+
+test("conferido sem baixa: só aponta o botão quando ele existe; com outro sinal de pagamento, manda conferir", () => {
+  const l = lista({ parcelas: [parcela("p1", "2027-01-14", { bloqueio: "PIX_CONFERIDO_SEM_BAIXA" })] }).impedidas[0];
+  const linha = (liberar: boolean) => ({ ...l, texto: null, liberar: liberar ? { parcelaId: "p1", fatos: [] } : null });
+  assert.match(acaoDaLinha(linha(true), true), /libere o lembrete/);
+  assert.match(acaoDaLinha(linha(false), true), /Confira em Contas a receber antes de cobrar/);
+  assert.doesNotMatch(acaoDaLinha(linha(false), true), /fale com a família|libere/);
+  assert.equal(acaoDaLinha(linha(false), false), MOTIVOS.PIX_CONFERIDO_SEM_BAIXA.acao, "sem a tabela, o texto de antes");
 });

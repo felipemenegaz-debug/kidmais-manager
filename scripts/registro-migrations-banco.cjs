@@ -32,7 +32,7 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187', '188']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
@@ -128,7 +128,9 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // aplicativo do freelancer, na equipe ou no Pix (escopo e travas no gerador).
 // A 187 (porta da festa) exige a 016, a 056, a 073 e a 074 (conferidas pelo precheck) e segue a 185 só por ordem de chegada, sem portão:
 // três tabelas novas, sem tocar nas existentes (escopo e travas no gerador).
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166', '172': '170', '171': '172', '173': '171', '177': '173', '176': '177', '178': '171', '180': '178', '175': '180', '181': '175', '182': '181', '183': '182', '185': '170', '186': '151', '187': '185'});
+// A 188 (pausas dos lembretes) exige a 016, as parcelas e a 166 (conferidas pelo precheck) e segue a 187 só por ordem de chegada, sem portão:
+// duas tabelas novas, sem tocar nas existentes (escopo e travas no gerador).
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166', '172': '170', '171': '172', '173': '171', '177': '173', '176': '177', '178': '171', '180': '178', '175': '180', '181': '175', '182': '181', '183': '182', '185': '170', '186': '151', '187': '185', '188': '187'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa

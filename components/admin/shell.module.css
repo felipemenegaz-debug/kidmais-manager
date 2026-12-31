@@ -38,6 +38,8 @@
 .avisoEmpresa { margin:-4px 0 12px; color:var(--secondary-text); font-size:11px; line-height:1.4; }
 .conta button { background:rgba(127,29,29,.35); border:1px solid rgba(248,113,113,.28); border-radius:10px; padding:10px 14px; min-height:44px; color:#fecdd3; text-transform:uppercase; font-weight:600; letter-spacing:.08em; font-size:11px; cursor:pointer; }
 .conteudo { flex:1; min-width:0; background:var(--main-bg); }
+/* Porta da festa em tela inteira: o menu sai da tela e da navegação por teclado. */
+.sidebar[hidden] { display:none; }
 .menu { display:none; }
 .cortina { position:fixed; inset:0; background:rgba(0,0,0,.65); z-index:45; border:0; }
 .shell :focus-visible { outline:2px solid var(--km-lilac); outline-offset:2px; }
@@ -58,6 +60,7 @@
  .marcaNome { width:110px; }
  .conteudo { min-height:100svh; }
  .conteudo > :not([data-profile-page]) { padding-top:72px; }
+ .conteudo[data-tela-inteira] > :not([data-profile-page]) { padding-top:0; }
 }
 .perguntar { display:flex; align-items:center; gap:12px; margin:0 16px 16px; padding:12px 16px; min-height:44px; border-radius:12px; border:1px solid color-mix(in srgb, var(--km-violet) 30%, transparent); background:color-mix(in srgb, var(--km-violet) 8%, transparent); color:var(--km-text); font:600 13px/1.2 var(--admin-font); text-align:left; cursor:pointer; transition:border-color .2s ease, background .2s ease; }
 @media (hover: hover) { .perguntar:hover { border-color:color-mix(in srgb, var(--km-violet) 55%, transparent); background:color-mix(in srgb, var(--km-violet) 14%, transparent); } }

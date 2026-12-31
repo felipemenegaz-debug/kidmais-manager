@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 test("Pacotes concentra o cadastro e o PDF continua separado", () => {
   const pacotes = readFileSync("components/admin/PacotesAdmin.tsx", "utf8");
-  const configuracoes = readFileSync("app/admin/configuracoes/page.tsx", "utf8");
+  const configuracoes = readFileSync("components/admin/HubConfiguracoes.tsx", "utf8");
   const navegacao = readFileSync("lib/admin/navegacao.ts", "utf8");
   const catalogo = readFileSync("components/admin/CatalogoEditor.tsx", "utf8");
   const precos = readFileSync("app/admin/configuracoes/tabelas-preco/page.tsx", "utf8");

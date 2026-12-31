@@ -154,6 +154,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   // 187: o único nome é o do adulto que chegou sem convite, com o prazo do convite. Quantidades não identificam ninguém.
   festa_chegadas: { CONTRATO: "nome", SEM_DADO_PESSOAL: "motivo pedido_hash resposta_codigo tipo" },
   festa_porta_regras: { SEM_DADO_PESSOAL: "limite_tipo origem" },
+  // 188: só ids, datas e o tipo da mensagem.
+  lembrete_pausas: { SEM_DADO_PESSOAL: "alcance tipo" },
   festa_vaga_ofertas: { HISTORICO: "termos motivo_fim conflitos_autorizados", SEM_DADO_PESSOAL: "estado termos_hash token_hash" },
   festa_vaga_aceites: { HISTORICO: "termos", SEM_DADO_PESSOAL: "origem termos_hash" },
   festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },

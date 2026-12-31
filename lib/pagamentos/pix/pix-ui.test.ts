@@ -40,7 +40,7 @@ test('telas: botão Pix só em parcela de contrato com saldo; QR como imagem, se
     assert.match(ler('components/admin/PerfilEmpresa.tsx'), /<PerfilRecebimentoPix \/>/);
     assert.match(ler('components/admin/perfil-empresa.module.css'), /\.campo select option \{ background:/);
     assert.match(ler('app/admin/configuracoes/pix/page.tsx'), /redirect\('\/admin\/configuracoes\/perfil-empresa#recebimento-pix'\)/);
-    assert.doesNotMatch(ler('app/admin/configuracoes/page.tsx'), /route:'pix'/);
+    assert.doesNotMatch(ler('components/admin/HubConfiguracoes.tsx'), /route:'pix'/);
     assert.match(ler('lib/pagamentos/pix/recebimento.ts'), /const \{ nome, cidade \} = await recebedorDoPerfil\(tx, empresaId\);/);
     // Menu: o título Configurações é o atalho; nenhum item novo.
     assert.match(ler('components/admin/AdminShell.tsx'), /<Link className=\{styles\.grupoLink\} href="\/admin\/configuracoes"/);

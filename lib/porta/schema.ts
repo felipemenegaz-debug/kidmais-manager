@@ -28,12 +28,14 @@ const quantidades = { adultos: n(50), criancas: n(50) };
 const convidados = { ...quantidades, criancasGratis: n(50), babas: n(50), criancaGratisMeses: idadeGratis };
 const alguem = (c: { adultos: number; criancas: number; aniversariantes?: number }) => c.adultos + c.criancas + (c.aniversariantes ?? 0) > 0;
 const cabem = (c: { adultos: number; criancas: number; criancasGratis: number; babas: number }) => c.criancasGratis <= c.criancas && c.babas <= c.adultos;
+/** Conta caracteres como o PostgreSQL (pontos de código), não unidades UTF-16: um emoji sozinho é um caractere só, e a 187 pede dois. */
+const nomeDeAdulto = z.string().trim().refine(v => { const t = [...v].length; return t >= 2 && t <= 100 && !/[\p{Cc}\p{Cs}]/u.test(v); }, 'Escreva o nome com 2 a 100 letras.');
 const NINGUEM = 'Marque pelo menos uma pessoa.', DEMAIS = 'Quem não paga não pode passar de quem chegou.';
 
 export const comandoPortaSchema = z.union([
   z.object({ acao: z.literal('marcar'), tipo: z.literal('FAMILIA'), familiaId: uuid, ...envio, ...convidados }).strict().refine(alguem, NINGUEM).refine(cabem, DEMAIS),
   z.object({ acao: z.literal('marcar'), tipo: z.literal('LINK_GERAL'), codigo: z.string().regex(/^[0-9a-f]{32}$/), ...envio, ...convidados }).strict().refine(alguem, NINGUEM).refine(cabem, DEMAIS),
-  z.object({ acao: z.literal('marcar'), tipo: z.literal('SEM_CONVITE'), nome: z.string().trim().min(2).max(100).nullable().default(null), ...envio, ...convidados }).strict().refine(alguem, NINGUEM).refine(cabem, DEMAIS),
+  z.object({ acao: z.literal('marcar'), tipo: z.literal('SEM_CONVITE'), nome: nomeDeAdulto.nullable().default(null), ...envio, ...convidados }).strict().refine(alguem, NINGUEM).refine(cabem, DEMAIS),
   z.object({ acao: z.literal('marcar'), tipo: z.literal('CASA'), aniversariantes: n(10), ...envio, ...quantidades }).strict().refine(alguem, NINGUEM),
   z.object({ acao: z.literal('desfazer'), chegadaId: uuid, motivo: z.enum(['CONTEI_ERRADO', 'FAMILIA_ERRADA', 'MARCACAO_REPETIDA']).nullable().default(null), ...envio }).strict(),
   z.object({ acao: z.literal('confirmar_regra'), regra: z.object(camposDaRegra).strict().refine(limiteCoerente, LIMITE), revisao: z.number().int().min(0) }).strict(),

@@ -7,7 +7,7 @@ import WhatsappConfiguracao from './WhatsappConfiguracao';
 import { MetaConfiguracao } from './marketing/meta/MetaConfiguracao';
 import TabelaPacotesPdf from './TabelaPacotesPdf';
 import FestaAcessos from '../festas/FestaAcessos';
-import HubConfiguracoes from '@/app/admin/configuracoes/page';
+import HubConfiguracoes from './HubConfiguracoes';
 import { fonteAdmin } from './fonte';
 
 /**

@@ -3,8 +3,9 @@ name: CI
 on:
   pull_request:
     branches: [staging, main, production]
+  # O push também testa production: scripts/ci-verde.cjs só aceita o CI do commit exato que vai ao ar.
   push:
-    branches: [staging]
+    branches: [staging, production]
 
 permissions:
   contents: read
@@ -324,6 +325,9 @@ jobs:
       # Roteiro local do sandbox do Asaas (Pix): só o teste, com o simulador; sem rede, chave, banco ou .env.
       - name: Roteiro do sandbox do Asaas (Pix) — teste sem rede
         run: node --experimental-strip-types --test scripts/pix-asaas-sandbox-roteiro.test.ts
+
+      - name: Build enxuto do Render e portão do deploy (API simulada)
+        run: node --test scripts/deploy-enxuto.test.cjs
 
   # B-23b: reexecuta a prova funcional de cada base antiga da lista do B-14 (CODIGOS_ANTIGOS) e compara com a evidência
   # guardada em docs/evidencias/b23-bases-antigas. Precisa do histórico completo (as bases estão no ramo de production);
