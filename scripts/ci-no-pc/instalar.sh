@@ -1,0 +1,24 @@
+#!/bin/bash
+# Instala os três executores, SEM registrar e SEM ligar. Rodar como root, só no Linux ci-iafest.
+set -euo pipefail
+VERSAO=2.339.1
+SHA=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+[ "$(id -u)" = 0 ] && [ "${WSL_DISTRO_NAME:-}" = ci-iafest ] || { echo "recusado: rode como root no ci-iafest"; exit 1; }
+aqui=$(cd "$(dirname "$0")" && pwd)
+pacote=$(mktemp); trap 'rm -f "$pacote"' EXIT
+curl -fsSL -o "$pacote" "https://github.com/actions/runner/releases/download/v$VERSAO/actions-runner-linux-x64-$VERSAO.tar.gz"
+echo "$SHA  $pacote" | sha256sum -c - >/dev/null || { echo "recusado: pacote diferente do oficial"; exit 1; }
+install -d -m 700 /etc/ci-runner
+for i in 1 2 3; do
+  d=/home/ci/r$i
+  [ ! -e "$d/.runner" ] || { echo "executor $i já registrado: nada a fazer nele"; continue; }
+  install -d -o ci -g ci -m 700 "$d" "$d/casa"
+  tar -xzf "$pacote" -C "$d" --no-same-owner
+  cp "$d/bin/runsvc.sh" "$d/runsvc.sh"; chmod 755 "$d/runsvc.sh"; chown -R ci:ci "$d"
+  echo "KIDMAIS_CI_PORTA=$((55597 + i))" > "/etc/ci-runner/$i.env"
+done
+/home/ci/r1/bin/installdependencies.sh >/dev/null
+install -m 644 "$aqui/ci-runner@.service" "$aqui/cirunner.slice" /etc/systemd/system/
+install -m 755 "$aqui/registrar.sh" /usr/local/sbin/ci-registrar
+systemctl daemon-reload
+echo "instalado; falta registrar com ci-registrar"

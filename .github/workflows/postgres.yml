@@ -114,7 +114,9 @@ jobs:
     name: postgres (parte ${{ matrix.parte }}/${{ needs.selecao.outputs.total }})
     needs: selecao
     if: needs.selecao.outputs.total != '0'
-    runs-on: ubuntu-24.04
+    # Só na PR deste repositório, a variável CI_RUNNER_BANCO escolhe a máquina (o PC de Felipe: docs/CI_NO_PC_20261231.md).
+    # Vazia, ou fora da PR, é a do GitHub. Não há troca automática: com o PC desligado o job espera na fila até 24 h.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_RUNNER_BANCO || 'ubuntu-24.04' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -123,8 +125,18 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PG_BIN: /usr/lib/postgresql/18/bin
-      PORTA: '55498'
     steps:
+      # No GitHub, 55498. No PC cada executor tem a sua (55598 a 55600): a 55498 é a do cluster descartável das sessões, e o
+      # WSL repassa as portas do Linux ao Windows.
+      - name: Escolher a porta do cluster descartável
+        run: |
+          porta="${KIDMAIS_CI_PORTA:-55498}"
+          case "$RUNNER_ENVIRONMENT:$porta" in
+            github-hosted:55498|self-hosted:55598|self-hosted:55599|self-hosted:55600) ;;
+            *) echo "::error::porta não autorizada para esta máquina"; exit 1 ;;
+          esac
+          echo "PORTA=$porta" >> "$GITHUB_ENV"
+
       # No semanal, testa staging (onde o desenvolvimento acontece); no manual, a branch escolhida no disparo; na PR, o
       # mesmo commit de merge (github.sha) em que `selecao` calculou a matriz.
       - name: Checkout
@@ -137,16 +149,18 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version-file: .node-version
-          cache: npm
+          # No PC o cache do npm já fica no disco: não ocupa o armazenamento do GitHub.
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
           cache-dependency-path: package-lock.json
 
       - name: Instalar dependências
         run: npm ci
 
       # Repositório oficial do PostgreSQL (script do postgresql-common da imagem). Sem cluster automático: o único
-      # cluster deste job é o descartável criado abaixo.
+      # cluster deste job é o descartável criado abaixo. No PC o 18 já vem instalado e o usuário não tem sudo.
       - name: Instalar PostgreSQL 18 (PGDG)
         run: |
+          if [ "$RUNNER_ENVIRONMENT" = "self-hosted" ]; then "$PG_BIN/postgres" --version; exit 0; fi
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
           sudo apt-get install -y --no-install-recommends postgresql-18
@@ -154,7 +168,7 @@ jobs:
 
       # Mesmo initdb e mesmo postgresql.conf de scripts/pg-descartavel-061.cjs (UTF8, locale builtin C.UTF-8, trust;
       # só 127.0.0.1, porta própria, cluster_name, lc_messages C). O soquete fica no diretório temporário do job.
-      - name: Criar e subir o cluster descartável (só 127.0.0.1:55498)
+      - name: Criar e subir o cluster descartável (só 127.0.0.1)
         run: |
           DIR="$RUNNER_TEMP/pg-descartavel"
           "$PG_BIN/initdb" -D "$DIR" -U kidmais_descartavel --auth=trust --encoding=UTF8 \
@@ -181,13 +195,13 @@ jobs:
       - name: Regressão PostgreSQL (parte ${{ matrix.parte }} de ${{ needs.selecao.outputs.total }})
         env:
           KIDMAIS_POSTGRES_DESCARTAVEL: kidmais_pacotes_v1_descartavel
-          KIDMAIS_DESCARTAVEL_PORTA: '55498'
-          KIDMAIS_DESCARTAVEL_AUTORIZACAO: 127.0.0.1:55498/kidmais_pacotes_v1_descartavel
           KIDMAIS_POSTGRES_PARTE: ${{ matrix.parte }}/${{ needs.selecao.outputs.total }}
           KIDMAIS_POSTGRES_SOMENTE: ${{ needs.selecao.outputs.somente }}
           KIDMAIS_POSTGRES_RESULTADOS: ${{ runner.temp }}/resultados.json
         run: |
           set -o pipefail
+          export KIDMAIS_DESCARTAVEL_PORTA="$PORTA"
+          export KIDMAIS_DESCARTAVEL_AUTORIZACAO="127.0.0.1:$PORTA/kidmais_pacotes_v1_descartavel"
           npm run check:v1:postgres 2>&1 | tee "$RUNNER_TEMP/check-v1-postgres.log"
 
       - name: Resumo da parte
