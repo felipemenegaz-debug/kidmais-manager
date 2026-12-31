@@ -553,7 +553,7 @@ test("painel: cartão que saiu do funil depois da presença registra só a respo
   await comandar({ acao: "aprovar", id, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null });
   await passar(id); await comandar({ acao: "compareceu", id, revisao: (await linha(id)).revisao });
   const semMotivo = async () => comandar({ acao: "nao-fechou", id, revisao: (await linha(id)).revisao });
-  await assert.rejects(semMotivo(), /motivo da perda/, "no funil, a perda pede motivo");
+  await recusa(semMotivo(), "VISITA_MUDOU"); // no funil, a perda pede motivo
   const contato = String((await linha(id)).contato_id);
   await a.query("UPDATE marketing_contatos SET status='ARQUIVADO' WHERE id=$1::uuid", [contato]);
   const item = (await painel(e, tx => v.listarVisitas(tx, e, true, true))).itens.find(i => i.id === id)!; assert.equal(item.pode!.perder, "SO_VISITA"); assert.equal(item.pode!.resultado, true);
