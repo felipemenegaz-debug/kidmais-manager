@@ -68,7 +68,8 @@ test('esquemas: ligado sem período é recusado, no máximo três por dia, e cam
   assert.equal(ok({ antecedenciaDias: 20, janelaDias: 10 }), false); assert.equal(ok({ empresaId: 'x' }), false);
   const recado = (r: unknown) => { const x = salvarHorariosSchema.safeParse({ ...base, recado: r }); return x.success ? x.data.recado : 'RECUSADO'; };
   assert.deepEqual([recado(null), recado('  \n '), recado(' Entrada\r\npela\tlateral. '), recado('a'.repeat(200)), recado(` ${'a'.repeat(200)} `)], [null, null, 'Entrada\npela lateral.', 'a'.repeat(200), 'a'.repeat(200)]);
+  assert.equal(recado('Traga o bolo 🎂'), 'Traga o bolo 🎂');
   assert.equal(recado('<b>Oi</b>'), '<b>Oi</b>', 'texto puro: guardado como escrito, quem mostra é o React');
-  for (const r of ['a'.repeat(201), 'a\u0000b', 'a\u001bb', 5, undefined]) assert.equal(recado(r), 'RECUSADO', JSON.stringify(r));
+  for (const r of ['a'.repeat(201), 'a\u0000b', 'a\u001bb', 'a\u0085b', '\u000bok', 'a\ud800', '\udc00a', 5, undefined]) assert.equal(recado(r), 'RECUSADO', JSON.stringify(r));
   assert.equal(comandoVisitaSchema.safeParse({ acao: 'link', id: '00000000-0000-4000-8000-000000000000', empresaId: 'x' }).success, false);
 });

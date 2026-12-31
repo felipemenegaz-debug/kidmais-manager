@@ -263,8 +263,10 @@ test('horários: recado para a família é opcional, com limite, e vai junto ao 
   (campo().onChange as (e: unknown) => void)({ target: { value: 'Entrada pela lateral.' } }); assert.equal(campo().value, 'Entrada pela lateral.');
   (achar(c.render(), 'form').props.onSubmit as (e: unknown) => void)({ preventDefault() {} }); await tique(); await tique();
   assert.equal(enviados[0].recado, 'Entrada pela lateral.');
-  (campo().onChange as (e: unknown) => void)({ target: { value: '' } });
-  assert.equal(achar(c.render(), 'button', 'Salvar horários').props.disabled, true, 'apagar o que digitou volta ao salvo');
+  for (const vazio of ['', ' \n ']) {
+    (campo().onChange as (e: unknown) => void)({ target: { value: vazio } });
+    assert.equal(achar(c.render(), 'button', 'Salvar horários').props.disabled, true, 'sem texto volta ao salvo');
+  }
 });
 
 test('horários: conferência antes de enviar e estados de erro', () => {

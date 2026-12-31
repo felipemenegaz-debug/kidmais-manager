@@ -49,6 +49,7 @@
 .pagina label,.dialogo label{display:flex;flex-direction:column;gap:6px;min-width:0;color:#B8C2D8;font-size:13px}
 .pagina .linha,.dialogo .linha{flex-direction:row;align-items:center;gap:10px;min-height:44px;color:#F5F7FC;font-size:14px;cursor:pointer}
 .pagina input,.pagina select,.pagina textarea,.dialogo input,.dialogo select,.dialogo textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(184,194,216,.3);border-radius:8px;background:#0d1222;color:#F5F7FC;font:14px/1.4 var(--admin-font);color-scheme:dark}
+.pagina textarea,.dialogo textarea{resize:vertical}
 .pagina input:disabled,.pagina select:disabled,.pagina textarea:disabled{opacity:.7}
 .pagina input[type=checkbox],.dialogo input[type=checkbox],.dialogo input[type=radio]{flex:none;width:20px;height:20px;min-height:0;margin:0;padding:0;accent-color:#7C3AED}
 .dia{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;align-items:start;padding:10px 0;border-top:1px solid rgba(255,255,255,.06)}

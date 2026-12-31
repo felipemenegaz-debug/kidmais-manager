@@ -436,8 +436,8 @@ test("horários: só a Gestão muda, revisão conferida, dia fechado, bloqueio d
   const tela = await painel(e, tx => v.consultarHorarios(tx, e));
   assert.deepEqual(tela.lista.map(l => [l.tipo, l.configuracao.ativa]), [["VISITA", false], ["DEGUSTACAO", true]]);
   // Recado: um por tipo, guardado como texto, apagado com vazio; a família ainda não recebe (fatia 3) e o banco segura o limite.
-  const com = await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 2, recado: " Há vaga na rua lateral.\r\n<b>Toque</b> a campainha. " })));
-  assert.equal(com.recado, "Há vaga na rua lateral.\n<b>Toque</b> a campainha.");
+  const com = await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 2, recado: " Há vaga na rua lateral.\r\n<b>Toque</b> a campainha 🎂. " })));
+  assert.equal(com.recado, "Há vaga na rua lateral.\n<b>Toque</b> a campainha 🎂.");
   assert.deepEqual((await painel(e, tx => v.consultarHorarios(tx, e))).lista.map(l => l.configuracao.recado), [com.recado, null]);
   assert.deepEqual(Object.keys(await publico(tx => v.horariosParaFamilia(tx, e, { unidadeId: null, tipo: "VISITA" }))).sort(), ["duracaoMin", "horarios"]);
   for (const ruim of ["", " x", "a".repeat(201)]) await assert.rejects(painel(e, tx => tx.query("UPDATE visita_configuracoes SET recado=$2 WHERE empresa_id=$1::uuid", [e, ruim])), /kidmais189_config_recado/);
