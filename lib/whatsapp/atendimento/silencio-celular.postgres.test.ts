@@ -4,6 +4,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import { adiado, carregarAtendimento, cod, noPrazo } from "./harness-postgres.ts";
+import * as multiempresaReal from "./multiempresa.ts";
+import * as silencioReal from "./silencio-celular.ts";
 import { silencioDoWallE } from "./silencio.ts";
 import * as tetoReal from "./teto-mensal.ts";
 import type { ConteudoSaida } from "./transporte.ts";
@@ -17,6 +19,7 @@ import type { PortaWallE } from "./worker.ts";
  *  S2 borda do prazo com 7, 1 e 15 dias, e a volta sozinha; o prazo conta da ÚLTIMA resposta;
  *  S3 "Devolver ao Wall-e" encerra; eco anterior à devolução que chega depois não cala; eco novo cala de novo;
  *  S4 corridas: entrada na fila, resposta pronta na fila, eco durante o modelo, durante a transcrição e durante o envio;
+ *     prazo aumentado durante a passagem para a equipe; falha passageira ao ler o silêncio;
  *     tarefa largada pelo worker antes do eco; prazo aumentado com a entrada ou a resposta na fila, e no meio do modelo;
  *  S5 encerrada que reabre, foto, áudio, PARAR e pausa durante o silêncio; assumida e aguardando equipe não mudam;
  *  S6 isolamento: o mesmo contato em outra empresa e a outra conversa da mesma empresa seguem com o Wall-e;
@@ -52,6 +55,13 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
         [e, waba, numero, randomBytes(48), randomBytes(12), randomBytes(16), usuario, randomUUID()]);
     }
     const BASE = { ativo: true, nome: "Buffet sintético", perguntas: [], limites: { respostasPor24h: 100 }, wallE: { ativo: true } };
+    // Ganchos do worker: antes de cada leitura do portão e na leitura do silêncio (com a configuração já lida).
+    let noPortao: (motivo: string) => Promise<void> = async () => {}, naLeituraDoSilencio: () => Promise<void> = async () => {};
+    const ganchos = {
+      "./multiempresa.ts": { ...multiempresaReal,
+        lerPortao: async (motivo: string, f: () => Promise<unknown>) => { await noPortao(motivo); return multiempresaReal.lerPortao(motivo, f); } },
+      "./silencio-celular.ts": { ...silencioReal, automaticaCalada: async (...a: Parameters<typeof silencioReal.automaticaCalada>) => { await naLeituraDoSilencio(); return silencioReal.automaticaCalada(...a); } },
+    };
     async function empresa() {
       const e = await id("INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Empresa sintética (silêncio)', 'PROVISIONAMENTO') RETURNING id", [cod("sc")]);
       await q("UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid", [e]);
@@ -63,7 +73,7 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
       await conectar(e, u, numero, waba);
       const sessao = { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO" } as never;
       // A empresa conta no teto (para ele, a piloto é outra), para a virada do mês usar a conta real.
-      const h = carregarAtendimento(e, "staging", {}, { ...tetoReal, contaNoTeto: (x: string) => tetoReal.contaNoTeto(x, "00000000-0000-4000-8000-000000000000") });
+      const h = carregarAtendimento(e, "staging", ganchos, { ...tetoReal, contaNoTeto: (x: string) => tetoReal.contaNoTeto(x, "00000000-0000-4000-8000-000000000000") });
       const configurar = (extra: object = {}) => h.servico.salvarConfiguracao(sessao, { ...BASE, ...extra });
       await configurar();
       return { e, sessao, numero, waba, configurar, ...h };
@@ -192,6 +202,34 @@ test("F3: silêncio de 1, 7 ou 15 dias depois da resposta pelo celular, e a volt
       else assert.ok(k.contexto?.semAutomatico, `${caso}: a marca fica`);
     }
     await A.configurar();
+    // Wall-e fora do ar (texto fixo de encaminhamento) com o prazo já aumentado: cala, e o retorno diz isso.
+    const falhar = () => { throw new Error("modelo fora do ar"); };
+    await A.configurar({ silencioCelularDias: 1 });
+    const s4j = await atendida(A); await eco(A, s4j, 2 * DIA); let gasto = await usadas(); noModelo = async () => { await A.configurar(); falhar(); };
+    await receber(A, s4j, "E o preço?"); assert.equal(await A.worker.processarAtendimento(deps as never), "PROCESSADA", "S4: calada não é passagem"); noModelo = async () => {};
+    assert.equal((await conversa(A, s4j)).estado, "IA"); assert.equal(await usadas(), gasto, "S4: Wall-e fora do ar e calada: nada consumido");
+    // O salvamento que chega DEPOIS de o prazo ser lido espera a passagem terminar: nunca fica no meio. Com o texto fixo, a
+    // trava da empresa já segurava; na passagem em silêncio, só a trava da configuração.
+    for (const emSilencio of [false, true]) {
+      await A.configurar({ silencioCelularDias: 1 });
+      const x = await atendida(A); await eco(A, x, 2 * DIA); let salvou = false, salvando: Promise<void> | null = null, salvouAntes: boolean | null = null;
+      noModelo = async () => { naLeituraDoSilencio = async () => { naLeituraDoSilencio = async () => {}; salvando = A.configurar().then(() => { salvou = true; }); await new Promise((r) => setTimeout(r, 700)); salvouAntes = salvou; }; if (!emSilencio) falhar(); };
+      if (emSilencio) { passagem = { motivos: ["NEGOCIACAO"], em: new Date().toISOString(), resumo: "" }; silencio = true; }
+      await receber(A, x, "E o preço?"); await A.worker.processarAtendimento(deps as never); noModelo = async () => {}; passagem = null; silencio = false; await noPrazo(salvando!, 15_000, "S4: salvamento depois da passagem");
+      assert.equal(salvouAntes, false, `S4: o salvamento espera a passagem${emSilencio ? " em silêncio" : ""}`); assert.equal((await conversa(A, x)).estado, "AGUARDANDO_HUMANO"); await processar(A);
+    }
+    // Limite diário esgotado com o prazo aumentado logo antes da passagem.
+    await A.configurar({ silencioCelularDias: 1, limites: { respostasPor24h: 1 } });
+    const s4l = await atendida(A); await eco(A, s4l, 2 * DIA); let armado = true; noPortao = async (motivo) => { if (armado && motivo === "LEITURA_EMPRESA") { armado = false; await A.configurar(); } };
+    await receber(A, s4l, "E o preço?"); assert.equal(await A.worker.processarAtendimento(deps as never), "PROCESSADA", "S4: limite diário e calada"); noPortao = async () => {};
+    assert.equal(armado, false); assert.equal((await conversa(A, s4l)).estado, "IA");
+    // Falha passageira ao ler o silêncio depois da resposta do modelo: volta à fila e a conversa segue calada, fora da equipe.
+    await A.configurar({ silencioCelularDias: 1 });
+    const s4m = await atendida(A); await eco(A, s4m, 2 * DIA); gasto = await usadas();
+    noModelo = async () => { await A.configurar(); naLeituraDoSilencio = async () => { naLeituraDoSilencio = async () => {}; throw new Error("canceling statement due to statement timeout"); }; };
+    await receber(A, s4m, "E o preço?"); assert.equal(await A.worker.processarAtendimento(deps as never), "ADIADA", "S4: falha passageira adia"); noModelo = async () => {};
+    assert.deepEqual((await estados(A, s4m, "ENTRADA")).at(-1), "PENDENTE"); assert.equal((await conversa(A, s4m)).estado, "IA", "S4: falha passageira não leva à equipe");
+    await processar(A); assert.equal(respostas(s4m), 1); assert.equal((await conversa(A, s4m)).estado, "IA"); assert.equal(await usadas(), gasto);
 
     // S5
     const s5 = await atendida(A); await eco(A, s5); await agir(A, s5, "encerrar");
