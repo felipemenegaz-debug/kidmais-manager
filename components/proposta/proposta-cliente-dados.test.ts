@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  acompanharAbertura, aplicarCep, provaVencida, type JanelaComEventos,
+  acompanharAbertura, aplicarCep, provaVencida, trocarCep, type JanelaComEventos,
   CADASTRO_VAZIO, cadastroCompleto, cadastroDoContexto, compararOpcoes, corpoDaConclusao, esquecerAbertura, FORMAS_PROPOSTA, opcaoEmFoco, rotuloForma, tokenDaAbertura,
   type Cadastro, type EntradaCorpo, type JanelaDaAba,
 } from "./proposta-cliente-dados.ts";
@@ -224,16 +224,19 @@ test("186: em foco fica a marcada; versão que não existe mais (revisão) volta
 test("CEP: preenche o endereço, respeita o que a pessoa escreveu e nunca mexe em número e complemento", () => {
   const achado = { cep: "70390045", logradouro: "SHCS 713", bairro: "Asa Sul", cidade: "Brasília", uf: "DF" };
   const novo = { ...CADASTRO_VAZIO, cep: "70390-045", numero: "10", complemento: "Casa" };
-  assert.deepEqual(aplicarCep(novo, achado, "", new Set()), { ...novo, logradouro: "SHCS 713", bairro: "Asa Sul", cidade: "Brasília", uf: "DF" });
-  // Escrito durante a busca: fica.
-  assert.equal(aplicarCep({ ...novo, logradouro: "Quadra 713" }, achado, "", new Set(["logradouro"] as const)).logradouro, "Quadra 713");
-  // Mesmo CEP do endereço salvo: só completa o vazio.
-  const salvo = { ...novo, logradouro: "Quadra 713 Bloco H", bairro: "" };
-  assert.deepEqual([aplicarCep(salvo, achado, "70390045", new Set()).logradouro, aplicarCep(salvo, achado, "70390045", new Set()).bairro], ["Quadra 713 Bloco H", "Asa Sul"]);
-  // CEP geral (sem rua): a rua do endereço anterior não fica com o CEP novo; a escrita à mão, sem CEP anterior, fica.
-  const geral = { ...achado, logradouro: "", bairro: "" };
-  assert.equal(aplicarCep(salvo, geral, "01001000", new Set()).logradouro, "");
-  assert.equal(aplicarCep(salvo, geral, "", new Set()).logradouro, "Quadra 713 Bloco H");
-  // Resposta de um CEP que já não está na tela não muda nada.
-  assert.equal(aplicarCep({ ...novo, cep: "01001-000" }, achado, "", new Set()).logradouro, "");
+  assert.deepEqual(aplicarCep(novo, achado, false, new Set()), { ...novo, logradouro: "SHCS 713", bairro: "Asa Sul", cidade: "Brasília", uf: "DF" });
+  assert.equal(aplicarCep({ ...novo, logradouro: "Quadra 713" }, achado, false, new Set(["logradouro"] as const)).logradouro, "Quadra 713", "escrito durante a busca fica");
+  const salvo = { ...novo, logradouro: "Quadra 713 Bloco H" };
+  const completo = aplicarCep(salvo, achado, true, new Set());
+  assert.deepEqual([completo.logradouro, completo.bairro], ["Quadra 713 Bloco H", "Asa Sul"], "mesmo CEP: só completa o vazio");
+  assert.equal(aplicarCep({ ...novo, cep: "01001-000" }, achado, false, new Set()).logradouro, "", "CEP que já não está na tela não muda nada");
+});
+
+test("CEP: outro CEP tira na hora o endereço do anterior; voltar ao do cadastro traz o endereço salvo", () => {
+  const base = { ...CADASTRO_VAZIO, cep: "18200-000", logradouro: "Rua do Sítio", numero: "10", complemento: "Casa", bairro: "Zona Rural", cidade: "Itapetininga", uf: "SP" };
+  const outro = trocarCep(base, "70390-045", "18200000", base);
+  assert.deepEqual(outro, { ...base, cep: "70390-045", logradouro: "", bairro: "", cidade: "", uf: "" });
+  assert.deepEqual(trocarCep(outro, "18200-000", "70390045", base), base);
+  assert.deepEqual(trocarCep(base, "18200000", "18200000", null), { ...base, cep: "18200000" }, "o mesmo CEP não apaga nada");
+  assert.equal(trocarCep({ ...CADASTRO_VAZIO, logradouro: "Rua A" }, "70390-045", "", null).logradouro, "Rua A", "sem CEP antes, o que foi escrito fica");
 });

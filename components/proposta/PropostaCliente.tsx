@@ -8,7 +8,7 @@ import { CABECALHO_CONTEXTO_PROPOSTA } from "@/lib/fechamentos/propostas/context
 import { textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import {
   acompanharAbertura, aplicarCep, CADASTRO_VAZIO, cadastroAlterado, cadastroCompleto, cadastroDoContexto, compararOpcoes, corpoDaConclusao, esquecerAbertura,
-  opcaoEmFoco, provaVencida, rotuloForma, tokenDaAbertura, type Cadastro, type CampoDoCep,
+  opcaoEmFoco, provaVencida, rotuloForma, tokenDaAbertura, trocarCep, type Cadastro, type CampoDoCep,
 } from "./proposta-cliente-dados";
 import { cepAoDigitar, consultarCep } from "@/lib/equipe-app/cep";
 import styles from "./PropostaCliente.module.css";
@@ -229,23 +229,31 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   async function mudarCep(texto: string) {
     const cepNovo = cepAoDigitar(texto, cadastro.cep);
     const cep = somenteDigitos(cepNovo);
-    setCadastro((atual) => ({ ...atual, cep: cepNovo }));
-    if (cep === somenteDigitos(cadastro.cep)) return;
+    if (cep === somenteDigitos(cadastro.cep)) { setCadastro((atual) => ({ ...atual, cep: cepNovo })); return; }
     const vez = ++cepVez.current;
     cepMexidos.current.clear();
-    if (cep.length !== 8) { setAvisoCep(cep.length > 8 ? "O CEP tem 8 números. Confira." : ""); return; }
+    if (cep.length !== 8) { setCadastro((atual) => ({ ...atual, cep: cepNovo })); setAvisoCep(cep.length > 8 ? "O CEP tem 8 números. Confira." : ""); return; }
+    const dono = cepDono.current, base = verificado?.base ?? null;
+    const soVazios = cep === dono || (base !== null && somenteDigitos(base.cep) === cep);
+    cepDono.current = cep;
+    setCadastro((atual) => trocarCep(atual, cepNovo, dono, base));
     setAvisoCep("Buscando o endereço…");
     try {
       const achado = await consultarCep(cep);
       if (vez !== cepVez.current) return;
       if (!achado) { setAvisoCep("CEP não encontrado. Confira o número ou preencha o endereço."); return; }
-      const dono = cepDono.current, mexidos = new Set(cepMexidos.current);
-      cepDono.current = cep;
-      setCadastro((atual) => aplicarCep(atual, achado, dono, mexidos));
+      const mexidos = new Set(cepMexidos.current);
+      setCadastro((atual) => aplicarCep(atual, achado, soVazios, mexidos));
       setAvisoCep(achado.logradouro ? "Endereço encontrado. Confira e coloque o número." : "Cidade encontrada. Complete a rua, o número e o bairro.");
     } catch {
       if (vez === cepVez.current) setAvisoCep("Não deu para buscar o CEP agora. Preencha o endereço.");
     }
+  }
+
+  /** Dados conferidos: uma busca de CEP ainda sem resposta não muda mais o endereço. */
+  function sairDosDados() {
+    cepVez.current += 1; setAvisoCep("");
+    setEtapa("ESCOLHAS");
   }
 
   function mudarEndereco(campo: CampoDoCep, valor: string) {
@@ -611,7 +619,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
               ) : null}
               <div className={styles.acoes}>
                 <button type="button" className={styles.secundario} onClick={() => setEtapa("PROPOSTA")}>Voltar</button>
-                <button type="button" className={styles.primario} disabled={!dadosOk} onClick={() => setEtapa("ESCOLHAS")}>Continuar</button>
+                <button type="button" className={styles.primario} disabled={!dadosOk} onClick={sairDosDados}>Continuar</button>
               </div>
             </div>
           ) : null}

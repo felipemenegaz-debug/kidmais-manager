@@ -47,8 +47,9 @@
 .lista { margin: 0; display: grid; }
 .lista > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--ia-linha); }
 .lista > div:last-child { border-bottom: 0; }
-.lista dt { color: var(--muted); }
-.lista dd { margin: 0; text-align: right; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+/* Na linha apertada quem cede é o rótulo: o valor em reais nunca quebra no meio do número. */
+.lista dt { color: var(--muted); flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.lista dd { margin: 0; text-align: right; font-weight: 500; flex: 0 1 auto; max-width: 66%; overflow-wrap: break-word; }
 .total dt, .total dd { font-weight: 600; color: var(--ink); font-size: 18px; }
 .passos { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .passos li { padding: 5px 11px; border-radius: 999px; background: var(--ia-elevado); border: 1px solid var(--border); }
@@ -82,9 +83,9 @@
 .ok { margin: 0; color: var(--ia-menta); font-weight: 600; }
 
 /* Orçamento com 2 ou 3 opções: cartões empilhados no celular e lado a lado a partir de 900px; a escolha fica na barra de baixo. */
-.larga { padding-bottom: 120px; }
+.larga { padding-bottom: calc(170px + env(safe-area-inset-bottom)); }
 /* A barra fixa não cobre o que recebe o foco pelo teclado. */
-.larga :is(input, button, summary, label) { scroll-margin-bottom: 140px; }
+.larga :is(input, button, summary, label) { scroll-margin-bottom: calc(190px + env(safe-area-inset-bottom)); }
 .escolhas { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 14px; }
 .cartaoOpcao {
   position: relative; display: grid; gap: 10px; align-content: start; min-width: 0; padding: 20px 18px; border-radius: 18px;
@@ -94,7 +95,7 @@
 .cartaoOpcao:has(input:focus-visible) { outline: 3px solid var(--ia-menta); outline-offset: 3px; }
 .cabecaOpcao { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; }
 .cabecaOpcao input { width: 22px; height: 22px; margin: 0; accent-color: var(--ia-lilas); flex: none; }
-.cabecaOpcao input:focus-visible { outline: none; }
+@supports selector(:has(*)) { .cabecaOpcao input:focus-visible { outline: none; } }
 .nomeOpcao { font-size: 18px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .selo { margin-left: auto; flex: none; padding: 3px 10px; border-radius: 999px; background: #80f5c41f; border: 1px solid #80f5c455; color: var(--ia-menta); font-size: 12px; font-weight: 600; }
 .preco { font-family: var(--font-site-display), "Segoe UI", sans-serif; font-size: 28px; line-height: 1.1; font-weight: 500; font-variant-numeric: tabular-nums; }
