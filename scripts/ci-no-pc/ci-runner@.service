@@ -2,7 +2,9 @@
 [Unit]
 Description=Executor %i do CI com banco
 Wants=network-online.target
-After=network-online.target
+After=network-online.target ci-conferir@%i.service
+# Se a conferência falhar, o executor não liga.
+Requires=ci-conferir@%i.service
 
 [Service]
 # Um usuário por executor: um teste não alcança processos nem arquivos dos outros.

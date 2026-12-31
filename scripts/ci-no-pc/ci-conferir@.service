@@ -1,0 +1,9 @@
+# Conferência obrigatória antes de cada partida de ci-runner@. Serviço à parte: dentro do executor, o bloqueio de rede
+# valeria também para a conferência, que precisa comparar "de fora" com "de dentro".
+[Unit]
+Description=Conferência das travas do executor %i do CI
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ci-conferir %i
+TimeoutStartSec=90

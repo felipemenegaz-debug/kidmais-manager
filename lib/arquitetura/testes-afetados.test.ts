@@ -379,7 +379,7 @@ test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manua
     "    name: postgres-pr\n",
     // O PC só entra na PR do próprio repositório e com a variável preenchida; fora disso, a máquina do GitHub.
     "    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_RUNNER_BANCO || 'ubuntu-24.04' }}\n",
-    `github-hosted:${PORTA_PADRAO}|self-hosted:55598|self-hosted:55599|self-hosted:55600) ;;`,
+    `github-hosted:*:${PORTA_PADRAO}|self-hosted:ci-r1:55598|self-hosted:ci-r2:55599|self-hosted:ci-r3:55600) ;;`,
   ]) assert.ok(yml.includes(trecho), trecho);
   assert.equal(yml.match(/CI_RUNNER_BANCO \|\|/g)?.length, 1, "só as partes com banco podem ir para o PC");
   // Um agendamento só, e nenhum push: a rodada completa usa cerca de 150 min de runner (2 CPUs, medido em 30/12/2026).

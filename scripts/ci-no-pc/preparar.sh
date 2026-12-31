@@ -30,7 +30,7 @@ rm -f /etc/resolv.conf; echo "nameserver 10.255.255.254" > /etc/resolv.conf
 systemctl disable -q --now systemd-timesyncd 2>/dev/null || true
 systemctl mask -q systemd-timesyncd
 apt-get update -q >/dev/null
-apt-get install -yq --no-install-recommends ca-certificates curl git xz-utils unzip postgresql-common >/dev/null
+apt-get install -yq --no-install-recommends ca-certificates curl git iproute2 nftables python3 xz-utils unzip postgresql-common >/dev/null
 if [ ! -x /usr/lib/postgresql/18/bin/postgres ]; then
   /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
   grep -qx 'create_main_cluster = false' /etc/postgresql-common/createcluster.conf || echo 'create_main_cluster = false' >> /etc/postgresql-common/createcluster.conf

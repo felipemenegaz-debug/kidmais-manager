@@ -131,8 +131,8 @@ jobs:
       - name: Escolher a porta do cluster descartável
         run: |
           porta="${KIDMAIS_CI_PORTA:-55498}"
-          case "$RUNNER_ENVIRONMENT:$porta" in
-            github-hosted:55498|self-hosted:55598|self-hosted:55599|self-hosted:55600) ;;
+          case "$RUNNER_ENVIRONMENT:$(id -un):$porta" in
+            github-hosted:*:55498|self-hosted:ci-r1:55598|self-hosted:ci-r2:55599|self-hosted:ci-r3:55600) ;;
             *) echo "::error::porta não autorizada para esta máquina"; exit 1 ;;
           esac
           echo "PORTA=$porta" >> "$GITHUB_ENV"

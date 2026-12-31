@@ -7,6 +7,7 @@ set -euo pipefail
 [ -t 0 ] || { echo "recusado: abra o PowerShell e rode o comando lá"; exit 1; }
 cd /
 systemctl stop ci-runner@1 ci-runner@2 ci-runner@3
+for i in 1 2 3; do /usr/local/sbin/ci-conferir "$i"; done
 read -rsp "Cole o código do GitHub e aperte Enter: " codigo; echo
 [ -n "$codigo" ] || { echo "nenhum código"; exit 1; }
 for i in 1 2 3; do
@@ -23,4 +24,8 @@ done
 unset codigo
 systemctl enable -q ci-runner@1 ci-runner@2 ci-runner@3
 systemctl start ci-runner@1 ci-runner@2 ci-runner@3
-systemctl is-active ci-runner@1 ci-runner@2 ci-runner@3
+sleep 10
+for i in 1 2 3; do
+  systemctl is-active --quiet "ci-runner@$i" || { echo "o executor $i não ficou ligado: journalctl -u ci-runner@$i"; exit 1; }
+done
+echo "os três executores estão ligados"
