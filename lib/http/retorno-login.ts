@@ -8,6 +8,9 @@ const CONSENTIMENTO = '/admin/conexoes-ia/autorizar';
 export const CONSENTIMENTO_MCP = CONSENTIMENTO;
 const PEDIDO_CONSENTIMENTO = /^\/admin\/conexoes-ia\/autorizar\?pedido=kmp_[A-Za-z0-9_-]{43}$/;
 
+/** Porta da festa (F1b): a recepção volta à mesma porta, porque a fila do aparelho só é enviada com ela aberta. */
+const PORTA_DA_FESTA = /^\/admin\/festas\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/porta$/i;
+
 export function destinoAposLogin(voltar: string): string {
     if (PEDIDO_CONSENTIMENTO.test(voltar)) return voltar;
     return /^\/(admin|desenvolvedor)(\/[A-Za-z0-9_\-/]*)?$/.test(voltar) && !voltar.includes('//') && !voltar.startsWith('/admin/login') ? voltar : '/admin/dashboard';
@@ -18,6 +21,7 @@ export function loginComRetorno(pathname: string, search: string): string {
         const voltar = `${CONSENTIMENTO}?pedido=${new URLSearchParams(search).get('pedido') ?? ''}`;
         if (PEDIDO_CONSENTIMENTO.test(voltar)) return `/admin/login?voltar=${encodeURIComponent(voltar)}`;
     }
+    if (PORTA_DA_FESTA.test(pathname)) return `/admin/login?voltar=${encodeURIComponent(pathname)}`;
     return '/admin/login';
 }
 

@@ -314,6 +314,7 @@ test('AdminShell renderizado: chip "Ajuda desta tela" só com artigo publicado d
         '@/lib/admin/navegacao': { itemAtivo: () => false, itensNavegacao: () => [] },
         './sair': { lembrarCsrf() {}, sairDaSessao: async () => {} },
         './PermissoesAdmin': { PermissoesAdminContext: contextoFalso() },
+        './tela-inteira': { TelaInteiraContext: contextoFalso() },
         './inteligencia/PerguntarKidmais': { BotaoPerguntarKidmais: marca('BotaoPerguntarKidmais'), PerguntarKidmaisProvider: marca('PerguntarKidmaisProvider') },
         './LogoEmpresa': { default: marca('LogoEmpresa'), LogoEmpresaContext: contextoFalso(), MarcaEmpresa: marca('MarcaEmpresa'), useLogoEmpresa: () => null },
         './AvisoContexto': { default: marca('AvisoContexto') },

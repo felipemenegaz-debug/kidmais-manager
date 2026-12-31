@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chaveDoLimite, marcarAvisoLimite, mensagemAvisoLimite, nivelCruzado } from './aviso-limite.ts';
-import { lerSinalSilencio, silencioDoWallE, type CausaSilencio, type ContextoSilencio, type SinalSilencio } from './silencio.ts';
+import { lerSinalSilencio, paradaSoPeloLimiteDe, silencioDoWallE, voltaNaVirada, type CausaSilencio, type ContextoSilencio, type SinalSilencio } from './silencio.ts';
+import { periodoDeSilencio } from './silencio-celular.ts';
 import { diaFalado, mesDoInstante, preverMes, viradaDoMes } from './uso-mes.ts';
 import { MOTIVOS_PASSAGEM } from './walle/tipos.ts';
 
@@ -49,13 +50,13 @@ test('silêncio: limite do mês, do dia, áudio e origem', () => {
   assert.equal(frase(silencioDoWallE(c('IA'), ctx({ uso: atingido }))), 'Limite de 1.000 mensagens do mês atingido. O Wall-e volta em 1º de abril.');
   const parada = (limite: SinalSilencio['limite']) => c('AGUARDANDO_HUMANO', sinal({ motivos: ['LIMITE_MENSAL'], limite }));
   const marco = parada({ causa: 'MES_ATINGIDO', total: 1000, mes: '2027-03' }), abril = (estado: 'NORMAL' | 'ATINGIDO') => ({ agora: em('2027-04-02'), uso: { ...atingido, mes: '2027-04', estado } });
-  assert.match(frase(silencioDoWallE(marco, ctx({ uso: atingido })))!, /^Limite de 1\.000 mensagens do mês atingido\. Nada foi enviado à família\. O Wall-e volta em 1º de abril; esta conversa fica com a equipe até você devolver/);
-  assert.equal(frase(silencioDoWallE(marco, ctx(abril('NORMAL')))), 'Parou pelo limite de mensagens de março. O Wall-e já voltou. Devolva esta conversa para ele continuar.');
+  assert.match(frase(silencioDoWallE(marco, ctx({ uso: atingido })))!, /^Limite de 1\.000 mensagens do mês atingido\. Nada foi enviado à família\. O Wall-e volta em 1º de abril, quando a família escrever de novo\.$/);
+  assert.equal(frase(silencioDoWallE(marco, ctx(abril('NORMAL')))), 'Parou pelo limite de mensagens de março. O Wall-e já voltou. Ele responde aqui quando a família escrever de novo.');
   assert.match(frase(silencioDoWallE(marco, ctx(abril('ATINGIDO'))))!, /de março\. O limite deste mês também acabou\. O Wall-e volta em 1º de maio/, 'mês novo também esgotado');
   assert.match(frase(silencioDoWallE(marco, ctx({ ...abril('NORMAL'), ligado: false })))!, /de março\. O Wall-e está desligado agora/);
-  for (const r of [silencioDoWallE(marco, ctx({ ...abril('NORMAL'), uso: null })), silencioDoWallE(parada(null), ctx(abril('NORMAL'))), silencioDoWallE(parada({ causa: 'SEM_VAGA', total: 1000, mes: '2027-03' }), ctx()), silencioDoWallE(parada({ causa: 'SEM_CONTAGEM', total: null, mes: null }), ctx())])
+  for (const r of [silencioDoWallE(marco, ctx({ ...abril('NORMAL'), uso: null })), silencioDoWallE(parada(null), ctx(abril('NORMAL'))), silencioDoWallE(parada({ causa: 'SEM_CONTAGEM', total: null, mes: null }), ctx())])
     assert.doesNotMatch(frase(r)!, /já voltou|volta em|atingido/, 'sem certeza não anuncia volta nem pausa da empresa');
-  assert.match(frase(silencioDoWallE(parada({ causa: 'SEM_VAGA', total: 1000, mes: '2027-03' }), ctx()))!, /não cabia nas mensagens que restavam/);
+  assert.match(frase(silencioDoWallE(parada({ causa: 'SEM_VAGA', total: 1000, mes: '2027-03' }), ctx()))!, /não cabia nas mensagens que restavam no mês\. O Wall-e volta em 1º de abril, quando a família escrever de novo\. Para voltar antes, devolva a conversa/);
   const diario = (total: number | null) => frase(silencioDoWallE(c('AGUARDANDO_HUMANO', sinal({ motivos: ['LIMITE_DIARIO'], limite: total ? { causa: 'DIARIO', total, mes: null } : null })), ctx()))!;
   assert.match(diario(20), /limite de 20 respostas automáticas em 24 horas/);
   assert.match(diario(null), /limite de respostas automáticas em 24 horas/, 'passagem antiga não inventa o número');
@@ -110,4 +111,44 @@ test('e-mail do limite: um nível por cruzamento, texto estável e sem dado da f
   const chave = chaveDoLimite('11111111-1111-1111-1111-111111111111', 'staging', marca, 'a@example.test');
   assert.match(chave, /^[A-Za-z0-9_:/-]{1,200}$/);
   assert.doesNotMatch(chave, /example/);
+});
+
+test('silêncio: a equipe respondeu pelo celular (F3)', () => {
+  const celular = periodoDeSilencio('2027-03-10T18:30:00-03:00', 7, em('2027-03-12'))!;
+  assert.equal(celular.ate, '2027-03-17T21:30:00.000Z');
+  assert.equal(periodoDeSilencio('2027-03-10T18:30:00-03:00', 7, em('2027-03-17', '18:30')), null, 'no instante do fim já acabou');
+  assert.equal(periodoDeSilencio(null, 7, em('2027-03-12')), null);
+  const r = silencioDoWallE(c('IA', sinal({ celular })), ctx({ agora: em('2027-03-12') }));
+  assert.equal(frase(r), 'A equipe respondeu pelo celular em 10/03. O Wall-e volta em 17/03, às 18:30, se a equipe não escrever de novo pelo celular.');
+  assert.equal(r?.tipo, 'CELULAR');
+  assert.equal(silencioDoWallE(c('IA', sinal({ celular })), ctx({ agora: em('2027-03-18') })), null, 'tela aberta depois do prazo');
+  assert.match(frase(silencioDoWallE(c('IA', sinal({ celular })), ctx({ agora: em('2027-03-12'), ligado: false })))!, /desligado/);
+  assert.match(frase(silencioDoWallE(c('HUMANO', sinal({ celular })), ctx({ agora: em('2027-03-12') })))!, /A equipe assumiu/);
+});
+
+test('limite do mês com resposta pelo celular ou outro motivo: a tela não promete a volta errada (r1)', () => {
+  const l = { causa: 'MES_ATINGIDO' as const, total: 1000, mes: '2027-03' }, celular = periodoDeSilencio('2027-03-30T18:30:00-03:00', 7, em('2027-04-02'))!;
+  const ver = (extra: Partial<SinalSilencio>, x: Partial<ContextoSilencio>) => frase(silencioDoWallE(c('AGUARDANDO_HUMANO', sinal({ motivos: ['LIMITE_MENSAL'], limite: l, ...extra })), ctx(x)))!;
+  const abril = { agora: em('2027-04-02'), uso: { mes: '2027-04', limite: 1000, estado: 'NORMAL' as const } };
+  assert.match(ver({ celular }, abril), /de março\. A equipe também respondeu pelo celular em 30\/03\. O Wall-e volta em 06\/04, às 18:30, quando a família escrever de novo\. Para voltar antes/);
+  assert.doesNotMatch(ver({ celular }, abril), /já voltou/);
+  assert.match(ver({ celular }, { agora: em('2027-04-07'), uso: abril.uso }), /já voltou/, 'silêncio acabou');
+  const marco = { agora: em('2027-03-31'), uso: { mes: '2027-03', limite: 1000, estado: 'ATINGIDO' as const } };
+  assert.match(ver({ celular }, marco), /volta em 06\/04/, 'o silêncio acaba depois da virada');
+  assert.match(ver({ celular: periodoDeSilencio('2027-03-10T10:00:00-03:00', 1, em('2027-03-10'))! }, { ...marco, agora: em('2027-03-10', '11:00') }), /volta em 1º de abril/, 'a virada é depois do silêncio');
+  for (const x of [abril, marco]) assert.match(ver({ motivos: ['LIMITE_MENSAL', 'NEGOCIACAO'] }, x), /só volta a esta conversa se você devolver/);
+});
+
+test('virada: só volta quem parou apenas pelo limite de um mês anterior (F3)', () => {
+  const l = { causa: 'MES_ATINGIDO', total: 1000, mes: '2027-03' };
+  assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], l, '2027-04'), true);
+  assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], { ...l, causa: 'SEM_VAGA' }, '2027-04'), true);
+  assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], l, '2027-03'), false);
+  // Escrita às 23h59 de 31/03 e entregue em abril não traz o Wall-e; a de 00h01 traz (São Paulo).
+  assert.equal(voltaNaVirada(['LIMITE_MENSAL'], l, '2027-04', '2027-04-01T02:59:00Z'), false);
+  assert.equal(voltaNaVirada(['LIMITE_MENSAL'], l, '2027-04', '2027-04-01T03:01:00Z'), true);
+  assert.equal(voltaNaVirada(['LIMITE_MENSAL', 'NEGOCIACAO'], l, '2027-04', '2027-04-01T03:01:00Z'), false);
+  assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL', 'NEGOCIACAO'], l, '2027-04'), false);
+  assert.equal(paradaSoPeloLimiteDe(['LIMITE_DIARIO'], { causa: 'DIARIO', total: 20, mes: null }, '2027-04'), false);
+  for (const x of [null, { causa: 'SEM_CONTAGEM', total: null, mes: null }]) assert.equal(paradaSoPeloLimiteDe(['LIMITE_MENSAL'], x, '2027-04'), false);
 });

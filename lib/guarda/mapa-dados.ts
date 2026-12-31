@@ -154,6 +154,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   // 187: o único nome é o do adulto que chegou sem convite, com o prazo do convite. Quantidades não identificam ninguém.
   festa_chegadas: { CONTRATO: "nome", SEM_DADO_PESSOAL: "motivo pedido_hash resposta_codigo tipo" },
   festa_porta_regras: { SEM_DADO_PESSOAL: "limite_tipo origem" },
+  // 188: só ids, datas e o tipo da mensagem.
+  lembrete_pausas: { SEM_DADO_PESSOAL: "alcance tipo" },
   festa_vaga_ofertas: { HISTORICO: "termos motivo_fim conflitos_autorizados", SEM_DADO_PESSOAL: "estado termos_hash token_hash" },
   festa_vaga_aceites: { HISTORICO: "termos", SEM_DADO_PESSOAL: "origem termos_hash" },
   festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
@@ -343,6 +345,10 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   whatsapp_atendimento_config: { EMPRESA: "ambiente configuracao" },
   whatsapp_atendimento_controles_contato: { CAMPANHA: "contato", SEM_DADO_PESSOAL: "ambiente" },
   whatsapp_atendimento_conversas: { CAMPANHA: "contato contexto interesse nome_perfil passagem", SEM_DADO_PESSOAL: "ambiente estado" },
+  // 189: sem nome nem telefone (ficam no contato). O recado do buffet à família pode citar alguém e segue o contato.
+  visita_configuracoes: { SEM_DADO_PESSOAL: "codigo_convite tipo" },
+  visita_links: { SEM_DADO_PESSOAL: "token_hash" },
+  visitas: { CAMPANHA: "recado", SEM_DADO_PESSOAL: "chave_hash encerrada_por nova_por origem pedido_hash resultado situacao tipo" },
   whatsapp_atendimento_eventos_excluidos: { SEM_DADO_PESSOAL: "ambiente evento_sha256 provedor" },
   // entrada_midia_id (144): referência da Meta que recupera a gravação de voz enquanto a entrada está pendente (o worker a
   // apaga ao sair de pendente); fica com as demais referências de mídia da conversa (textos r2, Astra r1, P2-5).

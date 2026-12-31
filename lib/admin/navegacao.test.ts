@@ -109,8 +109,8 @@ test('hub de Configurações: cartões da plataforma só para a plataforma; da e
 });
 
 test('o hub filtra os cartões pelas permissões do shell, e a tela do WhatsApp mostra o motivo real da recusa', () => {
-    const pagina = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
-    assert.ok(pagina.includes('<CartoesConfiguracoes cards={cards} />'));
+    const pagina = readFileSync('components/admin/HubConfiguracoes.tsx', 'utf8');
+    assert.ok(pagina.includes('<CartoesConfiguracoes cards={cartoes} />'));
     const cartoes = readFileSync('components/admin/CartoesConfiguracoes.tsx', 'utf8');
     assert.ok(cartoes.includes("configuracaoVisivel('/admin/configuracoes/' + card.route, permissoes)"));
     const shell = readFileSync('components/admin/AdminShell.tsx', 'utf8');
@@ -127,7 +127,7 @@ test('menu e hub (pedido de Felipe, 23/10/2026): Documentos em Configurações (
     const documentos = gestao.find((item) => item.href === '/admin/configuracoes/documentos');
     assert.deepEqual(documentos, { href: '/admin/configuracoes/documentos', rotulo: 'Documentos', grupo: 'Configurações' });
     assert.deepEqual(gestao.filter((item) => item.grupo === 'Configurações').map((item) => item.rotulo), ['Perfil da empresa', 'Opções de origem', 'Agenda', 'Salões', 'Pacotes', 'Itens do Buffet', 'Documentos', 'Usuários e acessos', 'Descontos e formas de pagamento', 'Meta', 'IA e créditos']);
-    const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
+    const hub = readFileSync('components/admin/HubConfiguracoes.tsx', 'utf8');
     assert.doesNotMatch(hub, /tabela-pacotes|PDF de Pacotes/);
     assert.match(hub, /route:'documentos'/);
     const shell = readFileSync('components/admin/AdminShell.tsx', 'utf8');
@@ -167,7 +167,7 @@ test('Configurações (pedido de Felipe, 04/12/2026): um botão só, Meta, com o
     const gestao = itensNavegacao({ gestaoEmpresa: true, plataforma: true }).map((item) => item.href);
     assert.equal(gestao.includes('/admin/configuracoes/whatsapp'), false, 'WhatsApp saiu do menu');
     assert.equal(gestao.includes('/admin/configuracoes/meta'), true);
-    const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
+    const hub = readFileSync('components/admin/HubConfiguracoes.tsx', 'utf8');
     assert.equal(hub.includes("route:'whatsapp'"), false, 'nem cartão do WhatsApp no hub');
     assert.ok(hub.includes("route:'meta', title:'Meta'"));
     const meta = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');

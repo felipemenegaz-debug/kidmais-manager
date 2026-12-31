@@ -152,9 +152,12 @@ export function configuracaoVisivel(href: string, permissoes: PermissoesNavegaca
     return autoridade === 'empresa' ? permissoes.gestaoEmpresa : permissoes.plataforma;
 }
 
+/** Configurações abertas só pelo hub, sem item no menu. Porta da festa: ler é da Equipe também; salvar exige Gestão (lib/porta/service.ts). */
+const FORA_DO_MENU: Readonly<Record<string, 'empresa' | 'plataforma'>> = { '/admin/configuracoes/porta': 'empresa' };
+
 /** Rotas de configuração e a autoridade que o servidor exige (usado no teste que amarra menu e API). */
 export function autoridadeDaConfiguracao(href: string) {
-    return CONFIGURACAO.find((item) => item.href === href)?.autoridade ?? null;
+    return CONFIGURACAO.find((item) => item.href === href)?.autoridade ?? FORA_DO_MENU[href] ?? null;
 }
 
 export function itemAtivo(caminho: string, href: string, itens: Array<{ href: string }>) {

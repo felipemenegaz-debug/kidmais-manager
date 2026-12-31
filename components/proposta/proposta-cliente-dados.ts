@@ -25,6 +25,32 @@ export const CADASTRO_VAZIO = {
 };
 export type Cadastro = typeof CADASTRO_VAZIO;
 
+/** O que a consulta do CEP preenche. Número e complemento são sempre da pessoa. */
+const CAMPOS_DO_CEP = ["logradouro", "bairro", "cidade", "uf"] as const;
+export type CampoDoCep = (typeof CAMPOS_DO_CEP)[number];
+
+/**
+ * Outro CEP completo na tela: rua, bairro, cidade e UF do CEP anterior (`dono`) saem na hora, para nunca seguirem com o CEP
+ * novo, nem se a busca falhar. De volta ao CEP do cadastro comprovado (`base`), volta o endereço salvo.
+ */
+export function trocarCep(atual: Cadastro, cepNaTela: string, dono: string, base: Cadastro | null): Cadastro {
+  const novo = { ...atual, cep: cepNaTela }, cep = somenteDigitos(cepNaTela);
+  if (cep === dono) return novo;
+  const salvo = base && somenteDigitos(base.cep) === cep ? base : null;
+  if (salvo || dono) for (const k of CAMPOS_DO_CEP) novo[k] = salvo ? salvo[k] : "";
+  return novo;
+}
+
+/** Junta o endereço achado. Fica o que a pessoa escreveu durante a busca (`mexidos`); com `soVazios` (CEP do endereço já salvo ou na tela), completa só o que falta. */
+export function aplicarCep(
+  atual: Cadastro, achado: Record<CampoDoCep | "cep", string>, soVazios: boolean, mexidos: ReadonlySet<CampoDoCep>,
+): Cadastro {
+  if (somenteDigitos(atual.cep) !== achado.cep) return atual;
+  const novo = { ...atual };
+  for (const k of CAMPOS_DO_CEP) if (!mexidos.has(k) && achado[k] && !(soVazios && atual[k].trim())) novo[k] = achado[k];
+  return novo;
+}
+
 /** Cadastro do contexto da identidade (cliente existente) no formato do formulário. */
 export function cadastroDoContexto(c: Record<string, string | null | undefined>): Cadastro {
   const t = (v: string | null | undefined) => v ?? "";
