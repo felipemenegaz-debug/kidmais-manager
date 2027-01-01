@@ -1,0 +1,40 @@
+# Executor do GitHub Actions no PC (docs/CI_NO_PC_20261231.md). Uma cópia por executor: ci-runner@1, @2 e @3.
+[Unit]
+Description=Executor %i do CI com banco
+Wants=network-online.target
+After=network-online.target ci-conferir@%i.service
+# Se a conferência falhar, o executor não liga.
+Requires=ci-conferir@%i.service
+
+[Service]
+# Um usuário por executor: um teste não alcança processos nem arquivos dos outros.
+User=ci-r%i
+Group=ci-r%i
+WorkingDirectory=/home/ci-r%i/runner
+EnvironmentFile=/etc/ci-runner/%i.env
+Environment=LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/ci-r%i
+ExecStart=/home/ci-r%i/runner/runsvc.sh
+Restart=always
+RestartSec=15
+KillMode=mixed
+TimeoutStopSec=120
+Slice=cirunner.slice
+TasksMax=2000
+# Sem administrador, sem discos do Windows, sem abrir programa do Windows e sem ver os outros executores.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+TemporaryFileSystem=/home
+BindPaths=/home/ci-r%i
+InaccessiblePaths=-/run/WSL -/mnt -/usr/lib/wsl -/etc/ci-runner -/opt/ci-runner
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Internet só por IPv4; PC e rede da casa não. Em IPv6 os aparelhos da casa têm endereço público: só o ::1 passa. 10.255.255.254 é o DNS do WSL.
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 ::/0
+IPAddressAllow=127.0.0.0/8 ::1/128 10.255.255.254/32
+
+[Install]
+WantedBy=multi-user.target

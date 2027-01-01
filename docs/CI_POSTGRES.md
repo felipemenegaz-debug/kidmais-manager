@@ -369,4 +369,7 @@ As seções 1 a 14 são de quando o repositório era público. Onde falam em not
   US$ 0,006. Só se prova no GitHub. Se um deles falhar por falta de ferramenta ou memória, voltar ao `ubuntu-24.04`.
 - O job `ci` continua inteiro na PR e no push: a prova exigida antes do deploy não muda ([DEPLOY_ENXUTO_20261230.md](DEPLOY_ENXUTO_20261230.md)).
 
+As partes com banco da PR podem ir para o PC de Felipe pela variável `CI_RUNNER_BANCO`, com porta própria no lugar da 55498:
+[CI_NO_PC_20261231.md](CI_NO_PC_20261231.md).
+
 Volta: reverter a mudança e, para o agendamento, também em `main`. Nenhum dado muda.
