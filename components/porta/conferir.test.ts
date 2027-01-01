@@ -130,3 +130,16 @@ test('pedido: motivo contado como o banco conta, e até 2.500 famílias conferid
   assert.deepEqual([ok({ motivo: '👍a' }), ok({ motivo: '👍ab' }), ok({ motivo: '👍'.repeat(200) }), ok({ motivo: 'a'.repeat(201) })], [false, true, true, false]);
   assert.ok(ok({ motivo: null, repetidasCertas: Array.from({ length: 501 }, (_, n) => `f:${uuid(n)}`) }));
 });
+
+test('página da festa: a porta vale quando há chegada; sem chegada valendo volta o informado, e o aviso da conferência fica', async () => {
+  const ver = async (data: unknown, informado: number | null) => {
+    const c = carregarComponente('components/porta/ResumoDaPorta.tsx', { 'next/link': { default: 'a' }, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json(data === 'falha' ? { ok: false } : { ok: true, data }, { status: data === 'falha' ? 503 : 200 }) } });
+    const tela = () => c.render('default', { festaId: uuid(1), informado }); tela(); c.efeitos(); await tique(); await tique(); return texto(tela());
+  };
+  const contagem = { pagantes: 17, contratados: 12, acima: 5 };
+  assert.match(await ver({ contagem, podeConferir: true, conferencia: null }, 2), /^Pagantes na porta: 17Acima do contratado: 5Conferir a contagem$/);
+  assert.doesNotMatch(await ver({ contagem, podeConferir: false, conferencia: { decisao: 'COBRAR', mudou: false } }, 2), /onfer/);
+  assert.match(await ver({ contagem: null, podeConferir: true, conferencia: { decisao: 'SEM_EXCEDENTE', mudou: true } }, 2), /^Acima do contratado: 2A contagem mudou depois da conferência\.Ver a conferência$/);
+  assert.equal(await ver(null, 2), 'Acima do contratado: 2'); assert.equal(await ver(null, null), '');
+  assert.equal(await ver('falha', 2), 'Acima do contratado: 2Não foi possível ler a contagem da porta agora.');
+});

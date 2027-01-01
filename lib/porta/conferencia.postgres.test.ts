@@ -32,7 +32,7 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
       query: async (sql: string, v?: unknown[]) => { const c = await pegar(); try { return await c.query(sql, v); } finally { soltar(c); } },
       connect: async () => { const c = await pegar(); return { query: (sql: string, v?: unknown[]) => c.query(sql, v), release: () => soltar(c) }; },
     };
-    const porta = exigir(resolve(root, "lib/porta/service.ts")) as { comandarPorta(f: string, raw: unknown, c: unknown): Promise<{ id: string }>; consultarResumoDaPorta(f: string, c: unknown): Promise<{ pagantes: number; acima: number; podeConferir: boolean; conferencia: { decisao: string; mudou: boolean } | null } | null> };
+    const porta = exigir(resolve(root, "lib/porta/service.ts")) as { comandarPorta(f: string, raw: unknown, c: unknown): Promise<{ id: string }>; consultarResumoDaPorta(f: string, c: unknown): Promise<{ contagem: { pagantes: number; acima: number } | null; podeConferir: boolean; conferencia: { decisao: string; mudou: boolean } | null } | null> };
     const svc = exigir(resolve(root, "lib/porta/conferencia.ts")) as { consultarConferencia(f: string, c: unknown): Promise<Tela>; comandarConferencia(f: string, raw: unknown, c: unknown): Promise<{ id: string; repetida: boolean }> };
     const fin = exigir(resolve(root, "lib/financeiro/servico.ts")) as { listarRecebiveis(tx: unknown, e: string, hoje: string): Promise<Recebivel[]>; financeiroDaFesta(tx: unknown, e: string, f: string, hoje: string): Promise<{ separadas: Recebivel[]; recebimentos: Recebivel[]; valorContratadoCentavos: number }> };
     const p2 = exigir(resolve(root, "lib/financeiro/escritor-p2.ts")) as { liquidarEntradaManual(tx: unknown, e: string, u: string, hoje: string, i: unknown): Promise<{ id: string }> };
@@ -75,6 +75,7 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
       const f = await comGente(8), x = await ver(f.festa);
       assert.deepEqual([x.instalada, x.podeConferir, x.contagem.pagantes, x.contagem.acima, x.conferencia], [false, false, 8, 3, null], "sem a 190 a conta aparece");
       await recusa(mandar(f.festa, cobranca(x)), 503, /ainda não está disponível/, "cobrar sem a 190");
+      const vazia = await comGente(0); await recusa(mandar(vazia.festa, fechar(await ver(vazia.festa))), 503, /ainda não está disponível/, "sem chegada e sem a 190");
       await recusa(mandar(f.festa, { acao: "cancelar", conferenciaId: randomUUID(), motivo: "teste" }), 503, /ainda não está disponível/, "cancelar sem a 190");
       await recusa(mandar(f.festa, cobranca(x), outra), 404, /não encontrada/, "outra empresa sem a 190");
       assert.deepEqual(await avulsas(f.festa), [], "nada foi criado e o financeiro lista como antes");
@@ -119,7 +120,7 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
       await marcar(f.festa);
       assert.deepEqual([(await ver(f.festa)).conferencia?.mudou, (await avulsas(f.festa))[0].valorCentavos], [true, 39000]);
       const resumo = await porta.consultarResumoDaPorta(f.festa, ctx(gestao)), daEquipe = await porta.consultarResumoDaPorta(f.festa, ctx(equipe));
-      assert.deepEqual([resumo?.pagantes, resumo?.acima, resumo?.podeConferir, resumo?.conferencia], [10, 5, true, { decisao: "COBRAR", mudou: true }]); assert.equal(daEquipe?.podeConferir, false);
+      assert.deepEqual([resumo?.contagem?.pagantes, resumo?.contagem?.acima, resumo?.podeConferir, resumo?.conferencia], [10, 5, true, { decisao: "COBRAR", mudou: true }]); assert.equal(daEquipe?.podeConferir, false);
       await recusa(porta.consultarResumoDaPorta(f.festa, ctx(outra)), 404, /não encontrada/, "outra empresa lê o resumo");
       assert.equal(await porta.consultarResumoDaPorta((await comGente(0)).festa, ctx(equipe)), null, "sem chegada vale o informado à mão");
     });
@@ -145,12 +146,16 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
       const y = await ver(andando.festa); assert.equal(y.aberta, false);
       await recusa(mandar(andando.festa, cobranca(y)), 409, /depois do fim da festa/, "festa em andamento");
       const vazia = await comGente(0), z = await ver(vazia.festa); assert.equal(z.marcacoes, 0);
-      await recusa(mandar(vazia.festa, { ...fechar(z), visto: { pagantes: 0, contratados: 5, marcacoes: 1, assinatura: z.assinatura } }), 409, /Nenhuma chegada/, "sem chegada");
+      await recusa(mandar(vazia.festa, fechar(z)), 409, /Nenhuma chegada/, "sem chegada");
       const unica = randomUUID(); await marcar(vazia.festa, { id: unica });
       await porta.comandarPorta(vazia.festa, { acao: "desfazer", id: randomUUID(), aparelho: T1, haSegundos: 0, chegadaId: unica, motivo: "CONTEI_ERRADO" }, ctx(gestao));
       const d = await ver(vazia.festa); assert.deepEqual([d.chegadas, d.marcacoes], [0, 2]);
       await recusa(mandar(vazia.festa, fechar(d)), 409, /Nenhuma chegada/, "a única chegada foi desfeita");
       assert.equal(await porta.consultarResumoDaPorta(vazia.festa, ctx(gestao)), null, "tudo desfeito: vale o informado à mão");
+      const so = await comGente(0), chegada = randomUUID(); await marcar(so.festa, { id: chegada }); await mandar(so.festa, fechar(await ver(so.festa)));
+      await porta.comandarPorta(so.festa, { acao: "desfazer", id: randomUUID(), aparelho: T1, haSegundos: 0, chegadaId: chegada, motivo: "CONTEI_ERRADO" }, ctx(gestao));
+      const aposFechar = await porta.consultarResumoDaPorta(so.festa, ctx(gestao));
+      assert.deepEqual([aposFechar?.contagem, aposFechar?.conferencia], [null, { decisao: "SEM_EXCEDENTE", mudou: true }], "desfeita depois de fechar: volta o informado e fica o aviso");
       // Mesmo total com outra divisão: a babá deixa de pagar e a criança passa a pagar.
       const r = await comGente(0); await marcar(r.festa, { babas: 1, criancas: 1, criancasGratis: 1 }); const antesDaRegra = await ver(r.festa);
       await porta.comandarPorta(r.festa, { acao: "confirmar_regra", regra: { ...regra, babaPaga: false, limiteTipo: "FIXO", limiteFixo: 0 }, revisao: 1 }, ctx(gestao));

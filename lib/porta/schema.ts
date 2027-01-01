@@ -43,7 +43,7 @@ export const comandoPortaSchema = z.union([
 /** Conferência da Gestão (F2). `visto`: a contagem que estava na tela (`assinatura` cobre a divisão por grupo e a regra, mesmo com o total igual); se mudou, o servidor recusa e a pessoa confere de novo. */
 /** Em pontos de código, como o PostgreSQL conta. */
 const motivo = z.string().trim().refine(v => { const t = [...v].length; return t >= 3 && t <= 200 && !/[\p{Cc}\p{Cs}]/u.test(v); }, 'Escreva o motivo em uma linha, com 3 a 200 letras.');
-const visto = z.object({ pagantes: z.number().int().min(0), contratados: z.number().int().min(0).nullable(), marcacoes: z.number().int().min(1), assinatura: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+const visto = z.object({ pagantes: z.number().int().min(0), contratados: z.number().int().min(0).nullable(), marcacoes: z.number().int().min(0), assinatura: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => { const d = new Date(`${v}T12:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; }, 'Data inválida.');
 /** Famílias marcadas em dois aparelhos que a Gestão conferiu e estão certas. Até metade das 5.000 linhas que a porta aceita por festa. */
 const conferir = { id: uuid, visto, repetidasCertas: z.array(z.string().regex(/^[fg]:[0-9a-f-]{32,36}$/)).max(2500) };

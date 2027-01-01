@@ -212,15 +212,14 @@ export async function consultarPorta(festaId: string, ctx: Contexto) {
   });
 }
 
-/** Contagem da porta para a página da festa, no lugar do total informado à mão. null sem chegada marcada. `conferencia`: a decisão valendo (190) e se a contagem mudou depois dela. */
+/** Contagem da porta para a página da festa, no lugar do total informado à mão. `contagem` null sem chegada valendo (também com tudo desfeito): a página fica com o informado. `conferencia`: a decisão valendo (190) e se a contagem mudou depois dela. */
 export async function consultarResumoDaPorta(festaId: string, ctx: Contexto) {
   return abrirLeitura(ctx, async (tx, t, _pode, caps) => {
     const f = await festaNaPorta(tx, t.empresaComprovada, festaId, true), { linhas, validas } = await lerChegadas(tx, festaId);
     const c = (await lerConferencias(tx, festaId)).find(x => !x.cancelada_em);
-    // Tudo desfeito e nada conferido: não há contagem da porta, vale o informado à mão.
     if (!validas.length && !c) return null;
     const { pagantes, contratados, acima } = contarValidas(validas, (await regraDaFesta(tx, t.empresaComprovada, festaId)).regra, f.snapshot);
-    return { pagantes, contratados, acima, podeConferir: caps.includes('FESTA_CORRIGIR'), conferencia: c ? { decisao: c.decisao, mudou: c.pagantes !== pagantes || c.marcacoes !== linhas } : null };
+    return { contagem: validas.length ? { pagantes, contratados, acima } : null, podeConferir: caps.includes('FESTA_CORRIGIR'), conferencia: c ? { decisao: c.decisao, mudou: c.pagantes !== pagantes || c.marcacoes !== linhas } : null };
   });
 }
 export type ResumoDaPorta = NonNullable<Awaited<ReturnType<typeof consultarResumoDaPorta>>>;

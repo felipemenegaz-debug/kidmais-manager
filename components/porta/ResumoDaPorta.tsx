@@ -16,7 +16,9 @@ export default function ResumoDaPorta({ festaId, informado }: { festaId: string;
       .catch(() => { if (vivo) setFalhou(true); });
     return () => { vivo = false; };
   }, [festaId]);
-  if (!r) return <>{informado !== null && <p>Acima do contratado: {informado}</p>}{falhou && <p role="status">Não foi possível ler a contagem da porta agora.</p>}</>;
-  return <><p>Pagantes na porta: <strong>{r.pagantes}</strong></p><p>Acima do contratado: {r.contratados === null ? 'o contrato não informa quantos foram contratados' : r.acima}</p>
-    {r.podeConferir && <>{r.conferencia && <p>{r.conferencia.mudou ? 'A contagem mudou depois da conferência.' : SITUACAO[r.conferencia.decisao]}</p>}<p><Link href={`/admin/festas/${festaId}/conferir`}>{r.conferencia ? 'Ver a conferência' : 'Conferir a contagem'}</Link></p></>}</>;
+  const c = r?.contagem;
+  return <>{c ? <><p>Pagantes na porta: <strong>{c.pagantes}</strong></p><p>Acima do contratado: {c.contratados === null ? 'o contrato não informa quantos foram contratados' : c.acima}</p></>
+    : informado !== null && <p>Acima do contratado: {informado}</p>}
+    {falhou && <p role="status">Não foi possível ler a contagem da porta agora.</p>}
+    {r?.podeConferir && <>{r.conferencia && <p>{r.conferencia.mudou ? 'A contagem mudou depois da conferência.' : SITUACAO[r.conferencia.decisao]}</p>}<p><Link href={`/admin/festas/${festaId}/conferir`}>{r.conferencia ? 'Ver a conferência' : 'Conferir a contagem'}</Link></p></>}</>;
 }
