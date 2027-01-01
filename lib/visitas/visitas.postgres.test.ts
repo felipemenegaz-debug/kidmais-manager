@@ -281,9 +281,8 @@ test("horários desligados, mesmo horário, link da família, fila cheia, perda 
     assert.ok(!(await publico(tx => v.horariosParaTrocar(tx, e, o.token))).horarios.some(h => h.data === mais(10) && h.inicio === "11:00"));
     assert.equal((await publico(tx => v.comandarPelaFamilia(tx, e, o.token, { acao: "aceitar", revisao: revisao + 1 }))).situacao, "CONFIRMADA");
   }
-  for (let i = 0; i < 22; i++) await comando({ acao: "link", id: visitaId });
-  assert.equal((await publico(tx => v.consultarPedido(tx, e, token))).situacao, "AGUARDANDO", "o link do pedido não cai");
-  assert.equal((await a.query("SELECT count(*)::int AS n FROM visita_links WHERE visita_id=$1", [visitaId])).rows[0].n, 21);
+  const enviados: string[] = []; for (let i = 0; i < 22; i++) enviados.push((await comando({ acao: "link", id: visitaId }) as { token: string }).token);
+  for (const [qual, tk] of [["do pedido", token], ["da primeira mensagem", enviados[0]], ["da última mensagem", enviados[21]]]) assert.equal((await publico(tx => v.consultarPedido(tx, e, tk))).situacao, "AGUARDANDO", `o link ${qual} não cai`);
   // Ação do funil de outra empresa: o banco recusa.
   const k = (await a.query("INSERT INTO marketing_contatos(empresa_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente) VALUES($1,'TELEFONE','Outra VI',$2,$3,'SEM_CLIENTE') RETURNING id::text", [outra.e, fone(), randomUUID()])).rows[0].id;
   const alheia = await painel(outra.e, tx => funil.executarOportunidade(tx, outra.e, outra.dona.usuario, { acao: "agendar", alvo: { tipo: "CONTATO", id: k }, esperada: null, proxima: { tipo: "Ligar", data: mais(1), responsavelId: outra.dona.usuario } } as never, true)) as { id: string };
@@ -470,6 +469,12 @@ test("caixa de mensagens: só vira autorização quando a visita entra no funil 
   await aprovar(com.visitaId); const r = await autorizacoes(); assert.equal(r.length, 1); assert.equal(r[0].origem, "FORMULARIO_SITE");
   assert.equal((await linha(com.visitaId)).autoriza_whatsapp, false, "usada uma vez");
   await assert.rejects(publico(tx => v.pedirVisita(tx, e, familia({ autorizaWhatsapp: false, data: mais(6) }))), /autorizaWhatsapp/);
+  // O contato virou negociação entre o pedido e a aprovação: vale a autorização do fechamento, não a caixa da visita.
+  const telefone = fone(), virou = await publico(tx => v.pedirVisita(tx, e, familia({ telefone, autorizaWhatsapp: true, data: mais(7) })));
+  await painel(e, async tx => { await tx.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('kidmais:agenda-config:' || $1::text, 0))", [e]);
+    const base = await comercial(a, e), cli = await cliente(a, e, "Cliente da conversão VI", telefone), f = await fechamento(a, e, base, cli, { data: mais(80) });
+    await tx.query("UPDATE marketing_contatos SET cliente_id=$2::uuid,fechamento_id=$3::uuid,vinculo_cliente='EXISTENTE_CONTATO',status='CONVERTIDO' WHERE id=(SELECT contato_id FROM visitas WHERE id=$1::uuid)", [virou.visitaId, cli, f]); });
+  await aprovar(virou.visitaId); assert.equal((await linha(virou.visitaId)).situacao, "CONFIRMADA"); assert.equal((await autorizacoes()).length, 1, "cartão em negociação não autoriza");
 });
 
 test("rotas da família: chave, código do endereço, armadilha, aviso só do que é novo e o link fora da URL", { timeout: 180_000 }, async t => {
@@ -479,7 +484,7 @@ test("rotas da família: chave, código do endereço, armadilha, aviso só do qu
   const h = carregarComBanco("lib/visitas/http-publico.ts", a, () => sessao, extras) as unknown as typeof import("./http-publico.ts");
   const pedir = (corpo: unknown, de = codigo) => new Request(`http://x/api/publico/visitas/x?empresa=${de}`, { method: "POST", body: JSON.stringify(corpo) }) as never, avisar = (x: string, m: string) => { avisos.push(`${x}:${m}`); };
   const ler = async (r: Promise<Response>) => { const x = await r; assert.equal(x.headers.get("cache-control"), "no-store"); return { status: x.status, ...await x.json() }; };
-  const antes = process.env.VISITAS_ENABLED;
+  const antes = process.env.VISITAS_ENABLED, ambiente = process.env.KIDMAIS_DEPLOY_ENV;
   try {
     delete process.env.VISITAS_ENABLED; for (const f of [h.responderHorarios, h.responderPedir, h.responderPedido, h.responderComando]) assert.equal((await ler(f(pedir({}), avisar))).status, 404);
     process.env.VISITAS_ENABLED = "true";
@@ -487,6 +492,10 @@ test("rotas da família: chave, código do endereço, armadilha, aviso só do qu
     assert.deepEqual((await ler(h.responderHorarios(pedir({ tipo: "DEGUSTACAO" })))).data.horarios, []);
     assert.equal((await ler(h.responderHorarios(pedir({ tipo: "VISITA" }, "nao-existe-vi")))).codigo, "VISITA_INDISPONIVEL");
     const robo = await ler(h.responderPedir(pedir({ ...familia(), website: "http://spam" }), avisar)); assert.match(robo.data.token, /^[\w-]{43}$/); assert.equal((await a.query("SELECT count(*)::int AS n FROM visitas WHERE empresa_id=$1", [e])).rows[0].n, 0);
+    assert.match((await ler(h.responderPedir(pedir({ ...familia(), website: `http://spam/${"x".repeat(300)}` }), avisar))).data.token, /^[\w-]{43}$/, "texto longo na armadilha também responde igual");
+    // Corpo sem Content-Length: para de receber ao passar do limite, sem ler o resto.
+    let lidos = 0; const longo = new ReadableStream({ pull(c) { lidos++; c.enqueue(new Uint8Array(1_000)); if (lidos === 500) c.close(); } });
+    const grande = await ler(h.responderPedir(new Request(`http://x/api/publico/visitas/x?empresa=${codigo}`, { method: "POST", body: longo, duplex: "half" } as never) as never, avisar)); assert.equal(grande.status, 413); assert.ok(lidos < 10, `leu ${lidos} partes`);
     assert.equal((await ler(h.responderPedir(pedir(familia({ telefone: "123" })), avisar))).erro, "Informe o WhatsApp com DDD."); assert.deepEqual(avisos, []);
     const corpo = { ...familia(), website: "" }, novo = await ler(h.responderPedir(pedir(corpo), avisar)); assert.deepEqual(Object.keys(novo.data), ["token"]);
     assert.equal((await ler(h.responderPedir(pedir(corpo), avisar))).data.token, novo.data.token); assert.deepEqual(avisos, [`${e}:PEDIDO`], "repetir não avisa de novo");
@@ -503,7 +512,13 @@ test("rotas da família: chave, código do endereço, armadilha, aviso só do qu
     assert.deepEqual(enviados.map(m => m.para).sort(), [await mail(dona.usuario), await mail(equipe.usuario)].sort()); assert.ok(!enviados.some(m => m.para === leitorEmail));
     for (const m of enviados) { assert.ok(m.texto.includes("https://painel.test/admin/visitas") && !/Sintética|1198|#/.test(m.texto), m.texto); assert.match(m.idempotencia!, /^[\w:/-]{1,200}$/); }
     assert.equal(await av.avisarEquipeDaVisita(e, "PEDIDO", { ...portas, configurado: () => false }), 0); assert.equal(enviados.length, 2);
-  } finally { if (antes === undefined) delete process.env.VISITAS_ENABLED; else process.env.VISITAS_ENABLED = antes; }
+    // Lista de avisos do Atendimento: vale só para quem pode responder; só com um leitor, volta à Gestão e aos editores.
+    const equipeEmail = await mail(equipe.usuario); process.env.KIDMAIS_DEPLOY_ENV = "staging";
+    for (const [emails, esperado] of [[[leitorEmail], [await mail(dona.usuario), equipeEmail]], [[leitorEmail, equipeEmail], [equipeEmail]]]) {
+      await a.query("INSERT INTO whatsapp_atendimento_config(empresa_id,ambiente,configuracao) VALUES($1,$2,$3::jsonb) ON CONFLICT (empresa_id,ambiente) DO UPDATE SET configuracao=excluded.configuracao", [e, "staging", JSON.stringify({ ativo: false, nome: "Buffet sintético VI", perguntas: [], avisoEquipe: { emails } })]);
+      assert.deepEqual((await leitura(tx => av.destinatariosDaVisita(tx, e))).sort(), [...esperado].sort());
+    }
+  } finally { if (ambiente === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = ambiente; if (antes === undefined) delete process.env.VISITAS_ENABLED; else process.env.VISITAS_ENABLED = antes; }
 });
 
 test("exclusão a pedido do titular limpa o recado, os dados da festa e os links da visita", { timeout: 180_000 }, async t => {

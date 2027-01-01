@@ -314,10 +314,10 @@ async function agendarVisita(tx: DbExecutor, v: Pick<VisitaLida, 'id' | 'empresa
   await registrarAutorizacao(tx, v);
 }
 
-/** A caixa do pedido vale quando o cartão já tem cliente (na aprovação ou no aceite). Uma vez só: não refaz uma autorização que a equipe revogou. */
+/** A caixa do pedido vale quando o cartão já tem cliente (na aprovação ou no aceite). Uma vez só: não refaz uma autorização que a equipe revogou. Cartão que virou negociação fica de fora: ela tem a própria autorização. */
 async function registrarAutorizacao(tx: DbExecutor, v: Pick<VisitaLida, 'id' | 'empresaId'>) {
   const k = (await tx.query<{ contato: string; cliente: string; telefone: string }>(`UPDATE visitas v SET autoriza_whatsapp=false FROM marketing_contatos k
-      WHERE v.empresa_id=$1::uuid AND v.id=$2::uuid AND v.autoriza_whatsapp AND k.empresa_id=v.empresa_id AND k.id=v.contato_id AND k.cliente_id IS NOT NULL AND k.telefone IS NOT NULL
+      WHERE v.empresa_id=$1::uuid AND v.id=$2::uuid AND v.autoriza_whatsapp AND k.empresa_id=v.empresa_id AND k.id=v.contato_id AND k.fechamento_id IS NULL AND k.cliente_id IS NOT NULL AND k.telefone IS NOT NULL
       RETURNING k.id::text AS contato,k.cliente_id::text AS cliente,k.telefone`, [v.empresaId, v.id])).rows[0];
   if (k) await registrarAutorizacaoDoFormulario(tx, v.empresaId, k.cliente, k.contato, k.telefone);
 }
@@ -477,10 +477,9 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
       await gravar(tx, v, g.usuarioId, { funilPendente: false });
       break;
     case 'link':
-      // Cada mensagem leva um link novo; os anteriores continuam abrindo. Guarda os 20 últimos e o primeiro, que é o da família.
+      // Cada mensagem leva um link novo; todos os anteriores continuam abrindo, porque podem já ter sido enviados.
       token = randomBytes(32).toString('base64url');
       await gravarLink(tx, g.empresaId, v.id, token);
-      await tx.query('DELETE FROM visita_links WHERE visita_id=$1::uuid AND token_hash NOT IN ((SELECT token_hash FROM visita_links WHERE visita_id=$1::uuid ORDER BY criado_em DESC,token_hash LIMIT 20) UNION (SELECT token_hash FROM visita_links WHERE visita_id=$1::uuid ORDER BY criado_em,token_hash LIMIT 1))', [v.id]);
       break;
   }
   await auditar(tx, `VISITA_${i.acao.toUpperCase().replace('-', '_')}`, v.id, g.usuarioId, { empresaId: g.empresaId, de: situacao, ...atual });

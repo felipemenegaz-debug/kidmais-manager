@@ -38,7 +38,8 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
     // Convite cortado ao copiar: não há o que perguntar.
     const pedir = comConvite && !convite ? Promise.resolve<Livres>({ unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] })
       : chamar<Livres>('horarios', empresa, { tipo, codigo: convite, unidadeId: unidade });
-    pedir.then((livres) => { if (ativo) setLido({ de: consulta, livres }); })
+    // Horário tocado enquanto a outra unidade carregava não vale para ela.
+    pedir.then((livres) => { if (ativo) { setLido({ de: consulta, livres }); setEscolhido(null); } })
       .catch((e: unknown) => { if (ativo) setLido({ de: consulta, livres: e instanceof ErroDaVisita && e.codigo === 'VISITA_INDISPONIVEL' ? { unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] } : null }); });
     return () => { ativo = false; };
   }, [consulta, empresa, tipo, convite, comConvite, unidade]);

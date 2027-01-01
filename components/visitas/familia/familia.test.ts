@@ -23,6 +23,8 @@ test('situação: só diz "confirmada" quando o buffet confirmou', () => {
 test('calendário: horário de Brasília em UTC, texto escapado, linhas curtas e sem o link', () => {
   const ics = familia.calendario(pedido({ situacao: 'CONFIRMADA', recadoDosHorarios: 'Vaga na rua; toque a campainha,\npor favor. ' + 'ã'.repeat(80) }), new Date('2027-01-11T12:00:00Z'));
   assert.match(ics, /DTSTART:20270114T170000Z\r\nDTEND:20270114T174500Z/); assert.match(ics.replace(/\r\n /g, ''), /LOCATION:Rua de Exemplo\\, 100\r\nDESCRIPTION:Vaga na rua\\; toque a campainha\\,\\npor favor\./);
+  const uid = (quando: string, m = {}) => /UID:([^\r]+)/.exec(familia.calendario(pedido({ situacao: 'CONFIRMADA', ...m }), new Date(quando)).replace(/\r\n /g, ''))![1];
+  assert.equal(uid('2027-01-11T12:00:00Z'), uid('2027-01-12T12:00:00Z'), 'salvar duas vezes não repete o evento'); assert.notEqual(uid('2027-01-11T12:00:00Z'), uid('2027-01-11T12:00:00Z', { inicio: '15:00' }));
   assert.ok(ics.split('\r\n').every((l) => Buffer.byteLength(l) <= 75)); assert.ok(!/http|#/.test(ics));
   assert.deepEqual([familia.outroMes('2026-12', 1), familia.outroMes('2027-01', -1), familia.nomeDoMes('2027-01')], ['2027-01', '2026-12', 'janeiro de 2027']);
   const dias = familia.diasDoMes('2027-01'); assert.deepEqual([dias.indexOf('2027-01-01'), dias.length], [5, 36]);
