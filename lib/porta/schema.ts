@@ -40,4 +40,16 @@ export const comandoPortaSchema = z.union([
   z.object({ acao: z.literal('desfazer'), chegadaId: uuid, motivo: z.enum(['CONTEI_ERRADO', 'FAMILIA_ERRADA', 'MARCACAO_REPETIDA']).nullable().default(null), ...envio }).strict(),
   z.object({ acao: z.literal('confirmar_regra'), regra: z.object(camposDaRegra).strict().refine(limiteCoerente, LIMITE), revisao: z.number().int().min(0) }).strict(),
 ]);
+/** Conferência da Gestão (F2). `visto`: a contagem que estava na tela; se mudou, o servidor recusa e a pessoa confere de novo. */
+const motivo = z.string().trim().min(3).max(200).refine(v => !/[\p{Cc}\p{Cs}]/u.test(v), 'Escreva o motivo em uma linha.');
+const visto = z.object({ pagantes: z.number().int().min(0), contratados: z.number().int().min(0).nullable(), marcacoes: z.number().int().min(1) }).strict();
+const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => { const d = new Date(`${v}T12:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; }, 'Data inválida.');
+/** Famílias marcadas em dois aparelhos que a Gestão conferiu e estão certas. */
+const conferir = { id: uuid, visto, repetidasCertas: z.array(z.string().regex(/^[fg]:[0-9a-f-]{32,36}$/)).max(500) };
+export const comandoConferenciaSchema = z.union([
+  z.object({ acao: z.literal('cobrar'), ...conferir, quantidade: z.number().int().min(1).max(100_000), valorCentavos: z.number().int().min(1).max(100_000_000), vencimento: dia, motivo: motivo.nullable().default(null) }).strict(),
+  z.object({ acao: z.literal('fechar_sem_cobrar'), ...conferir, motivo: motivo.nullable().default(null) }).strict(),
+  z.object({ acao: z.literal('cancelar'), conferenciaId: uuid, motivo }).strict(),
+]);
+export type ComandoConferencia = z.infer<typeof comandoConferenciaSchema>;
 export type ComandoPorta = z.infer<typeof comandoPortaSchema>;

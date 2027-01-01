@@ -36,9 +36,9 @@ const MSG_ID_USADO = 'Esta marcação já foi usada com outros dados. Atualize a
  * tentativa; IDADE_MUDOU pede que a pessoa confira as crianças antes de reenviar; PORTA_FECHADA, ENVIO_VENCIDO, MARCACAO_JA_USADA e JA_DESFEITA não mudam com outra tentativa.
  */
 export class PortaError extends Error {
-  constructor(message: string, readonly code: 'INDISPONIVEL' | 'SEM_PERMISSAO' | 'ACESSO_COMERCIAL' | 'FESTA_NAO_ENCONTRADA' | 'CONVIDADO_NAO_ENCONTRADO' | 'CHEGADA_NAO_ENCONTRADA' | 'LIMITE_ATINGIDO' | 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'IDADE_MUDOU' | 'IDADE_TRAVADA' | 'PORTA_FECHADA' | 'ENVIO_VENCIDO' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
+  constructor(message: string, readonly code: 'INDISPONIVEL' | 'SEM_PERMISSAO' | 'CEDO_PARA_CONFERIR' | 'SEM_CHEGADAS' | 'CONTAGEM_MUDOU' | 'REPETIDA_ABERTA' | 'NADA_A_COBRAR' | 'JA_CONFERIDA' | 'CONFERENCIA_NAO_ENCONTRADA' | 'COM_RECEBIMENTO' | 'ACESSO_COMERCIAL' | 'FESTA_NAO_ENCONTRADA' | 'CONVIDADO_NAO_ENCONTRADO' | 'CHEGADA_NAO_ENCONTRADA' | 'LIMITE_ATINGIDO' | 'REGRA_PENDENTE' | 'REGRA_MUDOU' | 'IDADE_MUDOU' | 'IDADE_TRAVADA' | 'PORTA_FECHADA' | 'ENVIO_VENCIDO' | 'MARCACAO_JA_USADA' | 'JA_DESFEITA' | 'MOTIVO_OBRIGATORIO' | 'DADOS_INVALIDOS' | 'FESTA_CANCELADA', readonly httpStatus = 409) { super(message); }
 }
-function exigirPorta(condicao: unknown, code: PortaError['code'], mensagem: string, status = 409): asserts condicao { if (!condicao) throw new PortaError(mensagem, code, status); }
+export function exigirPorta(condicao: unknown, code: PortaError['code'], mensagem: string, status = 409): asserts condicao { if (!condicao) throw new PortaError(mensagem, code, status); }
 
 export function portaLigada(env: Ambiente = process.env) { return flagLigada('PORTA_FESTA_ENABLED', env); }
 
@@ -60,7 +60,7 @@ async function exigirAcesso(tx: DbExecutor, empresaId: string, escrever: boolean
 }
 
 /** `pode` diz o que a escrita aceitaria agora: capacidade e acesso comercial completo. */
-const abrirLeitura = <T>(ctx: Contexto, fn: (tx: DbExecutor, t: Prova, pode: (c: 'FESTA_OPERAR' | 'FESTA_CORRIGIR') => boolean) => Promise<T>) => withTransacaoLeitura(async tx => {
+export const abrirLeitura = <T>(ctx: Contexto, fn: (tx: DbExecutor, t: Prova, pode: (c: 'FESTA_OPERAR' | 'FESTA_CORRIGIR') => boolean, caps: readonly string[]) => Promise<T>) => withTransacaoLeitura(async tx => {
   await validarAmbienteFesta(tx);
   const s = await consultarSessao(ctx.token, tx, false);
   const t = await provarTenantParaLeitura(tx, s, ctx.empresaSolicitada);
@@ -68,15 +68,15 @@ const abrirLeitura = <T>(ctx: Contexto, fn: (tx: DbExecutor, t: Prova, pode: (c:
   const caps = await capacidades(tx, t);
   exigirPorta(caps.includes('FESTA_CONSULTAR'), 'SEM_PERMISSAO', 'Capacidade necessária: FESTA_CONSULTAR.', 403);
   const nivel = await exigirAcesso(tx, t.empresaComprovada, false);
-  return fn(tx, t, c => nivel === 'COMPLETO' && caps.includes(c));
+  return fn(tx, t, c => nivel === 'COMPLETO' && caps.includes(c), caps);
 });
-const abrirEscrita = <T>(ctx: Contexto, capacidade: 'FESTA_OPERAR' | 'FESTA_CORRIGIR', fn: (tx: DbExecutor, s: SessaoAdmin, t: Prova, caps: string[]) => Promise<T>) => withTransaction(async tx => {
+export const abrirEscrita = <T>(ctx: Contexto, capacidade: 'FESTA_OPERAR' | 'FESTA_CORRIGIR', fn: (tx: DbExecutor, s: SessaoAdmin, t: Prova, caps: string[]) => Promise<T>, recusa = 'Somente a Gestão define quem não paga.') => withTransaction(async tx => {
   await validarAmbienteFesta(tx);
   const s = await consultarSessao(ctx.token, tx, true);
   const t = await provarTenant(tx, s, ctx.empresaSolicitada);
   await exigirInstalada(tx);
   const caps = await capacidades(tx, t);
-  exigirPorta(caps.includes(capacidade), 'SEM_PERMISSAO', capacidade === 'FESTA_CORRIGIR' ? 'Somente a Gestão define quem não paga.' : `Capacidade necessária: ${capacidade}.`, 403);
+  exigirPorta(caps.includes(capacidade), 'SEM_PERMISSAO', capacidade === 'FESTA_CORRIGIR' ? recusa : `Capacidade necessária: ${capacidade}.`, 403);
   await exigirAcesso(tx, t.empresaComprovada, true);
   const r = await fn(tx, s, t, caps);
   await revalidarTenant(tx, t);
@@ -130,7 +130,7 @@ type RegraDaFesta = { situacao: 'CONFIRMADA' | 'AUTOMATICA' | 'PENDENTE'; regra:
  * PENDENTE: contrato anterior à regra, contrato importado (o documento antigo pode dizer outra coisa) ou buffet sem regra; `regra` é só a
  * sugestão para a Gestão confirmar.
  */
-async function regraDaFesta(tx: DbExecutor, empresaId: string, festaId: string): Promise<RegraDaFesta> {
+export async function regraDaFesta(tx: DbExecutor, empresaId: string, festaId: string): Promise<RegraDaFesta> {
   const propria = (await tx.query<LinhaRegra>(`SELECT ${COLUNAS_REGRA}, revisao FROM festa_porta_regras WHERE festa_id=$1::uuid AND empresa_id=$2::uuid`, [festaId, empresaId])).rows[0];
   if (propria) return { situacao: 'CONFIRMADA', regra: daLinha(propria), revisao: propria.revisao };
   const daEpoca = (await tx.query<LinhaRegra>(`SELECT ${COLUNAS_REGRA}, e.revisao FROM festas f JOIN contratos co ON co.id=f.contrato_id JOIN fechamentos fe ON fe.id=co.fechamento_id
@@ -143,37 +143,38 @@ async function regraDaFesta(tx: DbExecutor, empresaId: string, festaId: string):
 
 // ---- Festa, lista e chegadas ----------------------------------------------------------------------------------------------------------
 
-type LinhaFesta = { id: string; invalidada: boolean; cancelada: boolean; snapshot: unknown; aniversariante: string | null; salao: string | null; agora: Date };
+export type LinhaFesta = { id: string; invalidada: boolean; cancelada: boolean; snapshot: unknown; aniversariante: string | null; salao: string | null; agora: Date };
 /** Festa da empresa comprovada, sem travas. De outra empresa e inexistente respondem o mesmo 404. */
-async function festaNaPorta(tx: DbExecutor, empresaId: string, festaId: string) {
+export async function festaNaPorta(tx: DbExecutor, empresaId: string, festaId: string, aceitaCancelada = false) {
   const f = (await tx.query<LinhaFesta>(`SELECT f.id, f.invalidada_em IS NOT NULL AS invalidada, co.status='CANCELADO' AS cancelada, v.snapshot,
       v.snapshot#>>'{aniversariante,nome}' AS aniversariante, s.nome AS salao, clock_timestamp() AS agora
     FROM festas f JOIN contratos co ON co.id=f.contrato_id JOIN fechamentos fe ON fe.id=co.fechamento_id AND fe.empresa_id=$2::uuid
     JOIN contrato_fluxos cf ON cf.contrato_id=co.id JOIN contrato_versoes v ON v.id=cf.versao_vigente_id
     LEFT JOIN agenda_saloes s ON s.id=fe.salao_id AND s.empresa_id=fe.empresa_id WHERE f.id=$1::uuid`, [festaId, empresaId])).rows[0];
   exigirPorta(f, 'FESTA_NAO_ENCONTRADA', 'Festa não encontrada.', 404);
-  exigirPorta(!f.invalidada && !f.cancelada, 'FESTA_CANCELADA', 'Esta festa foi cancelada. A porta está fechada.');
+  exigirPorta(aceitaCancelada || (!f.invalidada && !f.cancelada), 'FESTA_CANCELADA', 'Esta festa foi cancelada. A porta está fechada.');
   return f;
 }
-async function conviteDaFesta(tx: DbExecutor, empresaId: string, festaId: string) {
+export async function conviteDaFesta(tx: DbExecutor, empresaId: string, festaId: string) {
   return (await tx.query<{ id: string }>('SELECT id FROM convites WHERE festa_id=$1::uuid AND empresa_id=$2::uuid', [festaId, empresaId])).rows[0]?.id ?? null;
 }
 
 type LinhaChegada = { id: string; tipo: Marcacao['tipo'] | 'DESFAZER'; familia_id: string | null; resposta_codigo: string | null; nome: string | null; adultos: number; criancas: number;
   criancas_gratis: number; babas: number; aniversariantes: number; desfaz_id: string | null; motivo: string | null; aparelho: string; marcado_em: Date; usuario_id: string };
-const chaveDa = (c: LinhaChegada) => c.familia_id ? `f:${c.familia_id}` : c.resposta_codigo ? `g:${c.resposta_codigo}` : null;
-async function lerChegadas(tx: DbExecutor, festaId: string) {
+export const chaveDa = (c: LinhaChegada) => c.familia_id ? `f:${c.familia_id}` : c.resposta_codigo ? `g:${c.resposta_codigo}` : null;
+export async function lerChegadas(tx: DbExecutor, festaId: string) {
   const linhas = (await tx.query<LinhaChegada>(`SELECT id, tipo, familia_id, resposta_codigo, nome, adultos, criancas, criancas_gratis, babas, aniversariantes, desfaz_id, motivo, aparelho,
     marcado_em, usuario_id FROM festa_chegadas WHERE festa_id=$1::uuid ORDER BY marcado_em, recebido_em, id`, [festaId])).rows;
   const desfeitas = new Map(linhas.filter(l => l.desfaz_id).map(l => [l.desfaz_id!, l]));
   const marcacoes = linhas.filter((l): l is LinhaChegada & { tipo: Marcacao['tipo'] } => l.tipo !== 'DESFAZER');
-  return { marcacoes, desfeitas, validas: marcacoes.filter(m => !desfeitas.has(m.id)) };
+  return { linhas: linhas.length, marcacoes, desfeitas, validas: marcacoes.filter(m => !desfeitas.has(m.id)) };
 }
-const contarValidas = (validas: Awaited<ReturnType<typeof lerChegadas>>['validas'], regra: Regra, snapshot: unknown) => contar(validas.map(m => ({
-  tipo: m.tipo, adultos: m.adultos, criancas: m.criancas, criancasGratis: m.criancas_gratis, babas: m.babas, aniversariantes: m.aniversariantes })), regra, contratadosDoSnapshot(snapshot));
+export const paraContar = (validas: Awaited<ReturnType<typeof lerChegadas>>['validas']): Marcacao[] => validas.map(m => ({
+  tipo: m.tipo, adultos: m.adultos, criancas: m.criancas, criancasGratis: m.criancas_gratis, babas: m.babas, aniversariantes: m.aniversariantes }));
+const contarValidas = (validas: Awaited<ReturnType<typeof lerChegadas>>['validas'], regra: Regra, snapshot: unknown) => contar(paraContar(validas), regra, contratadosDoSnapshot(snapshot));
 
 /** Mesma lista da porta do convite (lib/convites/lista-porta.ts), lida sem travas e com o código derivado no lugar da chave. */
-async function lerLista(tx: DbExecutor, conviteId: string | null, contratados: number | null, comChegada: ReadonlySet<string>) {
+export async function lerLista(tx: DbExecutor, conviteId: string | null, contratados: number | null, comChegada: ReadonlySet<string>) {
   if (!conviteId) return montarListaPorta([], [], contratados);
   const familias = (await tx.query<Familia>(`SELECT f.id, f.nome, f.adultos_previstos adultos, f.criancas_previstas criancas, f.ativa, f.revisao, (f.token_hash IS NOT NULL) "linkAtivo",
       r.presenca, r.adultos "adultosConfirmados", r.criancas "criancasConfirmadas"
@@ -209,6 +210,28 @@ export async function consultarPorta(festaId: string, ctx: Contexto) {
       chegadas, repetidas: repetidas(itens, validas.map(m => ({ chave: chaveDa(m), aparelho: m.aparelho, adultos: m.adultos, criancas: m.criancas }))),
     };
   });
+}
+
+/** Contagem da porta para a página da festa, no lugar do total informado à mão. null sem chegada marcada. `conferencia`: a decisão valendo (190) e se a contagem mudou depois dela. */
+export async function consultarResumoDaPorta(festaId: string, ctx: Contexto) {
+  return abrirLeitura(ctx, async (tx, t, _pode, caps) => {
+    const f = await festaNaPorta(tx, t.empresaComprovada, festaId, true), { linhas, validas } = await lerChegadas(tx, festaId);
+    if (!linhas) return null;
+    const { pagantes, contratados, acima } = contarValidas(validas, (await regraDaFesta(tx, t.empresaComprovada, festaId)).regra, f.snapshot);
+    const c = (await lerConferencias(tx, festaId)).find(x => !x.cancelada_em);
+    return { pagantes, contratados, acima, podeConferir: caps.includes('FESTA_CORRIGIR'), conferencia: c ? { decisao: c.decisao, mudou: c.pagantes !== pagantes || c.marcacoes !== linhas } : null };
+  });
+}
+export type ResumoDaPorta = NonNullable<Awaited<ReturnType<typeof consultarResumoDaPorta>>>;
+export type LinhaConferencia = { id: string; decisao: 'COBRAR' | 'NAO_COBRAR' | 'SEM_EXCEDENTE'; contagem: unknown; pagantes: number; contratados: number | null; marcacoes: number; quantidade: number | null;
+  valor_unitario_centavos: number | null; vencimento: string | null; entrada_id: string | null; motivo: string | null; pedido_hash: string; criada_em: Date; cancelada_em: Date | null; cancelada_motivo: string | null; por: string };
+export const temConferencias = async (tx: DbExecutor) => (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_conferencias') IS NOT NULL AS ok")).rows[0]?.ok === true;
+/** Da mais nova para a mais antiga; no máximo uma sem `cancelada_em`. */
+export async function lerConferencias(tx: DbExecutor, festaId: string) {
+  if (!(await temConferencias(tx))) return [];
+  return (await tx.query<LinhaConferencia>(`SELECT c.id, c.decisao, c.contagem, c.pagantes, c.contratados, c.marcacoes, c.quantidade, c.valor_unitario_centavos, c.vencimento::text AS vencimento, c.entrada_id,
+      c.motivo, c.pedido_hash, c.criada_em, c.cancelada_em, c.cancelada_motivo, u.nome AS por
+    FROM festa_conferencias c JOIN usuarios_administrativos u ON u.id=c.criada_por WHERE c.festa_id=$1::uuid ORDER BY c.criada_em DESC, c.id LIMIT 50`, [festaId])).rows;
 }
 
 // ---- Comandos ---------------------------------------------------------------------------------------------------------------------------

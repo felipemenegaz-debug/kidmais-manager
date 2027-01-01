@@ -448,7 +448,7 @@ const ESTADO_POSTGRES = {
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
   // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189"] },
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189", "190"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -521,6 +521,9 @@ const ESTADO_POSTGRES = {
   // Porta da festa (29/12): ciclo da 187 sobre a 185; o serviço roda na 187 e, na 185 (sem ela), prova o 503.
   "lib/porta/migration-187.postgres.test.ts": { descartavel: "185" },
   "lib/porta/porta.postgres.test.ts": { descartavel: "187", tambem: ["185"] },
+  // Conferência da festa (31/12): ciclo da 190 sobre a 187; o serviço roda na 190 e, na 187 (sem ela), mostra a conta e responde 503 ao fechar.
+  "lib/porta/migration-190.postgres.test.ts": { descartavel: "187" },
+  "lib/porta/conferencia.postgres.test.ts": { descartavel: "190", tambem: ["187"] },
   // Visita e degustação (30/12): ciclo da 189 sobre a 187; o serviço roda na 189 e, na 187 (sem ela), prova o 503 e a perda como antes.
   "lib/visitas/migration-189.postgres.test.ts": { descartavel: "187" },
   "lib/visitas/visitas.postgres.test.ts": { descartavel: "189", tambem: ["187"] },
@@ -616,7 +619,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178", "180", "175", "185", "186", "187", "188", "189", "190"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

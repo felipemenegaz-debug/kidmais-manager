@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { escolherParcelaAberta, hojeBrasilia, reaisDe } from '@/lib/financeiro/calculos';
 import { abrirAcao, acaoInicial, confirmarAcao, finalizarAcao, type AcaoFinanceira } from '@/lib/financeiro/submissao';
@@ -17,6 +18,8 @@ type Resumo = {
   custosLancados?: boolean | null;
   margemEstimadaCentavos: number | null;
   resultadoCaixaCentavos: number | null;
+  /** Cobranças fora do contrato (convidados a mais e outras avulsas ligadas à festa). */
+  separadas?: Array<{ id: string; cliente: string; vencimento: string; valorCentavos: number; recebidoCentavos: number; status: string }>;
   recebimentos: Array<{ id: string; parcela: number; vencimento: string; valorCentavos: number; status: string }>;
   despesas: Array<{ id: string; categoria: string; favorecido: string | null; valorCentavos: number; status: string }>;
 };
@@ -123,6 +126,12 @@ export default function FestaFinanceiro({ festaId, amostra }: { festaId: string;
     {dados.recebimentos.length === 0 && <p>Nenhuma parcela nesta festa.</p>}
     {dados.recebimentos.map((item) => <p key={item.id}>Parcela {item.parcela} · {dataApresentacao(item.vencimento)} · {reaisDe(item.valorCentavos)} · {item.status}{!['Pago', 'Cancelado', 'Reembolsado'].includes(item.status) && <> <button type="button" aria-label={'Pix da parcela ' + item.parcela} onClick={() => setPixParcela(item.id)}>Pix</button></>}</p>)}
     {pixParcela && <PixParcela parcelaId={pixParcela} aoFechar={() => setPixParcela(null)} />}
+    {!!dados.separadas?.length && <>
+      <h3>Cobranças separadas</h3>
+      <p>Não fazem parte do valor contratado.</p>
+      {dados.separadas.map((item) => <p key={item.id}>{item.cliente} · {dataApresentacao(item.vencimento)} · {reaisDe(item.valorCentavos)} · {item.status}</p>)}
+      <p><Link href="/admin/financeiro/contas-receber">Registrar em Contas a receber</Link></p>
+    </>}
     {dados.despesasIncluidas !== false && <>
       <h3>Despesas da festa</h3>
       {dados.despesas.length === 0 && <p>Nenhuma despesa vinculada.</p>}

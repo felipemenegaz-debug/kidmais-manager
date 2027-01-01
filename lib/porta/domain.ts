@@ -59,6 +59,21 @@ export function contar(marcacoes: readonly Marcacao[], regra: Regra, contratados
     contratados, acima: contratados === null ? 0 : Math.max(pagantes - contratados, 0) };
 }
 
+/** Quem chegou, por grupo, para a conferência da Gestão (F2a). Só números. */
+export type Detalhe = Contagem & { adultos: number; babas: number; criancas: number; casa: number; aniversariantes: number; semConvite: number };
+export function detalhar(marcacoes: readonly Marcacao[], regra: Regra, contratados: number | null): Detalhe {
+  const d = { adultos: 0, babas: 0, criancas: 0, casa: 0, aniversariantes: 0, semConvite: 0 };
+  for (const m of marcacoes) {
+    if (m.tipo === 'CASA') { d.casa += m.adultos + m.criancas; d.aniversariantes += m.aniversariantes; continue; }
+    d.adultos += m.adultos; d.criancas += m.criancas; d.babas += m.babas;
+    if (m.tipo === 'SEM_CONVITE') d.semConvite += m.adultos + m.criancas;
+  }
+  return { ...contar(marcacoes, regra, contratados), ...d };
+}
+
+/** A Gestão confere depois do fim da festa (a porta ainda aceita marcação por 3 horas). Sem hora de fim, vale o fim do dia. */
+export const podeConferirDesde = (janela: JanelaPorta | null) => janela && new Date(janela.fecha.getTime() - DEPOIS_MS);
+
 /** Contratado = convidados FATURADOS da versão vigente (com mínimo de 50 e 40 informados, o excedente começa no 51). Os informados não servem de reserva: sem o faturado, null. */
 export function contratadosDoSnapshot(snapshot: unknown): number | null {
   const e = (snapshot as { evento?: { convidadosFaturados?: unknown } } | null)?.evento, v = e?.convidadosFaturados;

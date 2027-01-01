@@ -43,17 +43,18 @@ import {
  * Sem as tabelas, o leitor se comporta como antes da P2: sem liquidações, sem reversões e sem abertura (logo, sem saldo
  * absoluto). Uma consulta ao catálogo por transação.
  */
-export type EsquemaP2 = { movimentos: boolean; abertura: boolean };
+export type EsquemaP2 = { movimentos: boolean; abertura: boolean; /** 190: a cobrança separada da festa pode ser cancelada. */ conferencias?: boolean };
 const esquemasP2 = new WeakMap<object, Promise<EsquemaP2>>();
 export function esquemaP2(tx: DbExecutor): Promise<EsquemaP2> {
   let lido = esquemasP2.get(tx);
   if (!lido) {
-    lido = tx.query<{ movimentos: boolean; abertura: boolean }>(
+    lido = tx.query<{ movimentos: boolean; abertura: boolean; conferencias?: boolean }>(
       `SELECT (to_regclass('public.financeiro_entradas_liquidacoes') IS NOT NULL
                AND to_regclass('public.financeiro_saidas_reversoes') IS NOT NULL) AS movimentos,
               (to_regclass('public.financeiro_aberturas') IS NOT NULL
-               AND to_regclass('public.financeiro_abertura_conferencias') IS NOT NULL) AS abertura`,
-    ).then((r) => ({ movimentos: r.rows[0]?.movimentos === true, abertura: r.rows[0]?.abertura === true }));
+               AND to_regclass('public.financeiro_abertura_conferencias') IS NOT NULL) AS abertura,
+              to_regclass('public.festa_conferencias') IS NOT NULL AS conferencias`,
+    ).then((r) => ({ movimentos: r.rows[0]?.movimentos === true, abertura: r.rows[0]?.abertura === true, conferencias: r.rows[0]?.conferencias === true }));
     esquemasP2.set(tx, lido);
   }
   return lido;
@@ -323,12 +324,20 @@ export function consolidarTitulos(linhas: LinhaReceber[], hoje: string): Recebiv
   });
 }
 
+/** 190: a entrada criada pela conferência da festa é cancelada junto com ela, sem recebimento. As outras entradas avulsas não são canceláveis. */
+const AVULSA_CANCELADA_SQL = "EXISTS (SELECT 1 FROM festa_conferencias conf WHERE conf.entrada_id = entrada.id AND conf.cancelada_em IS NOT NULL)";
+export async function avulsaCancelada(tx: DbExecutor, entradaId: string) {
+  if (!(await esquemaP2(tx)).conferencias) return false;
+  return (await tx.query<{ ok: boolean }>(`SELECT ${AVULSA_CANCELADA_SQL} AS ok FROM financeiro_entradas_manuais entrada WHERE entrada.id = $1::uuid`, [entradaId])).rows[0]?.ok === true;
+}
+
 /** `recebido`: soma bruta dos recebimentos da entrada (liquidações, ou a linha anterior à P2 inteira). */
 const manualSql = (e: EsquemaP2) => `
   SELECT entrada.id::text AS id, entrada.descricao, entrada.contraparte, entrada.festa_id::text AS festa_id,
          pac.nome AS festa, entrada.valor::text AS valor, entrada.vencimento::text AS vencimento,
          entrada.forma, entrada.recebido_em::text AS recebido_em, entrada.taxa::text AS taxa,
-         COALESCE((SELECT SUM(mov.valor) FROM (${manuaisRecebidasSql(e)}) mov WHERE mov.entrada_id = entrada.id), 0)::text AS recebido
+         COALESCE((SELECT SUM(mov.valor) FROM (${manuaisRecebidasSql(e)}) mov WHERE mov.entrada_id = entrada.id), 0)::text AS recebido,
+         ${e.conferencias ? AVULSA_CANCELADA_SQL : "false"} AS cancelada
     FROM financeiro_entradas_manuais entrada
     LEFT JOIN festas festa ON festa.id = entrada.festa_id AND festa.invalidada_em IS NULL
     LEFT JOIN contratos contrato ON contrato.id = festa.contrato_id
@@ -350,6 +359,8 @@ export type LinhaManual = {
   taxa: string;
   /** Soma bruta recebida. Ausente só em leitura anterior à P2: aí vale 0% ou 100% pelo `recebido_em`. */
   recebido?: string;
+  /** 190: cobrança separada da festa cancelada pela Gestão. */
+  cancelada?: boolean;
 };
 
 /** Recebido pela soma dos recebimentos (P2): R$ 100 de R$ 300 é parcial, com R$ 200 de saldo. */
@@ -357,8 +368,9 @@ export function mapearManual(linha: LinhaManual, hoje: string): Recebivel {
   const valor = centavosDe(linha.valor);
   const somado = linha.recebido != null ? centavosDe(linha.recebido) : linha.recebido_em ? valor : 0;
   const recebido = Math.min(valor, Math.max(0, somado));
+  const cancelada = linha.cancelada === true;
   const status = statusReceber({
-    cancelado: false,
+    cancelado: cancelada,
     reembolsado: false,
     valorCentavos: valor,
     recebidoCentavos: recebido,
@@ -379,7 +391,7 @@ export function mapearManual(linha: LinhaManual, hoje: string): Recebivel {
     vencimento: linha.vencimento,
     valorCentavos: valor,
     recebidoCentavos: recebido,
-    saldoCentavos: saldoCentavos(valor, recebido),
+    saldoCentavos: cancelada ? 0 : saldoCentavos(valor, recebido),
     forma: linha.forma ?? "",
     status,
     diasAtraso: atraso,
@@ -862,6 +874,11 @@ export async function auditarRecebimento(tx: DbExecutor, empresaId: string, ator
   await auditar(tx, empresaId, "RECEBIMENTO_REGISTRADO", "pagamento_parcelas", parcelaId, atorId, `Baixa de ${valorReais}.`);
 }
 
+/** Rastro do cancelamento na auditoria financeira, ao lado do ENTRADA_MANUAL_CRIADA. */
+export async function auditarAvulsaCancelada(tx: DbExecutor, empresaId: string, atorId: string, entradaId: string, motivo: string) {
+  await auditar(tx, empresaId, "ENTRADA_MANUAL_CANCELADA", "financeiro_entradas_manuais", entradaId, atorId, motivo);
+}
+
 export async function criarEntradaManual(
   tx: DbExecutor,
   empresaId: string,
@@ -1226,7 +1243,10 @@ export async function cancelarConta(tx: DbExecutor, empresaId: string, atorId: s
 
 /** `despesasIncluidas` = o plano inclui contas a pagar; sem ele, custos/margem/caixa não são calculados (dados preservados). */
 export async function financeiroDaFesta(tx: DbExecutor, empresaId: string, festaId: string, hoje: string, despesasIncluidas = true) {
-  const recebiveis = (await listarRecebiveis(tx, empresaId, hoje)).filter((item) => item.origem !== "ENTRADA_MANUAL" && item.festaId === festaId);
+  const daFesta = (await listarRecebiveis(tx, empresaId, hoje)).filter((item) => item.festaId === festaId);
+  const recebiveis = daFesta.filter((item) => item.origem !== "ENTRADA_MANUAL");
+  // Cobranças fora do contrato (F2b): em lista própria. Valor contratado, recebido e a receber continuam sendo só do contrato.
+  const separadas = daFesta.filter((item) => item.origem === "ENTRADA_MANUAL");
   const ativos = recebiveis.filter(tituloAtivo);
   const contratual = somaContratual(ativos);
   if (!despesasIncluidas) {
@@ -1239,6 +1259,7 @@ export async function financeiroDaFesta(tx: DbExecutor, empresaId: string, festa
       custosLancados: null,
       margemEstimadaCentavos: null,
       resultadoCaixaCentavos: null,
+      separadas,
       recebimentos: recebiveis,
       despesas: [],
     };
@@ -1259,6 +1280,7 @@ export async function financeiroDaFesta(tx: DbExecutor, empresaId: string, festa
     custosLancados: vinculadas.length > 0,
     margemEstimadaCentavos: vinculadas.length ? margemEstimada(contratado, custos) : null,
     resultadoCaixaCentavos: resultadoCaixa(liquido, pagas),
+    separadas,
     recebimentos: recebiveis,
     despesas: contas,
   };
