@@ -22,19 +22,24 @@ export function faltaNoPedido(f: typeof VAZIO): string | null {
 }
 
 /** A família escolhe um horário e pede a visita (189, fatia 3). Com `#convite=…`, é a degustação da unidade que convidou. */
-export default function PedirVisita({ empresa, whatsapp }: { empresa: string; whatsapp: string | null }) {
-  const fragmento = useFragmento(), convite = /^convite=([A-Za-z0-9_-]{22})$/.exec(fragmento ?? '')?.[1], comConvite = !!fragmento?.startsWith('convite=');
+export default function PedirVisita(p: { empresa: string; whatsapp: string | null }) {
+  const fragmento = useFragmento();
+  // Uma página por endereço: abrir um convite na mesma aba, ou voltar dele pelo histórico, começa do zero, sem escolha guardada.
+  return fragmento === null ? <p className={styles.carregando} role="status">Buscando os horários…</p> : <PedirPeloEndereco key={fragmento} fragmento={fragmento} {...p} />;
+}
+
+export function PedirPeloEndereco({ empresa, whatsapp, fragmento }: { empresa: string; whatsapp: string | null; fragmento: string }) {
+  const convite = /^convite=([A-Za-z0-9_-]{22})$/.exec(fragmento)?.[1], comConvite = fragmento.startsWith('convite=');
   const tipo = comConvite ? 'DEGUSTACAO' : 'VISITA', nome = NOME[tipo];
   const [unidade, setUnidade] = useState<string | null | undefined>(undefined), [versao, setVersao] = useState(0);
   const [lido, setLido] = useState<{ de: string; contexto: string; livres: Livres | null } | null>(null);
-  // A escolha só vale na leitura em que foi feita: outra unidade, outro convite ou uma releitura a desfazem sozinhas.
+  // A escolha só vale na leitura em que foi feita: outra unidade ou uma releitura a desfazem.
   const [marcado, setMarcado] = useState<{ de: string; horario: Horario } | null>(null), [f, setF] = useState(VAZIO);
   const [enviando, setEnviando] = useState(false), [erro, setErro] = useState('');
   const envio = useRef<{ pedido: string; chave: string } | null>(null);
-  const contexto = JSON.stringify([tipo, convite, unidade]), consulta = fragmento === null ? null : JSON.stringify([contexto, versao]);
+  const contexto = JSON.stringify(unidade ?? null), consulta = `${contexto}|${versao}`;
 
   useEffect(() => {
-    if (!consulta) return;
     let ativo = true;
     // Convite cortado ao copiar: não há o que perguntar.
     const pedir = comConvite && !convite ? Promise.resolve<Livres>({ unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] })
@@ -45,10 +50,11 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
   }, [consulta, contexto, empresa, tipo, convite, comConvite, unidade]);
 
   const carregando = !lido || lido.de !== consulta, livres = lido?.livres ?? null;
-  // Mudou a unidade ou o convite: os horários antigos saem da tela até os novos chegarem. Só releu: o calendário fica, no dia em que estava.
+  // Mudou a unidade: os horários antigos saem da tela até os novos chegarem. Só releu: o calendário fica, no dia em que estava.
   const trocando = carregando && !!livres && lido?.contexto !== contexto, atual = trocando && unidade !== undefined ? unidade : livres?.unidadeId;
   const escolhido = marcado && !carregando && marcado.de === consulta ? marcado.horario : null;
-  const escolher = (horario: Horario | null) => { setMarcado(horario && consulta && !carregando ? { de: consulta, horario } : null); setErro(''); };
+  // Abrir outro dia não apaga o aviso de horário ocupado: ele sai quando a pessoa escolhe de novo.
+  const escolher = (horario: Horario | null) => { if (carregando) return; setMarcado(horario && { de: consulta, horario }); if (horario || marcado) setErro(''); };
   const mudar = (m: Partial<typeof VAZIO>) => { setF((a) => ({ ...a, ...m })); setErro(''); };
 
   async function enviar() {
@@ -77,14 +83,14 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
     <section className={styles.abertura}><p className={styles.olho}>Venha conhecer</p>
       <h1>{comConvite ? 'Escolha o dia da sua degustação.' : 'Conheça o espaço antes de decidir a festa.'}</h1><p>Escolha um dia e um horário. O buffet confere e responde o seu pedido.</p></section>
     {livres && livres.unidades.length > 1 && <div className={styles.unidades} role="group" aria-label="Unidade">{livres.unidades.map((u) =>
-      <button key={u.id ?? ''} type="button" aria-pressed={u.id === atual} disabled={enviando} onClick={() => { if (u.id !== atual) { setUnidade(u.id); setErro(''); } }}>{u.nome}</button>)}</div>}
+      <button key={u.id ?? ''} type="button" aria-pressed={u.id === atual} disabled={enviando} onClick={() => { if (u.id !== atual) { setUnidade(u.id); setMarcado(null); setErro(''); } }}>{u.nome}</button>)}</div>}
     {erro && !escolhido && <p className={styles.erro} role="alert">{erro}</p>}
     {/* Sempre montado: o leitor de tela só anuncia o que muda dentro dele. */}
-    <p className={styles.carregando} role="status">{!lido || trocando ? 'Buscando os horários…' : ''}</p>
+    <p className={styles.carregando} role="status">{!lido || trocando ? 'Buscando os horários…' : carregando && livres ? 'Atualizando os horários…' : ''}</p>
     {lido && !livres && <section className={styles.cartao}><h2>Não foi possível carregar os horários</h2><p>Confira a conexão e tente de novo.</p><button type="button" className={styles.primario} disabled={carregando} onClick={() => setVersao((v) => v + 1)}>Tentar de novo</button></section>}
     {semHorario && !trocando && <section className={styles.cartao}><h2>Nenhum horário aberto agora</h2><p>Fale com o buffet para combinar a sua {nome}.</p>
       {whatsapp && <a className={styles.secundario} href={whatsapp} target="_blank" rel="noopener noreferrer">Falar com o buffet no WhatsApp</a>}</section>}
-    {livres && !semHorario && !trocando && <EscolhaDeHorario key={lido!.contexto} horarios={livres.horarios} duracaoMin={livres.duracaoMin} nome={nome} escolhido={escolhido} aoEscolher={escolher}>
+    {livres && !semHorario && !trocando && <EscolhaDeHorario key={lido!.contexto} horarios={livres.horarios} duracaoMin={livres.duracaoMin} nome={nome} escolhido={escolhido} aoEscolher={escolher} relendo={carregando}>
       <form className={styles.form} noValidate onSubmit={(e) => { e.preventDefault(); void enviar(); }}>
         <div className={styles.passo}><span aria-hidden="true">3</span><div><h2>Seus dados</h2></div></div>
         <label>Seu nome<input name="nome" autoComplete="name" maxLength={120} required value={f.nome} onChange={(e) => mudar({ nome: e.target.value })} /></label>

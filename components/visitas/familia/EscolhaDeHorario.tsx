@@ -8,8 +8,8 @@ import styles from './familia.module.css';
 
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
-/** Calendário e horários livres. A escolha fica com quem usa; `children` aparece depois de escolher o horário. */
-export function EscolhaDeHorario({ horarios, duracaoMin, nome, escolhido, aoEscolher, children }: { horarios: Horario[]; duracaoMin: number; nome: string; escolhido: Horario | null; aoEscolher: (h: Horario | null) => void; children?: ReactNode }) {
+/** Calendário e horários livres. A escolha fica com quem usa; `children` aparece depois de escolher o horário. `relendo`: os horários do dia esperam a lista nova. */
+export function EscolhaDeHorario({ horarios, duracaoMin, nome, escolhido, aoEscolher, relendo = false, children }: { horarios: Horario[]; duracaoMin: number; nome: string; escolhido: Horario | null; aoEscolher: (h: Horario | null) => void; relendo?: boolean; children?: ReactNode }) {
   const dias = new Map(porDia(horarios)), primeiro = horarios[0]?.data ?? '', ultimo = horarios.at(-1)?.data ?? '';
   const [aberto, setAberto] = useState<{ mes: string; dia: string | null }>({ mes: (escolhido?.data ?? primeiro).slice(0, 7), dia: escolhido?.data ?? null });
   const horas = useRef<HTMLElement>(null);
@@ -40,7 +40,7 @@ export function EscolhaDeHorario({ horarios, duracaoMin, nome, escolhido, aoEsco
     <section className={styles.cartao} ref={horas} aria-labelledby="visita-hora">
       <div className={styles.passo}><span aria-hidden="true">2</span><div aria-live="polite"><h2 id="visita-hora">{dia ? `${semana(dia)}, ${diaBr(dia)}` : 'Escolha o horário'}</h2><p>{dia ? `A ${nome} dura cerca de ${duracaoMin} minutos.` : 'Os horários do dia aparecem aqui.'}</p></div></div>
       {dia && <div className={styles.horas} role="group" aria-label="Horários">{doDia.map((h) =>
-        <button key={h.inicio} type="button" aria-pressed={escolhido?.data === h.data && escolhido.inicio === h.inicio} onClick={() => aoEscolher(h)}>{horaCurta(h.inicio)}</button>)}</div>}
+        <button key={h.inicio} type="button" disabled={relendo} aria-pressed={escolhido?.data === h.data && escolhido.inicio === h.inicio} onClick={() => aoEscolher(h)}>{horaCurta(h.inicio)}</button>)}</div>}
       {escolhido && children}
     </section>
   </div>;

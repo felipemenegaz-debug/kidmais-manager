@@ -36,7 +36,7 @@
 .dias button:disabled { border-color: transparent; background: none; color: var(--ia-secundario); font-weight: 400; cursor: default; }
 .dias .livre { border-color: var(--ia-menta); color: var(--ia-menta); }
 .dias i { position: absolute; right: 4px; bottom: 1px; font-size: 10px; font-style: normal; }
-.mes button:disabled { opacity: .45; cursor: default; }
+:is(.mes, .horas) button:disabled { opacity: .45; cursor: default; }
 :is(.unidades, .horas, .dias, .mes) button:enabled:hover { border-color: var(--ia-lilas); }
 :is(.unidades, .horas, .dias) button[aria-pressed=true] { border-color: var(--ia-lilas); background: var(--ia-lilas); color: var(--ia-tinta); }
 
