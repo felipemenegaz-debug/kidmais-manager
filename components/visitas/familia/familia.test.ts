@@ -31,12 +31,12 @@ test('calendário: horário de Brasília em UTC, texto escapado, linhas curtas e
 });
 
 function tela(arquivo: string, fragmento: string, responder: (rota: string, corpo: Record<string, unknown>) => unknown) {
-  const idas: Array<[string, Record<string, unknown>]> = [], Escolha = () => null;
+  const idas: Array<[string, Record<string, unknown>]> = [], Escolha = () => null, atual = { fragmento };
   const c = carregarComponente(`components/visitas/familia/${arquivo}.tsx`, { '@/lib/fechamentos/rota-publica': rotas, '../textos': textos, './textos-familia': familia, './familia.module.css': cssFalso, './EscolhaDeHorario': { EscolhaDeHorario: Escolha },
-    './api': { ErroDaVisita, useFragmento: () => fragmento, textoDoErro: (e: unknown, sem: string) => (e instanceof ErroDaVisita ? e.message : sem),
+    './api': { ErroDaVisita, useFragmento: () => atual.fragmento, textoDoErro: (e: unknown, sem: string) => (e instanceof ErroDaVisita ? e.message : sem),
       chamar: async (rota: string, _e: string, corpo: Record<string, unknown>) => { idas.push([rota, JSON.parse(JSON.stringify(corpo))]); const r = responder(rota, corpo); if (r instanceof Error) throw r; return r; } } });
   const desenhar = () => c.render('default', { empresa: 'buffet-x', whatsapp: 'https://wa.me/5500000000000' });
-  return { idas, Escolha, desenhar, efeitos: () => c.efeitos(), abrir: async () => { desenhar(); c.efeitos(); await tique(); await tique(); return desenhar(); } };
+  return { idas, Escolha, atual, desenhar, efeitos: () => c.efeitos(), abrir: async () => { desenhar(); c.efeitos(); await tique(); await tique(); return desenhar(); } };
 }
 const clicar = async (arvore: unknown, rotulo: string) => { (achar(arvore, 'button', rotulo).props.onClick as () => void)(); await tique(); await tique(); };
 
@@ -77,7 +77,22 @@ test('escolher: trocar de unidade tira os horários da outra da tela até os nov
   const escolha = () => elementos(j.desenhar()).find((e) => e.type === j.Escolha); const antiga = escolha()!; (antiga.props.aoEscolher as (h: unknown) => void)(H);
   (achar(j.desenhar(), 'button', 'Unidade B').props.onClick as () => void)();
   assert.equal(escolha(), undefined); assert.match(texto(j.desenhar()), /Buscando os horários/); j.efeitos(); await tique();
+  assert.deepEqual(['Unidade A', 'Unidade B'].map((nome) => achar(j.desenhar(), 'button', nome).props['aria-pressed']), [false, true], 'a unidade tocada já aparece marcada');
+  (antiga.props.aoEscolher as (h: unknown) => void)(H); assert.equal(escolha(), undefined);
   chegar(); await tique(); await tique(); assert.ok(escolha(), 'os da unidade B chegaram'); assert.equal(escolha()!.props.escolhido, null); assert.ok(!j.idas.some(([rota]) => rota === 'pedir'));
+});
+
+test('escolher: outro convite na mesma aba e horário ocupado desfazem a escolha; o calendário relido fica na tela', async () => {
+  const livres = { unidades: [{ id: null, nome: '' }], unidadeId: null, hoje: '2027-01-11', duracaoMin: 45, horarios: [H, NOVO] };
+  const j = tela('PedirVisita', '', (rota) => (rota === 'horarios' ? livres : new ErroDaVisita('Este horário não está mais livre. Escolha outro.', 'HORARIO_OCUPADO'))); await j.abrir();
+  const escolha = () => elementos(j.desenhar()).find((e) => e.type === j.Escolha), marcar = (h: unknown) => (escolha()!.props.aoEscolher as (x: unknown) => void)(h), reler = async () => { j.efeitos(); await tique(); await tique(); };
+  marcar(H); assert.deepEqual(escolha()!.props.escolhido, H);
+  // O mesmo horário existe na degustação: mesmo assim, a pessoa escolhe de novo.
+  j.atual.fragmento = `convite=${'y'.repeat(22)}`; assert.equal(escolha(), undefined); await reler(); assert.equal(escolha()!.props.escolhido, null);
+  marcar(H); const form = () => achar(escolha()!.props.children, 'form'), campo = (nome: string, value: string) => (elementos(form()).find((e) => e.props.name === nome)!.props.onChange as (e: unknown) => void)({ target: { value } });
+  campo('nome', 'Família Exemplo'); campo('tel', '(00) 90000-0000'); (form().props.onSubmit as (e: unknown) => void)({ preventDefault() {} }); await tique(); await tique();
+  assert.ok(escolha(), 'só releu: o calendário não sai da tela'); assert.equal(escolha()!.props.escolhido, null); assert.match(texto(j.desenhar()), /não está mais livre/);
+  await reler(); assert.equal(escolha()!.props.escolhido, null); assert.deepEqual(j.idas.map(([rota]) => rota), ['horarios', 'horarios', 'pedir', 'horarios']);
 });
 
 test('escolher: sem horário aberto, a família fala com o buffet', async () => {

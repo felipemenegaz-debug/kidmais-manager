@@ -26,11 +26,12 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
   const fragmento = useFragmento(), convite = /^convite=([A-Za-z0-9_-]{22})$/.exec(fragmento ?? '')?.[1], comConvite = !!fragmento?.startsWith('convite=');
   const tipo = comConvite ? 'DEGUSTACAO' : 'VISITA', nome = NOME[tipo];
   const [unidade, setUnidade] = useState<string | null | undefined>(undefined), [versao, setVersao] = useState(0);
-  const [lido, setLido] = useState<{ de: string; livres: Livres | null } | null>(null);
-  const [escolhido, setEscolhido] = useState<Horario | null>(null), [f, setF] = useState(VAZIO);
+  const [lido, setLido] = useState<{ de: string; contexto: string; livres: Livres | null } | null>(null);
+  // A escolha só vale na leitura em que foi feita: outra unidade, outro convite ou uma releitura a desfazem sozinhas.
+  const [marcado, setMarcado] = useState<{ de: string; horario: Horario } | null>(null), [f, setF] = useState(VAZIO);
   const [enviando, setEnviando] = useState(false), [erro, setErro] = useState('');
   const envio = useRef<{ pedido: string; chave: string } | null>(null);
-  const consulta = fragmento === null ? null : JSON.stringify([tipo, convite, unidade, versao]);
+  const contexto = JSON.stringify([tipo, convite, unidade]), consulta = fragmento === null ? null : JSON.stringify([contexto, versao]);
 
   useEffect(() => {
     if (!consulta) return;
@@ -38,16 +39,20 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
     // Convite cortado ao copiar: não há o que perguntar.
     const pedir = comConvite && !convite ? Promise.resolve<Livres>({ unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] })
       : chamar<Livres>('horarios', empresa, { tipo, codigo: convite, unidadeId: unidade });
-    pedir.then((livres) => { if (ativo) setLido({ de: consulta, livres }); })
-      .catch((e: unknown) => { if (ativo) setLido({ de: consulta, livres: e instanceof ErroDaVisita && e.codigo === 'VISITA_INDISPONIVEL' ? { unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] } : null }); });
+    pedir.then((livres) => { if (ativo) setLido({ de: consulta, contexto, livres }); })
+      .catch((e: unknown) => { if (ativo) setLido({ de: consulta, contexto, livres: e instanceof ErroDaVisita && e.codigo === 'VISITA_INDISPONIVEL' ? { unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] } : null }); });
     return () => { ativo = false; };
-  }, [consulta, empresa, tipo, convite, comConvite, unidade]);
+  }, [consulta, contexto, empresa, tipo, convite, comConvite, unidade]);
 
   const carregando = !lido || lido.de !== consulta, livres = lido?.livres ?? null;
+  // Mudou a unidade ou o convite: os horários antigos saem da tela até os novos chegarem. Só releu: o calendário fica, no dia em que estava.
+  const trocando = carregando && !!livres && lido?.contexto !== contexto, atual = trocando && unidade !== undefined ? unidade : livres?.unidadeId;
+  const escolhido = marcado && !carregando && marcado.de === consulta ? marcado.horario : null;
+  const escolher = (horario: Horario | null) => { setMarcado(horario && consulta && !carregando ? { de: consulta, horario } : null); setErro(''); };
   const mudar = (m: Partial<typeof VAZIO>) => { setF((a) => ({ ...a, ...m })); setErro(''); };
 
   async function enviar() {
-    if (enviando || carregando || !escolhido || !livres) return;
+    if (enviando || !escolhido || !livres) return;
     const falta = faltaNoPedido(f);
     if (falta) { setErro(falta); return; }
     const pedido = { unidadeId: livres.unidadeId, tipo, codigo: convite, data: escolhido.data, inicio: escolhido.inicio, nome: f.nome.trim(), telefone: f.telefone, pessoas: Number(f.pessoas),
@@ -63,7 +68,7 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
       window.location.assign(`${paginaPublica('/visita', empresa)}/pedido#${token}`);
     } catch (e) {
       setErro(textoDoErro(e, 'Não foi possível confirmar se o pedido chegou. Confira a conexão e toque de novo: ele não vai se repetir.')); setEnviando(false);
-      if (e instanceof ErroDaVisita && e.codigo === 'HORARIO_OCUPADO') { setEscolhido(null); setVersao((v) => v + 1); }
+      if (e instanceof ErroDaVisita && e.codigo === 'HORARIO_OCUPADO') { setMarcado(null); setVersao((v) => v + 1); }
     }
   }
 
@@ -72,14 +77,14 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
     <section className={styles.abertura}><p className={styles.olho}>Venha conhecer</p>
       <h1>{comConvite ? 'Escolha o dia da sua degustação.' : 'Conheça o espaço antes de decidir a festa.'}</h1><p>Escolha um dia e um horário. O buffet confere e responde o seu pedido.</p></section>
     {livres && livres.unidades.length > 1 && <div className={styles.unidades} role="group" aria-label="Unidade">{livres.unidades.map((u) =>
-      <button key={u.id ?? ''} type="button" aria-pressed={u.id === livres.unidadeId} disabled={enviando} onClick={() => { if (u.id !== livres.unidadeId) { setUnidade(u.id); setEscolhido(null); setErro(''); } }}>{u.nome}</button>)}</div>}
+      <button key={u.id ?? ''} type="button" aria-pressed={u.id === atual} disabled={enviando} onClick={() => { if (u.id !== atual) { setUnidade(u.id); setErro(''); } }}>{u.nome}</button>)}</div>}
     {erro && !escolhido && <p className={styles.erro} role="alert">{erro}</p>}
-    {/* Enquanto relê (outra unidade, horário ocupado), os horários antigos saem da tela: não dá para escolher nem enviar por eles. */}
-    {carregando && (!lido || livres) && <p className={styles.carregando} role="status">Buscando os horários…</p>}
+    {/* Sempre montado: o leitor de tela só anuncia o que muda dentro dele. */}
+    <p className={styles.carregando} role="status">{!lido || trocando ? 'Buscando os horários…' : ''}</p>
     {lido && !livres && <section className={styles.cartao}><h2>Não foi possível carregar os horários</h2><p>Confira a conexão e tente de novo.</p><button type="button" className={styles.primario} disabled={carregando} onClick={() => setVersao((v) => v + 1)}>Tentar de novo</button></section>}
-    {semHorario && !carregando && <section className={styles.cartao}><h2>Nenhum horário aberto agora</h2><p>Fale com o buffet para combinar a sua {nome}.</p>
+    {semHorario && !trocando && <section className={styles.cartao}><h2>Nenhum horário aberto agora</h2><p>Fale com o buffet para combinar a sua {nome}.</p>
       {whatsapp && <a className={styles.secundario} href={whatsapp} target="_blank" rel="noopener noreferrer">Falar com o buffet no WhatsApp</a>}</section>}
-    {livres && !semHorario && !carregando && <EscolhaDeHorario key={livres.unidadeId ?? ''} horarios={livres.horarios} duracaoMin={livres.duracaoMin} nome={nome} escolhido={escolhido} aoEscolher={(h) => { setEscolhido(h); setErro(''); }}>
+    {livres && !semHorario && !trocando && <EscolhaDeHorario key={lido!.contexto} horarios={livres.horarios} duracaoMin={livres.duracaoMin} nome={nome} escolhido={escolhido} aoEscolher={escolher}>
       <form className={styles.form} noValidate onSubmit={(e) => { e.preventDefault(); void enviar(); }}>
         <div className={styles.passo}><span aria-hidden="true">3</span><div><h2>Seus dados</h2></div></div>
         <label>Seu nome<input name="nome" autoComplete="name" maxLength={120} required value={f.nome} onChange={(e) => mudar({ nome: e.target.value })} /></label>
