@@ -38,8 +38,7 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
     // Convite cortado ao copiar: não há o que perguntar.
     const pedir = comConvite && !convite ? Promise.resolve<Livres>({ unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] })
       : chamar<Livres>('horarios', empresa, { tipo, codigo: convite, unidadeId: unidade });
-    // Horário tocado enquanto a outra unidade carregava não vale para ela.
-    pedir.then((livres) => { if (ativo) { setLido({ de: consulta, livres }); setEscolhido(null); } })
+    pedir.then((livres) => { if (ativo) setLido({ de: consulta, livres }); })
       .catch((e: unknown) => { if (ativo) setLido({ de: consulta, livres: e instanceof ErroDaVisita && e.codigo === 'VISITA_INDISPONIVEL' ? { unidades: [], unidadeId: null, hoje: null, duracaoMin: 0, horarios: [] } : null }); });
     return () => { ativo = false; };
   }, [consulta, empresa, tipo, convite, comConvite, unidade]);
@@ -48,7 +47,7 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
   const mudar = (m: Partial<typeof VAZIO>) => { setF((a) => ({ ...a, ...m })); setErro(''); };
 
   async function enviar() {
-    if (enviando || !escolhido || !livres) return;
+    if (enviando || carregando || !escolhido || !livres) return;
     const falta = faltaNoPedido(f);
     if (falta) { setErro(falta); return; }
     const pedido = { unidadeId: livres.unidadeId, tipo, codigo: convite, data: escolhido.data, inicio: escolhido.inicio, nome: f.nome.trim(), telefone: f.telefone, pessoas: Number(f.pessoas),
@@ -75,11 +74,12 @@ export default function PedirVisita({ empresa, whatsapp }: { empresa: string; wh
     {livres && livres.unidades.length > 1 && <div className={styles.unidades} role="group" aria-label="Unidade">{livres.unidades.map((u) =>
       <button key={u.id ?? ''} type="button" aria-pressed={u.id === livres.unidadeId} disabled={enviando} onClick={() => { if (u.id !== livres.unidadeId) { setUnidade(u.id); setEscolhido(null); setErro(''); } }}>{u.nome}</button>)}</div>}
     {erro && !escolhido && <p className={styles.erro} role="alert">{erro}</p>}
-    {!lido && <p className={styles.carregando} role="status">Buscando os horários…</p>}
+    {/* Enquanto relê (outra unidade, horário ocupado), os horários antigos saem da tela: não dá para escolher nem enviar por eles. */}
+    {carregando && (!lido || livres) && <p className={styles.carregando} role="status">Buscando os horários…</p>}
     {lido && !livres && <section className={styles.cartao}><h2>Não foi possível carregar os horários</h2><p>Confira a conexão e tente de novo.</p><button type="button" className={styles.primario} disabled={carregando} onClick={() => setVersao((v) => v + 1)}>Tentar de novo</button></section>}
-    {semHorario && <section className={styles.cartao}><h2>Nenhum horário aberto agora</h2><p>Fale com o buffet para combinar a sua {nome}.</p>
+    {semHorario && !carregando && <section className={styles.cartao}><h2>Nenhum horário aberto agora</h2><p>Fale com o buffet para combinar a sua {nome}.</p>
       {whatsapp && <a className={styles.secundario} href={whatsapp} target="_blank" rel="noopener noreferrer">Falar com o buffet no WhatsApp</a>}</section>}
-    {livres && !semHorario && <EscolhaDeHorario key={livres.unidadeId ?? ''} horarios={livres.horarios} duracaoMin={livres.duracaoMin} nome={nome} escolhido={escolhido} aoEscolher={(h) => { setEscolhido(h); setErro(''); }}>
+    {livres && !semHorario && !carregando && <EscolhaDeHorario key={livres.unidadeId ?? ''} horarios={livres.horarios} duracaoMin={livres.duracaoMin} nome={nome} escolhido={escolhido} aoEscolher={(h) => { setEscolhido(h); setErro(''); }}>
       <form className={styles.form} noValidate onSubmit={(e) => { e.preventDefault(); void enviar(); }}>
         <div className={styles.passo}><span aria-hidden="true">3</span><div><h2>Seus dados</h2></div></div>
         <label>Seu nome<input name="nome" autoComplete="name" maxLength={120} required value={f.nome} onChange={(e) => mudar({ nome: e.target.value })} /></label>

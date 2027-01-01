@@ -37,7 +37,7 @@ async function lerCorpo(request: Pick<Request, 'body'>): Promise<unknown> {
     if (total > CORPO_MAXIMO) { await leitor.cancel().catch(() => undefined); recusar('CORPO_GRANDE', 'Conteúdo grande demais.', 413); }
     partes.push(value);
   }
-  const texto = Buffer.concat(partes).toString('utf8');
+  const texto = new TextDecoder().decode(Buffer.concat(partes)); // Como request.text(): tira o BOM.
   return texto ? JSON.parse(texto) : {};
 }
 

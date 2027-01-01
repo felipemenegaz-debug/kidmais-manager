@@ -200,7 +200,7 @@ async function empresaDoLink(tx: DbExecutor, empresaId: string, token: string) {
 /** O que a página da família mostra. O recado e a sugestão são do buffet; nada identifica a família. */
 function paraFamilia(v: VisitaLida, agora: Agora, onde: { buffet: string; unidade: string; endereco: string; recadoDosHorarios: string | null }) {
   const situacao = real(v, agora), nova = situacao === 'OUTRO_HORARIO' || situacao === 'TROCA_PEDIDA';
-  return { ...onde, recadoDosHorarios: DE_PE.includes(situacao) ? onde.recadoDosHorarios : null, tipo: v.tipo, situacao, data: v.data, inicio: v.inicio, fim: v.fim, pessoas: v.pessoas, novoHorario: nova ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : null,
+  return { ...onde, /** Identifica a visita no calendário da família, sem mostrar o id nem abrir o pedido. */ evento: `visita-${sha(`visita-evento:${v.id}`).slice(0, 32)}`, recadoDosHorarios: DE_PE.includes(situacao) ? onde.recadoDosHorarios : null, tipo: v.tipo, situacao, data: v.data, inicio: v.inicio, fim: v.fim, pessoas: v.pessoas, novoHorario: nova ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : null,
     /** Visita confirmada continua valendo no horário antigo até o novo ser aceito (regra 18). */
     valeOAtual: v.situacao === 'CONFIRMADA' && v.cartaoAberto, recado: v.recado, revisao: v.revisao,
     /** O prazo acabou sem resposta do buffet (e não por a família deixar passar o horário oferecido, nem por o cartão sair do funil). */

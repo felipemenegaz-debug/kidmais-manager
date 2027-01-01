@@ -8,7 +8,7 @@ import type { Pedido } from './textos-familia.ts';
 const familia = carregarComponente('components/visitas/familia/textos-familia.ts', { '../textos': textos }).modulo as unknown as typeof import('./textos-familia.ts');
 class ErroDaVisita extends Error { codigo: string | null; constructor(m: string, c: string | null) { super(m); this.codigo = c; } }
 const H = { data: '2027-01-14', inicio: '14:00', fim: '14:45' }, NOVO = { data: '2027-01-15', inicio: '10:00', fim: '10:45' };
-const pedido = (m: Partial<Pedido> = {}): Pedido => ({ buffet: 'Buffet Exemplo', unidade: '', endereco: 'Rua de Exemplo, 100', recadoDosHorarios: null, tipo: 'VISITA', situacao: 'AGUARDANDO', ...H, pessoas: 3, novoHorario: null, valeOAtual: false, recado: null, revisao: 2,
+const pedido = (m: Partial<Pedido> = {}): Pedido => ({ evento: 'visita-a1', buffet: 'Buffet Exemplo', unidade: '', endereco: 'Rua de Exemplo, 100', recadoDosHorarios: null, tipo: 'VISITA', situacao: 'AGUARDANDO', ...H, pessoas: 3, novoHorario: null, valeOAtual: false, recado: null, revisao: 2,
   semResposta: false, jaPassou: false, pode: { aceitar: false, trocar: true, cancelar: true }, ...m });
 
 test('situação: só diz "confirmada" quando o buffet confirmou', () => {
@@ -24,7 +24,7 @@ test('calendário: horário de Brasília em UTC, texto escapado, linhas curtas e
   const ics = familia.calendario(pedido({ situacao: 'CONFIRMADA', recadoDosHorarios: 'Vaga na rua; toque a campainha,\npor favor. ' + 'ã'.repeat(80) }), new Date('2027-01-11T12:00:00Z'));
   assert.match(ics, /DTSTART:20270114T170000Z\r\nDTEND:20270114T174500Z/); assert.match(ics.replace(/\r\n /g, ''), /LOCATION:Rua de Exemplo\\, 100\r\nDESCRIPTION:Vaga na rua\\; toque a campainha\\,\\npor favor\./);
   const uid = (quando: string, m = {}) => /UID:([^\r]+)/.exec(familia.calendario(pedido({ situacao: 'CONFIRMADA', ...m }), new Date(quando)).replace(/\r\n /g, ''))![1];
-  assert.equal(uid('2027-01-11T12:00:00Z'), uid('2027-01-12T12:00:00Z'), 'salvar duas vezes não repete o evento'); assert.notEqual(uid('2027-01-11T12:00:00Z'), uid('2027-01-11T12:00:00Z', { inicio: '15:00' }));
+  assert.equal(uid('2027-01-11T12:00:00Z'), uid('2027-01-12T12:00:00Z'), 'salvar duas vezes não repete o evento'); assert.equal(uid('2027-01-11T12:00:00Z', { ...NOVO, revisao: 4 }), 'visita-a1@iafest', 'nem depois de mudar o horário'); assert.match(ics, /\r\nSEQUENCE:2\r\n/);
   assert.ok(ics.split('\r\n').every((l) => Buffer.byteLength(l) <= 75)); assert.ok(!/http|#/.test(ics));
   assert.deepEqual([familia.outroMes('2026-12', 1), familia.outroMes('2027-01', -1), familia.nomeDoMes('2027-01')], ['2027-01', '2026-12', 'janeiro de 2027']);
   const dias = familia.diasDoMes('2027-01'); assert.deepEqual([dias.indexOf('2027-01-01'), dias.length], [5, 36]);
@@ -36,7 +36,7 @@ function tela(arquivo: string, fragmento: string, responder: (rota: string, corp
     './api': { ErroDaVisita, useFragmento: () => fragmento, textoDoErro: (e: unknown, sem: string) => (e instanceof ErroDaVisita ? e.message : sem),
       chamar: async (rota: string, _e: string, corpo: Record<string, unknown>) => { idas.push([rota, JSON.parse(JSON.stringify(corpo))]); const r = responder(rota, corpo); if (r instanceof Error) throw r; return r; } } });
   const desenhar = () => c.render('default', { empresa: 'buffet-x', whatsapp: 'https://wa.me/5500000000000' });
-  return { idas, Escolha, desenhar, abrir: async () => { desenhar(); c.efeitos(); await tique(); await tique(); return desenhar(); } };
+  return { idas, Escolha, desenhar, efeitos: () => c.efeitos(), abrir: async () => { desenhar(); c.efeitos(); await tique(); await tique(); return desenhar(); } };
 }
 const clicar = async (arvore: unknown, rotulo: string) => { (achar(arvore, 'button', rotulo).props.onClick as () => void)(); await tique(); await tique(); };
 
@@ -68,6 +68,16 @@ test('escolher: dados que faltam não saem; repetir usa a mesma chave; convite s
   campo('nome', { value: ' Família Exemplo ' }); campo('tel', { value: '(00) 90000-0000' }); await enviar(); assert.match(texto(form()), /ele não vai se repetir/);
   cair = false; await enviar(); const [x, y] = [j.idas[1][1], j.idas[2][1]]; assert.equal(x.chave, y.chave); assert.equal(y.nome, 'Família Exemplo'); assert.ok(!('autorizaWhatsapp' in y), 'caixa desmarcada não vai'); assert.equal(y.codigo, convite);
   assert.deepEqual(destinos, ['/b/buffet-x/visita/pedido#NOVO']); delete (globalThis as Record<string, unknown>).window;
+});
+
+test('escolher: trocar de unidade tira os horários da outra da tela até os novos chegarem', async () => {
+  const unidades = [{ id: 'a', nome: 'Unidade A' }, { id: 'b', nome: 'Unidade B' }], de = (unidadeId: string) => ({ unidades, unidadeId, hoje: '2027-01-11', duracaoMin: 45, horarios: [H] });
+  let chegar = () => {}; const atrasada = new Promise((r) => { chegar = () => r(de('b')); });
+  const j = tela('PedirVisita', '', (rota, corpo) => (rota === 'horarios' ? corpo.unidadeId === 'b' ? atrasada : de('a') : { token: 'NOVO' })); await j.abrir();
+  const escolha = () => elementos(j.desenhar()).find((e) => e.type === j.Escolha); const antiga = escolha()!; (antiga.props.aoEscolher as (h: unknown) => void)(H);
+  (achar(j.desenhar(), 'button', 'Unidade B').props.onClick as () => void)();
+  assert.equal(escolha(), undefined); assert.match(texto(j.desenhar()), /Buscando os horários/); j.efeitos(); await tique();
+  chegar(); await tique(); await tique(); assert.ok(escolha(), 'os da unidade B chegaram'); assert.equal(escolha()!.props.escolhido, null); assert.ok(!j.idas.some(([rota]) => rota === 'pedir'));
 });
 
 test('escolher: sem horário aberto, a família fala com o buffet', async () => {

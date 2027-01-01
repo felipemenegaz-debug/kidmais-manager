@@ -30,9 +30,9 @@ const utc = (data: string, hora: string) => new Date(`${data}T${hora}:00-03:00`)
 /** Arquivo de calendário da visita confirmada. O link do pedido não vai junto: calendário costuma ser compartilhado. */
 export function calendario(p: Pedido, agora = new Date()): string {
   const titulo = `${p.tipo === 'VISITA' ? 'Visita' : 'Degustação'}: ${p.buffet || 'buffet'}`, onde = [p.unidade, p.endereco].filter(Boolean).join(', ');
-  // O mesmo identificador para a mesma visita: salvar de novo atualiza o evento em vez de repetir.
-  const uid = [p.tipo, p.data, p.inicio, p.buffet, p.unidade].filter(Boolean).join('-').normalize('NFD').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  const linhas = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//iA.Fest//Visita//PT', 'BEGIN:VEVENT', `UID:${uid}@iafest`,
+
+  const linhas = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//iA.Fest//Visita//PT', 'BEGIN:VEVENT', // O mesmo evento em todos os horários da visita: salvar de novo, ou depois de mudar o horário, atualiza em vez de repetir.
+    `UID:${p.evento}@iafest`, `SEQUENCE:${p.revisao}`,
     `DTSTAMP:${agora.toISOString().replace(/[-:]|\.\d{3}/g, '')}`, `DTSTART:${utc(p.data, p.inicio)}`, `DTEND:${utc(p.data, p.fim)}`, `SUMMARY:${doIcs(titulo)}`,
     ...(onde ? [`LOCATION:${doIcs(onde)}`] : []), ...(p.recadoDosHorarios ? [`DESCRIPTION:${doIcs(p.recadoDosHorarios)}`] : []), 'END:VEVENT', 'END:VCALENDAR'];
   // O formato pede linhas de até 75 bytes; a continuação começa com espaço. 37 letras cabem mesmo se todas tiverem acento.

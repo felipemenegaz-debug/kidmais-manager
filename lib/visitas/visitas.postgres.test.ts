@@ -174,7 +174,8 @@ test("segundo pedido do mesmo telefone: segura a vaga como qualquer outro, a res
   const r1 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone }))), r2 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone, data: mais(5) })));
   assert.deepEqual(Object.keys(r1), Object.keys(r2)); assert.equal(r2.repetido, false);
   const [p1, p2] = [await publico(tx => v.consultarPedido(tx, e, r1.token)), await publico(tx => v.consultarPedido(tx, e, r2.token))];
-  assert.deepEqual({ ...p1, data: "" }, { ...p2, data: "" }, "a página da família não muda");
+  // O dia e o identificador do calendário são de cada pedido; o resto é igual.
+  assert.notEqual(p1.evento, p2.evento); assert.deepEqual({ ...p1, data: "", evento: "" }, { ...p2, data: "", evento: "" }, "a página da família não muda");
   assert.equal(await livre(e, mais(5), "10:00"), false, "a grade não conta que o telefone já tinha visita");
   assert.equal((await naFila(e, r2.visitaId)).jaTemVisita, true); assert.equal((await naFila(e, r1.visitaId)).jaTemVisita, true);
   assert.equal((await a.query("SELECT count(DISTINCT contato_id)::int AS n FROM visitas WHERE empresa_id=$1", [e])).rows[0].n, 1, "mesmo cartão");
@@ -496,11 +497,12 @@ test("rotas da família: chave, código do endereço, armadilha, aviso só do qu
     // Corpo sem Content-Length: para de receber ao passar do limite, sem ler o resto.
     let lidos = 0; const longo = new ReadableStream({ pull(c) { lidos++; c.enqueue(new Uint8Array(1_000)); if (lidos === 500) c.close(); } });
     const grande = await ler(h.responderPedir(new Request(`http://x/api/publico/visitas/x?empresa=${codigo}`, { method: "POST", body: longo, duplex: "half" } as never) as never, avisar)); assert.equal(grande.status, 413); assert.ok(lidos < 10, `leu ${lidos} partes`);
+    assert.equal((await ler(h.responderHorarios(new Request(`http://x/api/publico/visitas/x?empresa=${codigo}`, { method: "POST", body: `\uFEFF${JSON.stringify({ tipo: "VISITA" })}` }) as never))).status, 200, "BOM no começo do corpo");
     assert.equal((await ler(h.responderPedir(pedir(familia({ telefone: "123" })), avisar))).erro, "Informe o WhatsApp com DDD."); assert.deepEqual(avisos, []);
     const corpo = { ...familia(), website: "" }, novo = await ler(h.responderPedir(pedir(corpo), avisar)); assert.deepEqual(Object.keys(novo.data), ["token"]);
     assert.equal((await ler(h.responderPedir(pedir(corpo), avisar))).data.token, novo.data.token); assert.deepEqual(avisos, [`${e}:PEDIDO`], "repetir não avisa de novo");
-    const token = novo.data.token, visto = await ler(h.responderPedido(pedir({ token }))); assert.equal(visto.data.pedido.situacao, "AGUARDANDO"); assert.ok((await ler(h.responderPedido(pedir({ token, horarios: true })))).data.horarios.horarios.length > 0);
-    const troca = await ler(h.responderComando(pedir({ token, acao: "trocar", revisao: 1, data: mais(5), inicio: "09:00" }), avisar)); assert.equal(troca.data.pedido.data, mais(5));
+    const token = novo.data.token, visto = await ler(h.responderPedido(pedir({ token }))); assert.equal(visto.data.pedido.situacao, "AGUARDANDO"); assert.match(visto.data.pedido.evento, /^visita-[0-9a-f]{32}$/); assert.ok((await ler(h.responderPedido(pedir({ token, horarios: true })))).data.horarios.horarios.length > 0);
+    const troca = await ler(h.responderComando(pedir({ token, acao: "trocar", revisao: 1, data: mais(5), inicio: "09:00" }), avisar)); assert.equal(troca.data.pedido.data, mais(5)); assert.equal(troca.data.pedido.evento, visto.data.pedido.evento, "mudar o horário não muda o evento");
     const fim = await ler(h.responderComando(pedir({ token, acao: "cancelar", revisao: 2 }), avisar)); assert.equal(fim.data.pedido.situacao, "CANCELADA"); assert.deepEqual(avisos, [`${e}:PEDIDO`, `${e}:TROCA`]);
     assert.equal((await ler(h.responderPedido(pedir({ token: "x".repeat(43) })))).codigo, "VISITA_LINK_INVALIDO");
     // Aviso: gestão e quem pode responder; quem só vê e quem saiu não recebem; nada da família no texto.
