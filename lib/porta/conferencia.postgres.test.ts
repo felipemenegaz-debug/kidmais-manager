@@ -15,7 +15,7 @@ const usuario = usuarioCom(criar);
  */
 type Conta = { pagantes: number; acima: number; contratados: number | null; adultos: number; criancas: number; semConvite: number };
 type Decisao = { id: string; decisao: string; pagantes: number; quantidade: number | null; valorCentavos: number | null; recebidoCentavos: number; mudou: boolean; cancelada: { motivo: string } | null };
-type Tela = { instalada: boolean; cancelada: boolean; podeConferir: boolean; aberta: boolean; contagem: Conta; marcacoes: number; valorContratoCentavos: number | null; vencimentoSugerido: string;
+type Tela = { instalada: boolean; cancelada: boolean; podeConferir: boolean; aberta: boolean; contagem: Conta; chegadas: number; marcacoes: number; assinatura: string; valorContratoCentavos: number | null; vencimentoSugerido: string;
   repetidas: Array<{ chave: string; confirmados: number; marcacoes: Array<{ id: string }> }>; conferencia: Decisao | null; anteriores: Decisao[] };
 type Recebivel = { id: string; origem: string; festaId: string | null; status: string; valorCentavos: number; saldoCentavos: number; cliente: string };
 
@@ -64,7 +64,7 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
     };
     const ver = (f: string, u = gestao) => svc.consultarConferencia(f, ctx(u));
     const mandar = (f: string, raw: unknown, u = gestao) => svc.comandarConferencia(f, raw, ctx(u));
-    const base = (x: Tela) => ({ id: randomUUID(), visto: { pagantes: x.contagem.pagantes, contratados: x.contagem.contratados, marcacoes: x.marcacoes }, repetidasCertas: [] as string[] });
+    const base = (x: Tela) => ({ id: randomUUID(), visto: { pagantes: x.contagem.pagantes, contratados: x.contagem.contratados, marcacoes: x.marcacoes, assinatura: x.assinatura }, repetidasCertas: [] as string[] });
     const cobranca = (x: Tela, extra: Record<string, unknown> = {}) => ({ acao: "cobrar", ...base(x), quantidade: x.contagem.acima, valorCentavos: 13000, vencimento: x.vencimentoSugerido, motivo: null, ...extra });
     const fechar = (x: Tela, extra: Record<string, unknown> = {}) => ({ acao: "fechar_sem_cobrar", ...base(x), motivo: null, ...extra });
     const avulsas = async (f: string) => (await banco.withTransaction((tx) => fin.listarRecebiveis(tx, A, hoje))).filter((r) => r.origem === "ENTRADA_MANUAL" && r.festaId === f);
@@ -76,7 +76,10 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
       assert.deepEqual([x.instalada, x.podeConferir, x.contagem.pagantes, x.contagem.acima, x.conferencia], [false, false, 8, 3, null], "sem a 190 a conta aparece");
       await recusa(mandar(f.festa, cobranca(x)), 503, /ainda não está disponível/, "cobrar sem a 190");
       await recusa(mandar(f.festa, { acao: "cancelar", conferenciaId: randomUUID(), motivo: "teste" }), 503, /ainda não está disponível/, "cancelar sem a 190");
+      await recusa(mandar(f.festa, cobranca(x), outra), 404, /não encontrada/, "outra empresa sem a 190");
       assert.deepEqual(await avulsas(f.festa), [], "nada foi criado e o financeiro lista como antes");
+      await db.query("INSERT INTO financeiro_entradas_manuais (empresa_id, festa_id, descricao, valor, vencimento, criado_por, chave_criacao) VALUES ($1::uuid, $2::uuid, 'Entrada antiga', 50, current_date, $3::uuid, 'antiga')", [A, f.festa, gestao.id]);
+      assert.equal((await avulsas(f.festa)).length, 1); assert.deepEqual((await banco.withTransaction((tx) => fin.financeiroDaFesta(tx, A, f.festa, hoje))).separadas, [], "sem a 190, a aba Financeiro não ganha a lista");
       return;
     }
 
@@ -87,6 +90,11 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
       await recusa(ver(f.festa, outra), 404, /não encontrada/, "outra empresa consulta");
       await recusa(mandar(f.festa, cobranca(x), outra), 404, /não encontrada/, "outra empresa cobra");
       assert.equal((await avulsas(f.festa)).length, 0);
+      const pedido = cobranca(x), { id: gravada } = await mandar(f.festa, pedido);
+      await recusa(mandar(f.festa, pedido, outra), 404, /não encontrada/, "outra empresa repete o pedido gravado");
+      await recusa(mandar(f.festa, { acao: "cancelar", conferenciaId: gravada, motivo: "teste" }, outra), 404, /não encontrada/, "outra empresa cancela");
+      const v1 = await comGente(6, 5, "FESTA_COMPLETA_V1"), y = await ver(v1.festa); assert.equal(y.valorContratoCentavos, 12000);
+      await recusa(mandar(v1.festa, cobranca(y, { valorCentavos: 15000 })), 400, /motivo/, "V1 com outro valor sem motivo"); await mandar(v1.festa, cobranca(y, { valorCentavos: 12000 }));
     });
 
     await t.test("cobrar: cria uma entrada separada, em paralelo e repetida só uma vez, e o contrato não muda", async () => {
@@ -137,7 +145,17 @@ test("Conferência (190) no banco real: contar, cobrar, não cobrar, cancelar, r
       const y = await ver(andando.festa); assert.equal(y.aberta, false);
       await recusa(mandar(andando.festa, cobranca(y)), 409, /depois do fim da festa/, "festa em andamento");
       const vazia = await comGente(0), z = await ver(vazia.festa); assert.equal(z.marcacoes, 0);
-      await recusa(mandar(vazia.festa, { ...fechar(z), visto: { pagantes: 0, contratados: 5, marcacoes: 1 } }), 409, /Nenhuma chegada/, "sem chegada");
+      await recusa(mandar(vazia.festa, { ...fechar(z), visto: { pagantes: 0, contratados: 5, marcacoes: 1, assinatura: z.assinatura } }), 409, /Nenhuma chegada/, "sem chegada");
+      const unica = randomUUID(); await marcar(vazia.festa, { id: unica });
+      await porta.comandarPorta(vazia.festa, { acao: "desfazer", id: randomUUID(), aparelho: T1, haSegundos: 0, chegadaId: unica, motivo: "CONTEI_ERRADO" }, ctx(gestao));
+      const d = await ver(vazia.festa); assert.deepEqual([d.chegadas, d.marcacoes], [0, 2]);
+      await recusa(mandar(vazia.festa, fechar(d)), 409, /Nenhuma chegada/, "a única chegada foi desfeita");
+      assert.equal(await porta.consultarResumoDaPorta(vazia.festa, ctx(gestao)), null, "tudo desfeito: vale o informado à mão");
+      // Mesmo total com outra divisão: a babá deixa de pagar e a criança passa a pagar.
+      const r = await comGente(0); await marcar(r.festa, { babas: 1, criancas: 1, criancasGratis: 1 }); const antesDaRegra = await ver(r.festa);
+      await porta.comandarPorta(r.festa, { acao: "confirmar_regra", regra: { ...regra, babaPaga: false, limiteTipo: "FIXO", limiteFixo: 0 }, revisao: 1 }, ctx(gestao));
+      const depoisDaRegra = await ver(r.festa); assert.equal(depoisDaRegra.contagem.pagantes, antesDaRegra.contagem.pagantes);
+      await recusa(mandar(r.festa, fechar(antesDaRegra)), 409, /A contagem mudou/, "a regra mudou e o total não"); await mandar(r.festa, fechar(depoisDaRegra));
       assert.equal((await avulsas(f.festa)).length + (await avulsas(andando.festa)).length, 0, "recusa não deixa cobrança");
     });
 

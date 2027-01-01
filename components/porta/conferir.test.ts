@@ -16,7 +16,7 @@ type Decisao = NonNullable<Conferencia['conferencia']>;
 function dados(parte: Partial<Conferencia> = {}, pagantes = 33, contratados: number | null = 30): Conferencia {
   const contagem = detalhar([{ tipo: 'SEM_CONVITE', adultos: pagantes, criancas: 0, criancasGratis: 0, babas: 0, aniversariantes: 0 }], REGRA_SUGERIDA, contratados);
   return { festaId: uuid(1), instalada: true, cancelada: false, festa: { nome: 'Lia', data: '2027-01-16', inicio: '15:00', fim: '19:00' }, podeConferir: true, desde: '2027-01-16T22:00:00Z', aberta: true,
-    regra: { situacao: 'CONFIRMADA', regra: REGRA_SUGERIDA, revisao: 1 }, contagem, marcacoes: 1, repetidas: [], valorContratoCentavos: 13000, vencimentoSugerido: '2027-01-24', conferencia: null, anteriores: [], ...parte } as Conferencia;
+    regra: { situacao: 'CONFIRMADA', regra: REGRA_SUGERIDA, revisao: 1 }, hoje: '2027-01-16', contagem, chegadas: 1, marcacoes: 1, assinatura: 'a'.repeat(64), repetidas: [], valorContratoCentavos: 13000, vencimentoSugerido: '2027-01-24', conferencia: null, anteriores: [], ...parte } as Conferencia;
 }
 const decisao = (parte: Partial<Decisao> = {}): Decisao => ({ id: uuid(5), decisao: 'COBRAR', contagem: { ...dados().contagem, regra: REGRA_SUGERIDA }, pagantes: 33, contratados: 30, quantidade: 3, valorCentavos: 13000, vencimento: '2027-01-24', motivo: null, por: 'Ana', em: '2027-01-16T22:30:00Z',
   cancelada: null, recebidoCentavos: 0, mudou: false, ...parte }) as Decisao;
@@ -49,13 +49,14 @@ test('cobrar: mostra a conta, sugere a cláusula 3 e manda exatamente o que esta
   t.depois(dados({ conferencia: decisao() })); await t.clicar('Criar cobrança de R$ 390,00');
   const { corpo, url } = t.pedidos[0]; assert.equal(url, `/api/admin/festas/${uuid(1)}/porta/conferencia`);
   assert.ok(comandoConferenciaSchema.safeParse(corpo).success);
-  assert.deepEqual({ ...corpo, id: null }, { acao: 'cobrar', id: null, visto: { pagantes: 33, contratados: 30, marcacoes: 1 }, repetidasCertas: [], quantidade: 3, valorCentavos: 13000, vencimento: '2027-01-24', motivo: null });
+  assert.deepEqual({ ...corpo, id: null }, { acao: 'cobrar', id: null, visto: { pagantes: 33, contratados: 30, marcacoes: 1, assinatura: 'a'.repeat(64) }, repetidasCertas: [], quantidade: 3, valorCentavos: 13000, vencimento: '2027-01-24', motivo: null });
   assert.match(t.tudo(), /Contagem fechada/); assert.match(t.tudo(), /Nada foi enviado para a família/); assert.match(t.tudo(), /3 pessoas x R\$ 130,00.*R\$ 390,00A receber/);
 });
 
 test('menos gente ou outro valor pede motivo; sem valor no contrato, a pessoa digita e não precisa explicar', async () => {
   const t = await abrir(dados()); await t.clicar('Diminuir'); assert.equal(botao(t, 'Criar cobrança de R$ 260,00')?.props.disabled, true); assert.match(t.tudo(), /Escreva o motivo da diferença/);
   t.escrever(/Motivo da diferença/, 'combinado com a família'); await t.clicar('Criar cobrança de R$ 260,00'); assert.deepEqual([t.pedidos[0].corpo.quantidade, t.pedidos[0].corpo.motivo], [2, 'combinado com a família']);
+  const v = await abrir(dados()); v.escrever(/Vencimento/, '2027-01-15'); assert.equal(botao(v, 'Criar cobrança de R$ 390,00')?.props.disabled, true); assert.match(v.tudo(), /não pode ser no passado/);
   const s = await abrir(dados({ valorContratoCentavos: null })); assert.match(s.tudo(), /O contrato não traz esse valor/); assert.match(s.tudo(), /Informe o valor por pessoa/);
   s.escrever(/Valor por pessoa/, '95,5'); await s.clicar('Criar cobrança de R$ 286,50'); assert.deepEqual([s.pedidos[0].corpo.valorCentavos, s.pedidos[0].corpo.motivo], [9550, null]);
 });
@@ -88,7 +89,7 @@ test('não cobrar pede motivo; ninguém a mais fecha com um toque; contrato sem 
 });
 
 test('antes do fim, sem a 190, cancelada ou sem chegada: a conta aparece e nada pode ser fechado', async () => {
-  for (const [parte, re] of [[{ aberta: false }, /ainda não acabou/], [{ instalada: false, podeConferir: false }, /ainda não está disponível/], [{ cancelada: true }, /contrato desta festa foi cancelado/], [{ marcacoes: 0 }, /Nenhuma chegada foi marcada/]] as const) {
+  for (const [parte, re] of [[{ aberta: false }, /ainda não acabou/], [{ instalada: false, podeConferir: false }, /ainda não está disponível/], [{ cancelada: true }, /contrato desta festa foi cancelado/], [{ chegadas: 0, marcacoes: 2 }, /Nenhuma chegada foi marcada/], [{ podeConferir: false }, /não está disponível com o acesso atual/]] as const) {
     const t = await abrir(dados(parte)); assert.match(t.tudo(), re); assert.doesNotMatch(t.tudo(), /Criar cobrança|Não cobrar|Fechar a contagem/);
   }
 });
@@ -120,6 +121,12 @@ test('confere só depois do fim da festa, também na que passa da meia-noite', (
   assert.equal(podeConferirDesde(null), null);
 });
 
-test('valor por pessoa do contrato: só o modelo que traz a cláusula, da V2 em diante', () => {
-  assert.deepEqual(['FESTA_COMPLETA_V2', 'FESTA_COMPLETA_V7', 'KIDMAIS_POCKET_V6', 'FESTA_COMPACTA_V7', 'FESTA_COMPLETA_V1', 'FESTA_COMPLETA', 'EMPRESA_ABC_V3', ''].map(valorPorPessoaDoContrato), [13000, 13000, 19000, null, null, null, null, null]);
+test('valor por pessoa do contrato: só o modelo que traz a cláusula', () => {
+  assert.deepEqual(['FESTA_COMPLETA_V2', 'FESTA_COMPLETA_V7', 'KIDMAIS_POCKET_V6', 'FESTA_COMPACTA_V7', 'FESTA_COMPLETA_V1', 'FESTA_COMPLETA', 'EMPRESA_ABC_V3', ''].map(valorPorPessoaDoContrato), [13000, 13000, 19000, null, 12000, null, null, null]);
+});
+
+test('pedido: motivo contado como o banco conta, e até 2.500 famílias conferidas', () => {
+  const base = { id: uuid(1), visto: { pagantes: 1, contratados: null, marcacoes: 1, assinatura: 'a'.repeat(64) } }, ok = (x: object) => comandoConferenciaSchema.safeParse({ acao: 'fechar_sem_cobrar', ...base, repetidasCertas: [], ...x }).success;
+  assert.deepEqual([ok({ motivo: '👍a' }), ok({ motivo: '👍ab' }), ok({ motivo: '👍'.repeat(200) }), ok({ motivo: 'a'.repeat(201) })], [false, true, true, false]);
+  assert.ok(ok({ motivo: null, repetidasCertas: Array.from({ length: 501 }, (_, n) => `f:${uuid(n)}`) }));
 });

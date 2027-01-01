@@ -25,12 +25,15 @@ async function valorDoContrato(tx: DbExecutor, festaId: string) {
   return d ? valorPorPessoaDoContrato(d.codigo) : null;
 }
 
+const ordenado = (o: object) => Object.entries(o).sort(([a], [b]) => a < b ? -1 : 1), resumoDe = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
+
 async function ler(tx: DbExecutor, empresaId: string, festaId: string, f: LinhaFesta) {
   const regra = await regraDaFesta(tx, empresaId, festaId), chegadas = await lerChegadas(tx, festaId), { validas } = chegadas;
   const contratados = contratadosDoSnapshot(f.snapshot);
   const { itens } = await lerLista(tx, await conviteDaFesta(tx, empresaId, festaId), contratados, new Set(validas.flatMap(m => chaveDa(m) ?? [])));
   const dobradas = new Set(repetidas(itens, validas.map(m => ({ chave: chaveDa(m), aparelho: m.aparelho, adultos: m.adultos, criancas: m.criancas }))));
-  return { regra, marcacoes: chegadas.linhas, contagem: detalhar(paraContar(validas), regra.regra, contratados),
+  const contagem = detalhar(paraContar(validas), regra.regra, contratados);
+  return { regra, chegadas: validas.length, marcacoes: chegadas.linhas, contagem, assinatura: resumoDe([ordenado(contagem), ordenado(regra.regra)]),
     repetidas: itens.filter(i => dobradas.has(i.chave)).map(i => ({ chave: i.chave, nome: i.nome, confirmados: i.situacao === 'CONFIRMADA' ? i.adultos + i.criancas : 0,
       marcacoes: validas.filter(m => chaveDa(m) === i.chave).map(m => ({ id: m.id, adultos: m.adultos, criancas: m.criancas, marcadoEm: m.marcado_em })) })) };
 }
@@ -44,7 +47,7 @@ export async function consultarConferencia(festaId: string, ctx: Contexto) {
   return abrirLeitura(ctx, async (tx, t, pode, caps) => {
     exigirPorta(caps.includes('FESTA_CORRIGIR'), 'SEM_PERMISSAO', SO_GESTAO, 403);
     const empresaId = t.empresaComprovada, f = await festaNaPorta(tx, empresaId, festaId, true), instalada = await temConferencias(tx);
-    const { regra, marcacoes, contagem, repetidas: aConferir } = await ler(tx, empresaId, festaId, f);
+    const { regra, chegadas, marcacoes, contagem, assinatura, repetidas: aConferir } = await ler(tx, empresaId, festaId, f);
     const evento = (f.snapshot as { evento?: { data?: string; horarioInicio?: string; horarioFim?: string } }).evento;
     const desde = podeConferirDesde(janelaDaPorta(f.snapshot)), todas = await lerConferencias(tx, festaId), valendo = todas.find(c => !c.cancelada_em);
     const mostrar = (c: LinhaConferencia) => ({ id: c.id, decisao: c.decisao, contagem: c.contagem, pagantes: c.pagantes, contratados: c.contratados, quantidade: c.quantidade, valorCentavos: c.valor_unitario_centavos,
@@ -53,7 +56,7 @@ export async function consultarConferencia(festaId: string, ctx: Contexto) {
       festaId, instalada, cancelada: f.invalidada || f.cancelada,
       festa: { nome: f.aniversariante?.trim().split(/\s+/)[0] ?? '', data: evento?.data?.slice(0, 10) ?? null, inicio: evento?.horarioInicio?.slice(0, 5) ?? null, fim: evento?.horarioFim?.slice(0, 5) ?? null },
       podeConferir: instalada && pode('FESTA_CORRIGIR'), desde, aberta: !!desde && f.agora >= desde,
-      regra, contagem, marcacoes, repetidas: aConferir, valorContratoCentavos: await valorDoContrato(tx, festaId), vencimentoSugerido: somarDias(hojeBrasilia(f.agora), DIAS_PARA_VENCER),
+      hoje: hojeBrasilia(f.agora), regra, contagem, chegadas, marcacoes, assinatura, repetidas: aConferir, valorContratoCentavos: await valorDoContrato(tx, festaId), vencimentoSugerido: somarDias(hojeBrasilia(f.agora), DIAS_PARA_VENCER),
       conferencia: valendo ? { ...mostrar(valendo), recebidoCentavos: valendo.entrada_id ? Math.round(await recebidoDa(tx, valendo.entrada_id)) : 0,
         // Regra 20: o que chega depois avisa e não muda a cobrança.
         mudou: valendo.marcacoes !== marcacoes || valendo.pagantes !== contagem.pagantes } : null,
@@ -62,11 +65,13 @@ export async function consultarConferencia(festaId: string, ctx: Contexto) {
   });
 }
 
-const hashDo = (i: ComandoConferencia) => createHash('sha256').update(JSON.stringify(Object.entries(i).sort(([a], [b]) => a < b ? -1 : 1))).digest('hex');
+const hashDo = (i: ComandoConferencia) => resumoDe(ordenado(i));
 const MSG_JA_CONFERIDA = 'Esta festa já foi conferida. Veja a decisão antes de mudar.';
 
 async function fechar(festaId: string, i: Exclude<ComandoConferencia, { acao: 'cancelar' }>, ctx: Contexto) {
   return abrirEscrita(ctx, 'FESTA_CORRIGIR', async (tx, s, t) => {
+    // A festa primeiro: quem é de outra empresa recebe 404, com ou sem a 190 e com qualquer id.
+    await festaNaPorta(tx, t.empresaComprovada, festaId, true);
     exigirPorta(await temConferencias(tx), 'INDISPONIVEL', MSG_PORTA_INDISPONIVEL, 503);
     // provarTenant já travou a empresa: nenhuma marcação, conferência ou recebimento desta empresa entra até o fim.
     const empresaId = t.empresaComprovada, hash = hashDo(i);
@@ -76,9 +81,9 @@ async function fechar(festaId: string, i: Exclude<ComandoConferencia, { acao: 'c
     const f = await festaNaPorta(tx, empresaId, festaId), desde = podeConferirDesde(janelaDaPorta(f.snapshot));
     exigirPorta(desde && f.agora >= desde, 'CEDO_PARA_CONFERIR', 'Confira a contagem depois do fim da festa.');
     exigirPorta(!(await lerConferencias(tx, festaId)).some(c => !c.cancelada_em), 'JA_CONFERIDA', MSG_JA_CONFERIDA);
-    const { regra, marcacoes, contagem: c, repetidas: aConferir } = await ler(tx, empresaId, festaId, f);
-    exigirPorta(marcacoes, 'SEM_CHEGADAS', 'Nenhuma chegada foi marcada nesta festa.');
-    exigirPorta(i.visto.pagantes === c.pagantes && i.visto.contratados === c.contratados && i.visto.marcacoes === marcacoes, 'CONTAGEM_MUDOU', MSG_CONTAGEM_MUDOU);
+    const { regra, chegadas, marcacoes, contagem: c, assinatura, repetidas: aConferir } = await ler(tx, empresaId, festaId, f);
+    exigirPorta(chegadas, 'SEM_CHEGADAS', 'Nenhuma chegada foi marcada nesta festa.');
+    exigirPorta(i.visto.pagantes === c.pagantes && i.visto.contratados === c.contratados && i.visto.marcacoes === marcacoes && i.visto.assinatura === assinatura, 'CONTAGEM_MUDOU', MSG_CONTAGEM_MUDOU);
     exigirPorta(aConferir.every(r => i.repetidasCertas.includes(r.chave)), 'REPETIDA_ABERTA', 'Confira as famílias marcadas em dois aparelhos antes de fechar.');
 
     const doContrato = await valorDoContrato(tx, festaId);
@@ -113,8 +118,8 @@ async function fechar(festaId: string, i: Exclude<ComandoConferencia, { acao: 'c
 /** Cancela a decisão e, se houver, a cobrança dela, desde que nada tenha sido recebido. A festa volta a ficar por conferir. Vale também com o contrato cancelado. */
 async function cancelar(festaId: string, i: Extract<ComandoConferencia, { acao: 'cancelar' }>, ctx: Contexto) {
   return abrirEscrita(ctx, 'FESTA_CORRIGIR', async (tx, s, t) => {
-    exigirPorta(await temConferencias(tx), 'INDISPONIVEL', MSG_PORTA_INDISPONIVEL, 503);
     await festaNaPorta(tx, t.empresaComprovada, festaId, true);
+    exigirPorta(await temConferencias(tx), 'INDISPONIVEL', MSG_PORTA_INDISPONIVEL, 503);
     const c = (await tx.query<{ entrada_id: string | null; cancelada: boolean; decisao: string }>(`SELECT entrada_id, decisao, cancelada_em IS NOT NULL AS cancelada FROM festa_conferencias
       WHERE id=$1::uuid AND festa_id=$2::uuid AND empresa_id=$3::uuid FOR UPDATE`, [i.conferenciaId, festaId, t.empresaComprovada])).rows[0];
     exigirPorta(c, 'CONFERENCIA_NAO_ENCONTRADA', 'Conferência não encontrada nesta festa.', 404);

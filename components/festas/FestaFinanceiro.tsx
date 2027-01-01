@@ -130,7 +130,7 @@ export default function FestaFinanceiro({ festaId, amostra }: { festaId: string;
       <h3>Cobranças separadas</h3>
       <p>Não fazem parte do valor contratado.</p>
       {dados.separadas.map((item) => <p key={item.id}>{item.cliente} · {dataApresentacao(item.vencimento)} · {reaisDe(item.valorCentavos)} · {item.status}</p>)}
-      <p><Link href="/admin/financeiro/contas-receber">Registrar em Contas a receber</Link></p>
+      {dados.separadas.some((item) => !['Pago', 'Cancelado', 'Reembolsado'].includes(item.status)) && <p><Link href="/admin/financeiro/contas-receber">Registrar em Contas a receber</Link></p>}
     </>}
     {dados.despesasIncluidas !== false && <>
       <h3>Despesas da festa</h3>

@@ -216,9 +216,10 @@ export async function consultarPorta(festaId: string, ctx: Contexto) {
 export async function consultarResumoDaPorta(festaId: string, ctx: Contexto) {
   return abrirLeitura(ctx, async (tx, t, _pode, caps) => {
     const f = await festaNaPorta(tx, t.empresaComprovada, festaId, true), { linhas, validas } = await lerChegadas(tx, festaId);
-    if (!linhas) return null;
-    const { pagantes, contratados, acima } = contarValidas(validas, (await regraDaFesta(tx, t.empresaComprovada, festaId)).regra, f.snapshot);
     const c = (await lerConferencias(tx, festaId)).find(x => !x.cancelada_em);
+    // Tudo desfeito e nada conferido: não há contagem da porta, vale o informado à mão.
+    if (!validas.length && !c) return null;
+    const { pagantes, contratados, acima } = contarValidas(validas, (await regraDaFesta(tx, t.empresaComprovada, festaId)).regra, f.snapshot);
     return { pagantes, contratados, acima, podeConferir: caps.includes('FESTA_CORRIGIR'), conferencia: c ? { decisao: c.decisao, mudou: c.pagantes !== pagantes || c.marcacoes !== linhas } : null };
   });
 }

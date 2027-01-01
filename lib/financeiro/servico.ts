@@ -1246,7 +1246,8 @@ export async function financeiroDaFesta(tx: DbExecutor, empresaId: string, festa
   const daFesta = (await listarRecebiveis(tx, empresaId, hoje)).filter((item) => item.festaId === festaId);
   const recebiveis = daFesta.filter((item) => item.origem !== "ENTRADA_MANUAL");
   // Cobranças fora do contrato (F2b): em lista própria. Valor contratado, recebido e a receber continuam sendo só do contrato.
-  const separadas = daFesta.filter((item) => item.origem === "ENTRADA_MANUAL");
+  // Sem a 190 a tela fica como antes.
+  const separadas = (await esquemaP2(tx)).conferencias ? daFesta.filter((item) => item.origem === "ENTRADA_MANUAL") : [];
   const ativos = recebiveis.filter(tituloAtivo);
   const contratual = somaContratual(ativos);
   if (!despesasIncluidas) {

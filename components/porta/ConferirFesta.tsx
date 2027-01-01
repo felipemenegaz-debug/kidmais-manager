@@ -15,6 +15,8 @@ export type Conferencia = EmJson<DadosDaConferencia>;
 type Decisao = NonNullable<Conferencia['conferencia']>;
 
 const dataBr = (d: string | null) => d ? d.slice(0, 10).split('-').reverse().join('/') : 'sem data';
+/** Em pontos de código, como o servidor. */
+const motivoCurto = (t: string) => [...t.trim()].length < 3;
 const quando = (iso: string) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)).replace(',', ' às');
 
 export function resumoParaFamilia(d: Conferencia, c: Decisao) {
@@ -81,9 +83,9 @@ export default function ConferirFesta({ festaId }: { festaId: string }) {
 
   const c = d.contagem, feita = d.conferencia, abertas = d.repetidas.filter(r => !certas.includes(r.chave)), centavos = centavosDigitados(valor);
   const quantos = Math.min(qtd ?? c.acima, c.acima), mudou = quantos !== c.acima || (d.valorContratoCentavos !== null && centavos !== d.valorContratoCentavos);
-  const pode = d.podeConferir && d.aberta && !d.cancelada && d.marcacoes > 0, sobra = c.acima > 0 || c.contratados === null;
-  const visto = { pagantes: c.pagantes, contratados: c.contratados, marcacoes: d.marcacoes }, base = (id: string) => ({ id, visto, repetidasCertas: d.repetidas.filter(r => certas.includes(r.chave)).map(r => r.chave) });
-  const impede = !centavos ? 'Informe o valor por pessoa.' : !quantos ? 'Escolha quantas pessoas cobrar, ou use “Não cobrar”.' : !venc ? 'Informe o vencimento.' : mudou && motivo.trim().length < 3 ? 'Escreva o motivo da diferença.' : '';
+  const pode = d.podeConferir && d.aberta && !d.cancelada && d.chegadas > 0, sobra = c.acima > 0 || c.contratados === null;
+  const visto = { pagantes: c.pagantes, contratados: c.contratados, marcacoes: d.marcacoes, assinatura: d.assinatura }, base = (id: string) => ({ id, visto, repetidasCertas: d.repetidas.filter(r => certas.includes(r.chave)).map(r => r.chave) });
+  const impede = !centavos ? 'Informe o valor por pessoa.' : !quantos ? 'Escolha quantas pessoas cobrar, ou use “Não cobrar”.' : !venc ? 'Informe o vencimento.' : venc < d.hoje ? 'O vencimento não pode ser no passado.' : mudou && motivoCurto(motivo) ? 'Escreva o motivo da diferença.' : '';
   const cobrar = () => { if (centavos) void enviar(`${api}/conferencia`, id => ({ acao: 'cobrar', ...base(id), quantidade: quantos, valorCentavos: centavos, vencimento: venc, motivo: mudou ? motivo.trim() : null }), 'Cobrança criada em Contas a receber. Nada foi enviado para a família.'); };
   const fechar = (m: string | null) => void enviar(`${api}/conferencia`, id => ({ acao: 'fechar_sem_cobrar', ...base(id), motivo: m }), 'Contagem fechada sem cobrança.');
   const cancelar = (x: Decisao) => void enviar(`${api}/conferencia`, () => ({ acao: 'cancelar', conferenciaId: x.id, motivo: porque.trim() }), x.decisao === 'COBRAR' ? 'Cobrança cancelada. A festa voltou a ficar por conferir.' : 'A festa voltou a ficar por conferir.');
@@ -94,12 +96,12 @@ export default function ConferirFesta({ festaId }: { festaId: string }) {
     <Link href={`/admin/festas/${festaId}`}>Voltar à festa</Link>
     <h1 ref={titulo} tabIndex={-1}>{feita ? 'Contagem fechada' : 'Conferir a contagem'}</h1>
     <p className={ui.intro}>Festa{d.festa.nome ? ` de ${d.festa.nome}` : ''}, {dataBr(d.festa.data)}{d.festa.inicio && d.festa.fim ? `, ${d.festa.inicio} às ${d.festa.fim}` : ''}.<span className={ui.soTela}> Só a Gestão vê esta tela.</span></p>
-    {erro && <div role="alert" className={ui.aviso}><p>{erro}</p><button type="button" disabled={enviando} onClick={() => void recarregar()}>Ver a contagem atual</button></div>}
+    {erro && <div role="alert" className={`${ui.aviso} ${ui.soTela}`}><p>{erro}</p><button type="button" disabled={enviando} onClick={() => void recarregar()}>Ver a contagem atual</button></div>}
     <p role="status" className={`${ui.bom} ${ui.soTela}`}>{aviso}</p>
     {d.cancelada && <p className={ui.aviso}>O contrato desta festa foi cancelado.</p>}
 
     {feita && <div className={ui.duas}><div className={ui.pilha}>
-      {feita.mudou && <p className={ui.aviso}><b>A contagem mudou depois da conferência.</b> Agora são {contado(c.pagantes, 'pagante', 'pagantes')}; na conferência eram {feita.pagantes}. A decisão continua a mesma. Para mudar, cancele e confira de novo.</p>}
+      {feita.mudou && <p className={`${ui.aviso} ${ui.soTela}`}><b>A contagem mudou depois da conferência.</b> Agora são {contado(c.pagantes, 'pagante', 'pagantes')}; na conferência eram {feita.pagantes}. A decisão continua a mesma. Para mudar, cancele e confira de novo.</p>}
       <section className={ui.card}><h2>{feita.decisao === 'COBRAR' ? 'Convidados a mais' : 'Decisão'}</h2>
         {feita.decisao === 'COBRAR' ? <ul className={ui.contas}><li><span>{contado(feita.quantidade ?? 0, 'pessoa', 'pessoas')} x {reaisDe(feita.valorCentavos ?? 0)}<small>Vence em {dataBr(feita.vencimento)}</small></span>
           <span><b>{reaisDe((feita.quantidade ?? 0) * (feita.valorCentavos ?? 0))}</b><small>{feita.recebidoCentavos ? `Recebido ${reaisDe(feita.recebidoCentavos)}` : 'A receber'}</small></span></li></ul>
@@ -111,14 +113,15 @@ export default function ConferirFesta({ festaId }: { festaId: string }) {
           <button type="button" onClick={() => window.print()}>Imprimir</button>
           {d.podeConferir && !feita.recebidoCentavos && <button type="button" className={ui.leve} aria-expanded={pergunta === 'cancelar'} onClick={() => { setPergunta(pergunta === 'cancelar' ? null : 'cancelar'); setPorque(''); }}>{feita.decisao === 'COBRAR' ? 'Cancelar cobrança' : 'Conferir de novo'}</button>}
         </div>
-        {pergunta === 'cancelar' && <form onSubmit={e => { e.preventDefault(); if (porque.trim().length >= 3) cancelar(feita); }}><label>{feita.decisao === 'COBRAR' ? 'Por que cancelar?' : 'Por que conferir de novo?'}<input autoFocus maxLength={200} value={porque} onChange={e => setPorque(e.target.value)} placeholder="Fica no histórico da festa" /></label>
-          <div className={ui.acoes}><button type="submit" disabled={enviando || porque.trim().length < 3}>{feita.decisao === 'COBRAR' ? 'Confirmar cancelamento' : 'Reabrir a conferência'}</button><button type="button" className={ui.leve} onClick={() => setPergunta(null)}>Voltar</button></div></form>}
+        {pergunta === 'cancelar' && <form onSubmit={e => { e.preventDefault(); if (!motivoCurto(porque)) cancelar(feita); }}><label>{feita.decisao === 'COBRAR' ? 'Por que cancelar?' : 'Por que conferir de novo?'}<input autoFocus maxLength={200} value={porque} onChange={e => setPorque(e.target.value)} placeholder="Fica no histórico da festa" /></label>
+          <div className={ui.acoes}><button type="submit" disabled={enviando || motivoCurto(porque)}>{feita.decisao === 'COBRAR' ? 'Confirmar cancelamento' : 'Reabrir a conferência'}</button><button type="button" className={ui.leve} onClick={() => setPergunta(null)}>Voltar</button></div></form>}
       </section>
       <section className={ui.card}><h2>Quem chegou, na conferência</h2><Contagem c={feita.contagem as Detalhe} regra={(feita.contagem as { regra: Regra }).regra} /></section>
     </div><OQueNaoMuda /></div>}
 
     {!feita && <div className={ui.duas}><div className={ui.pilha}>
       {!d.instalada && <p className={ui.aviso}>Você já pode ver a conta. Fechar e cobrar ainda não está disponível.</p>}
+      {d.instalada && !d.podeConferir && !d.cancelada && <p className={ui.aviso}>Fechar e cobrar não está disponível com o acesso atual do buffet.</p>}
       {!d.cancelada && !d.aberta && <p className={ui.aviso}>{d.desde ? 'A festa ainda não acabou. Confira depois do fim, com todas as chegadas marcadas.' : 'A festa está sem data no contrato.'}</p>}
       {d.repetidas.length > 0 && <section className={ui.card}><h2>Confira antes de fechar</h2>{d.repetidas.map(r => { const n = r.marcacoes.reduce((s, m) => s + m.adultos + m.criancas, 0), certa = certas.includes(r.chave); return <div key={r.chave} className={ui.dobrada}>
         <p><b>{r.nome}</b>: {contado(n, 'chegou', 'chegaram')} e {r.confirmados ? `${contado(r.confirmados, 'tinha', 'tinham')} confirmado` : 'ninguém tinha confirmado'}. A chegada foi marcada em dois aparelhos.</p>
@@ -126,21 +129,21 @@ export default function ConferirFesta({ festaId }: { festaId: string }) {
           : <><ul className={ui.marcas}>{r.marcacoes.map(m => <li key={m.id}><span>{contado(m.adultos + m.criancas, 'pessoa', 'pessoas')}<small>Marcada em {quando(m.marcadoEm)}</small></span>{d.podeConferir && !d.cancelada && <button type="button" disabled={enviando} aria-label={`Tirar a marcação de ${contado(m.adultos + m.criancas, 'pessoa', 'pessoas')} de ${r.nome}`} onClick={() => tirar(m.id)}>Foi repetida, tirar esta</button>}</li>)}</ul>
             <button type="button" className={ui.leve} onClick={() => setCertas([...certas, r.chave])}>Está certo, veio mais gente</button></>}
       </div>; })}</section>}
-      <section className={ui.card}><h2>Quem chegou</h2>{d.marcacoes ? <Contagem c={c} regra={d.regra.regra} /> : <p>Nenhuma chegada foi marcada na porta desta festa.</p>}
+      <section className={ui.card}><h2>Quem chegou</h2>{d.chegadas ? <Contagem c={c} regra={d.regra.regra} /> : <p>Nenhuma chegada foi marcada na porta desta festa.</p>}
         {c.semConvite > 0 && <p className={ui.ajuda}>{contado(c.semConvite, 'pessoa chegou', 'pessoas chegaram')} sem convite. {c.semConvite === 1 ? 'Já está' : 'Já estão'} na conta.</p>}</section>
       {pode && (sobra ? <section className={ui.card}><h2>{c.contratados === null ? 'Fechar a contagem' : 'Convidados a mais'}</h2>
         {c.contratados === null ? <p className={ui.ajuda}>O contrato não informa quantos convidados foram contratados. Não dá para calcular quem passou.</p> : <><p className={ui.ajuda}>Nada é cobrado até você criar a cobrança.</p>
           <div className={ui.campos}>
             <div><p className={ui.ajuda} id="pessoas-a-cobrar">Pessoas a cobrar</p><div className={ui.passo} role="group" aria-labelledby="pessoas-a-cobrar"><button type="button" aria-label="Diminuir" disabled={quantos <= 0} onClick={() => setQtd(quantos - 1)}>−</button><output aria-live="polite">{quantos}</output><button type="button" aria-label="Aumentar" disabled={quantos >= c.acima} onClick={() => setQtd(quantos + 1)}>+</button></div></div>
             <label>Valor por pessoa (R$)<input inputMode="decimal" value={valor} aria-invalid={valor !== '' && !centavos} onChange={e => setValor(e.target.value)} /><small>{d.valorContratoCentavos === null ? 'O contrato não traz esse valor. Digite o combinado.' : `Cláusula 3 do contrato: ${reaisDe(d.valorContratoCentavos)}`}</small></label>
-            <label>Vencimento<input type="date" value={venc} onChange={e => setVenc(e.target.value)} /></label>
+            <label>Vencimento<input type="date" min={d.hoje} value={venc} onChange={e => setVenc(e.target.value)} /></label>
             {mudou && <label>Motivo da diferença (só a equipe vê)<input maxLength={200} value={motivo} placeholder="Exemplo: combinado com a família" onChange={e => setMotivo(e.target.value)} /></label>}
           </div></>}
         {abertas.length > 0 ? <p className={ui.aviso}>Confira {abertas.length === 1 ? 'a família marcada' : 'as famílias marcadas'} em dois aparelhos antes de fechar.</p> : c.contratados !== null && impede && <p className={ui.ajuda}>{impede}</p>}
         <div className={ui.acoes}>{c.contratados !== null && <button type="button" className={ui.principal} disabled={enviando || abertas.length > 0 || !!impede} onClick={cobrar}>{enviando ? 'Salvando…' : `Criar cobrança de ${reaisDe(quantos * (centavos ?? 0))}`}</button>}
           <button type="button" disabled={enviando || abertas.length > 0} aria-expanded={pergunta === 'nao_cobrar'} onClick={() => { setPergunta(pergunta === 'nao_cobrar' ? null : 'nao_cobrar'); setPorque(''); }}>Não cobrar</button></div>
-        {pergunta === 'nao_cobrar' && abertas.length === 0 && <form onSubmit={e => { e.preventDefault(); if (porque.trim().length >= 3) fechar(porque.trim()); }}><label>Por que não cobrar?<input autoFocus maxLength={200} value={porque} onChange={e => setPorque(e.target.value)} placeholder="Fica no histórico da festa" /></label>
-          <div className={ui.acoes}><button type="submit" disabled={enviando || porque.trim().length < 3}>Fechar sem cobrar</button></div></form>}
+        {pergunta === 'nao_cobrar' && abertas.length === 0 && <form onSubmit={e => { e.preventDefault(); if (!motivoCurto(porque)) fechar(porque.trim()); }}><label>Por que não cobrar?<input autoFocus maxLength={200} value={porque} onChange={e => setPorque(e.target.value)} placeholder="Fica no histórico da festa" /></label>
+          <div className={ui.acoes}><button type="submit" disabled={enviando || motivoCurto(porque)}>Fechar sem cobrar</button></div></form>}
       </section> : <section className={ui.card}><h2>Convidados a mais</h2><p>Ninguém a mais. Não há o que cobrar.</p>
         {abertas.length > 0 && <p className={ui.aviso}>Confira as famílias marcadas em dois aparelhos antes de fechar.</p>}
         <div className={ui.acoes}><button type="button" className={ui.principal} disabled={enviando || abertas.length > 0} onClick={() => fechar(null)}>{enviando ? 'Salvando…' : 'Fechar a contagem'}</button></div></section>)}
