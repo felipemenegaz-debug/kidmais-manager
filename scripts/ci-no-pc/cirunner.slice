@@ -1,0 +1,5 @@
+# Teto somado dos três executores.
+[Slice]
+CPUQuota=600%
+MemoryMax=10G
+MemorySwapMax=0

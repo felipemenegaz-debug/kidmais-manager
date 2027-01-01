@@ -773,8 +773,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'clientes', 'pagamento_parcelas', 'festas', 'pix_a_conferir', 'parcela_cobrancas_pix']}}),
   '189': congelar({escopo: 'visita e degustação marcadas pelo cliente: cinco tabelas novas vazias, visita_configuracoes (horários por unidade, um para visita e outro para degustação), visita_periodos, visita_dias_fechados, visitas (o pedido, a resposta e o resultado, sem nome nem telefone) e visita_links (só o hash de cada link), sem função nem gatilho; oportunidades_acoes ganha só a UNIQUE (empresa_id, id), que a trava em ACCESS EXCLUSIVE até o COMMIT; nenhuma coluna, função, gatilho ou linha existente muda; as FKs travam empresas, estabelecimentos, usuarios_administrativos, marketing_contatos e fechamentos em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 189 e fica atrás de VISITAS_ENABLED, desligada por padrão; exige a 043, a 085, a 122 e a 147; aplicação só pelo registro',
     arquivos: [['precheck', 'database/checks/20261230_189_precheck.sql', '71c563cf290a6becb421ffe69217771c1340dc49a15de3e15cbccbedb9c76828'],
-      ['migration', 'database/migrations/20261230_189_visitas.sql', '01d3be24d0130f0f4526683e99085fb9e99fcd5e24968740fd2776b8cdaab224'],
-      ['postcheck', 'database/checks/20261230_189_postcheck.sql', 'a0febb637be3349b63de3759bd56dc2910b0575d819cbf65f6baed9b776a226e']],
+      ['migration', 'database/migrations/20261230_189_visitas.sql', 'e4c7082876317eb8a89adfca98a4a78d9308c58f2f920e0d524052dc1af0a494'],
+      ['postcheck', 'database/checks/20261230_189_postcheck.sql', '921dbb23aff88737bf4a9441185b17b71bcc19762a6ba50029707356954fa5c0']],
     criados: [tabela('visita_configuracoes'), tabela('visita_periodos'), tabela('visita_dias_fechados'), tabela('visitas'), tabela('visita_links'),
       restricaoNaTabela('oportunidades_acoes', 'kidmais189_acoes_empresa_id_uk')],
     // CREATE TABLE no schema e REFERENCES nas seis tabelas citadas; oportunidades_acoes ganha a UNIQUE por empresa. Sem GRANT.

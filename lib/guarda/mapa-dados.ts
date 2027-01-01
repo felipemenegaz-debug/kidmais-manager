@@ -347,7 +347,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   whatsapp_atendimento_controles_contato: { CAMPANHA: "contato", SEM_DADO_PESSOAL: "ambiente" },
   whatsapp_atendimento_conversas: { CAMPANHA: "contato contexto interesse nome_perfil passagem", SEM_DADO_PESSOAL: "ambiente estado" },
   // 189: sem nome nem telefone (ficam no contato). O recado do buffet à família pode citar alguém e segue o contato.
-  visita_configuracoes: { SEM_DADO_PESSOAL: "codigo_convite tipo" },
+  // O recado dos horários é um aviso do buffet igual para todas as famílias: não segue contato nenhum.
+  visita_configuracoes: { EMPRESA: "recado", SEM_DADO_PESSOAL: "codigo_convite tipo" },
   visita_links: { SEM_DADO_PESSOAL: "token_hash" },
   visitas: { CAMPANHA: "recado", SEM_DADO_PESSOAL: "chave_hash encerrada_por nova_por origem pedido_hash resultado situacao tipo" },
   whatsapp_atendimento_eventos_excluidos: { SEM_DADO_PESSOAL: "ambiente evento_sha256 provedor" },

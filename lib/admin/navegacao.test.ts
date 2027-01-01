@@ -214,3 +214,14 @@ test('Lembretes (fatia 1a): logo depois do Atendimento WhatsApp, só com a chave
         assert.equal(operacao({ gestaoEmpresa, plataforma: false }).includes(href), false, 'ausente = oculto');
     }
 });
+
+test('Visitas ao buffet (189): logo depois da Agenda, com o número para responder, só quando o servidor devolve o número', () => {
+    const itens = (p: Parameters<typeof itensNavegacao>[0]) => itensNavegacao(p).filter((item) => item.grupo === 'Operação');
+    const href = '/admin/visitas';
+    for (const gestaoEmpresa of [false, true]) for (const visitas of [0, 3]) {
+        const lista = itens({ gestaoEmpresa, plataforma: false, visitas, fechamentoNegociado: true }), i = lista.findIndex((x) => x.href === href);
+        assert.equal(i, lista.findIndex((x) => x.href === '/admin/fechamentos/negociados') + 1);
+        assert.deepEqual([lista[i].rotulo, lista[i].contador, lista[i].rotuloContador], ['Visitas ao buffet', visitas, 'para responder']);
+        for (const oculto of [null, undefined]) assert.ok(!itens({ gestaoEmpresa, plataforma: false, visitas: oculto }).some((x) => x.href === href), 'ausente = oculto');
+    }
+});

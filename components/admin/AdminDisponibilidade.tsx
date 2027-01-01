@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { SaloesDoDia } from "./SaloesDoDia";
 import { CausasDetalhadas, resumoDasCausas, useCausasDoDia } from "./CausasDaIndisponibilidade";
 import { blocoPropostasDaData, enderecoNovoNegociado, usePropostasDaData } from "./fechamentos-negociados/PropostasDaData";
+import { blocoVisitasDoDia } from "../visitas/VisitaNoPainel";
+import { useVisitasDoPainel } from "../visitas/usar-visitas";
 import { formatarInstanteSP, type OcupacaoPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 import { PACOTES } from "@/components/fechamento/data";
 import { HorarioBase, PacoteId } from "@/components/fechamento/types";
@@ -144,6 +146,9 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
   // sem unidade é a da principal: consulta PRINCIPAL (omitir seria "todas", trazendo as filiais). r2, Astra r1 P2.
   const escopoPropostas = regime && unidadeId === "" ? "PRINCIPAL" : unidadeId;
   const propostasDaData = usePropostasDaData(fechamentoNegociado && regime !== undefined, selecionada || null, escopoPropostas);
+
+  // Visitas ao buffet (189): só aparecem no dia; nunca ocupam horário de festa. Sem unidade no regime, a vista é a da principal.
+  const visitas = useVisitasDoPainel();
 
   // Horários configurados que aparecem na agenda carregada (qualquer quantidade), sem repetir.
   const periodosDoMes = useMemo(() => {
@@ -780,6 +785,10 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                       </div>;
                     })}
                   </div>}
+
+                  {blocoVisitasDoDia(visitas, selecionada, unidadeId || null, unidadeId === "" && !regime, {
+                    painel: styles.candidatePanel, lista: styles.candidateList, linha: styles.preReserva,
+                  })}
 
                   {blocoPropostasDaData(propostasDaData, {
                     painel: styles.candidatePanel, lista: styles.candidateList, linha: styles.preReserva,

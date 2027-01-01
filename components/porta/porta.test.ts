@@ -131,7 +131,7 @@ test('passou do contratado: aviso claro e a marcação continua aberta', () => {
 
 test('sem internet: diz de quando é o total dos outros e quantas faltam enviar; sessão vencida leva de volta à porta', () => {
   const comando: Chegada = { acao: 'marcar', tipo: 'CASA', adultos: 1, criancas: 0, aniversariantes: 1 };
-  const fila = [{ id: id(60), aparelho: id(99), em: AGORA, comando, situacao: 'ESPERA' as const, tentada: false, erro: null }];
+  const fila = [{ id: id(60), aparelho: id(99), em: AGORA, comando, situacao: 'ESPERA' as const, tentada: false, erro: null, versao: 0 }];
   const t = tela({ rede: 'sem-internet', fila });
   const rede = elementos(t.ver()).find(e => typeof e.type === 'function' && (e.type as { name: string }).name === 'Rede')!;
   assert.equal(texto((rede.type as (p: object) => unknown)(rede.props)), 'Sem internet: 1 a enviar');
@@ -177,7 +177,7 @@ test('repetida em dois aparelhos: avisa na linha, no filtro e no painel, e some 
   assert.match(texto(painel({ tipo: 'FAMILIA', chave: farias }, dados).ver()), /marcada em dois aparelhos/);
   const uma = dadosDe({ chegadas: [chegada({ ...dela })] });
   assert.doesNotMatch(texto(linhas(uma)), /dois aparelhos/); assert.doesNotMatch(selo(linhas(uma)), /atencao/); assert.doesNotMatch(texto(tela({}, uma).ver()), /a conferir/);
-  const item = { aparelho: id(99), em: AGORA, tentada: false, situacao: 'ESPERA' as const, erro: null };
+  const item = { aparelho: id(99), em: AGORA, tentada: false, situacao: 'ESPERA' as const, erro: null, versao: 0 };
   const desfez = estadoDe({ dados, fila: [{ ...item, id: id(71), comando: { acao: 'desfazer', chegadaId: id(51), motivo: null } }] });
   assert.equal(visaoDe(dados, desfez).repetidas.size, 0, 'desfeita aqui, ainda sem enviar');
   const outra = dadosDe({ chegadas: [chegada({ ...dela, aparelho: id(98) })] });
@@ -250,7 +250,7 @@ test('chave desligada: a lista de hoje, o atalho antigo, sem cartão e sem pági
 
 test('sair da porta: com marcação que o navegador não guardou, avisa que ela se perde, com ou sem internet', async () => {
   const comando: Chegada = { acao: 'marcar', tipo: 'CASA', adultos: 1, criancas: 0, aniversariantes: 1 };
-  const item = (n: number, situacao: 'ESPERA' | 'IDADE' | 'RECUSADA') => ({ id: id(n), aparelho: id(99), em: AGORA, comando, situacao, tentada: false, erro: null });
+  const item = (n: number, situacao: 'ESPERA' | 'IDADE' | 'RECUSADA') => ({ id: id(n), aparelho: id(99), em: AGORA, comando, situacao, tentada: false, erro: null, versao: 0 });
   const sair = (parte: Partial<Estado>) => {
     const t = tela(parte), link = elementos(t.ver()).find(e => e.type === t.Link && /Sair da porta/.test(texto(e)))!; let segurou = false;
     (link.props.onClick as unknown as (e: object) => void)({ preventDefault() { segurou = true; }, currentTarget: { href: 'x' } });

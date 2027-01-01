@@ -8,10 +8,10 @@ import { chaveTravaTelefone } from '../marketing/contatos.ts';
 import { exigirContatoEditavel } from '../marketing/conversao.ts';
 import { conflito, naoEncontrado } from '../marketing/erros.ts';
 import { acaoAberta, executarOportunidade, exigirResponsavel } from '../oportunidades/service.ts';
-import { etapaDoEstado, type Alvo } from '../oportunidades/modelo.ts';
-import { comandoFamiliaSchema, comandoVisitaSchema, MOTIVO_FALTOU, pedidoFamiliaSchema, salvarHorariosSchema, type ComandoVisita } from './esquemas.ts';
-import { CARTAO, cartaoDoTelefone, exigirInstalada, festasComVizinhas, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerVisitas, real, recusar, telefoneReservado, unidades, type ConfiguracaoLida, type VisitaLida } from './leitura.ts';
-import type { Intervalo } from './regras.ts';
+import type { Alvo } from '../oportunidades/modelo.ts';
+import { comandoFamiliaSchema, comandoVisitaSchema, conferirTelefoneSchema, MOTIVO_FALTOU, pedidoFamiliaSchema, salvarHorariosSchema, type ComandoVisita } from './esquemas.ts';
+import { cartaoDoTelefone, exigirInstalada, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerVisitas, real, recusar, telefoneReservado, unidades, type ConfiguracaoLida, type VisitaLida } from './leitura.ts';
+import { noFunil, podeFazer, proximaDoAlvo } from './painel.ts';
 import { DIAS_LINK_ABERTO, horariosLivres, impedimento, janela, PADRAO, passou, prazoDeResposta, type Agora, type Horario, type TipoVisita } from './regras.ts';
 
 /**
@@ -96,12 +96,12 @@ export async function salvarHorarios(tx: DbExecutor, g: Gestor, entrada: unknown
   await travarVagas(tx, g.empresaId, i.unidadeId, i.tipo);
   const antes = await lerConfiguracao(tx, g.empresaId, i.unidadeId, i.tipo);
   if ((antes?.revisao ?? 0) !== i.revisao) recusar('VISITA_MUDOU', 'Os horários foram alterados por outra pessoa. Atualize a tela.');
-  const campos = [i.ativa, i.duracaoMin, i.folgaMin, i.vagas, i.antecedenciaDias, i.janelaDias, i.festaImpede, i.margemFestaMin, g.usuarioId];
+  const campos = [i.ativa, i.duracaoMin, i.folgaMin, i.vagas, i.antecedenciaDias, i.janelaDias, i.festaImpede, i.margemFestaMin, g.usuarioId, i.recado];
   const id = antes ? antes.id : randomUUID();
-  if (antes) await tx.query(`UPDATE visita_configuracoes SET ativa=$3,duracao_min=$4,folga_min=$5,vagas=$6,antecedencia_dias=$7,janela_dias=$8,festa_impede=$9,margem_festa_min=$10,atualizado_por=$11::uuid,
+  if (antes) await tx.query(`UPDATE visita_configuracoes SET ativa=$3,duracao_min=$4,folga_min=$5,vagas=$6,antecedencia_dias=$7,janela_dias=$8,festa_impede=$9,margem_festa_min=$10,atualizado_por=$11::uuid,recado=$12,
       atualizado_em=clock_timestamp(),revisao=revisao+1 WHERE empresa_id=$1::uuid AND id=$2::uuid`, [g.empresaId, id, ...campos]);
-  else await tx.query(`INSERT INTO visita_configuracoes(empresa_id,id,ativa,duracao_min,folga_min,vagas,antecedencia_dias,janela_dias,festa_impede,margem_festa_min,atualizado_por,estabelecimento_id,tipo,codigo_convite)
-      VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid,$12::uuid,$13,$14)`, [g.empresaId, id, ...campos, i.unidadeId, i.tipo, randomBytes(16).toString('base64url')]);
+  else await tx.query(`INSERT INTO visita_configuracoes(empresa_id,id,ativa,duracao_min,folga_min,vagas,antecedencia_dias,janela_dias,festa_impede,margem_festa_min,atualizado_por,recado,estabelecimento_id,tipo,codigo_convite)
+      VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid,$12,$13::uuid,$14,$15)`, [g.empresaId, id, ...campos, i.unidadeId, i.tipo, randomBytes(16).toString('base64url')]);
   await tx.query('DELETE FROM visita_periodos WHERE empresa_id=$1::uuid AND configuracao_id=$2::uuid', [g.empresaId, id]);
   await tx.query('DELETE FROM visita_dias_fechados WHERE empresa_id=$1::uuid AND configuracao_id=$2::uuid', [g.empresaId, id]);
   await tx.query(`INSERT INTO visita_periodos(empresa_id,configuracao_id,dia_semana,inicio,fim) SELECT $1::uuid,$2::uuid,p.dia,p.inicio,p.fim FROM jsonb_to_recordset($3::jsonb) AS p(dia smallint,inicio time,fim time)`,
@@ -268,7 +268,6 @@ async function gravar(tx: DbExecutor, v: VisitaLida, usuarioId: string | null, m
       n.novaData, n.novaInicio, n.novaFim, n.novaPor, n.novaVenceEm?.toISOString() ?? null, n.novaAcaoId, n.funilPendente]);
 }
 
-const noFunil = (v: VisitaLida) => etapaDoEstado(v.cartaoStatus, v.alvo.tipo === 'CONTATO') !== null;
 const marcarFunilPendente = (tx: DbExecutor, v: Pick<VisitaLida, 'id' | 'empresaId'>) => tx.query('UPDATE visitas SET funil_pendente=true WHERE empresa_id=$1::uuid AND id=$2::uuid', [v.empresaId, v.id]);
 /** A família não pode ficar presa a uma regra do funil (pessoa que saiu, cartão que mudou): a visita segue e o painel mostra a pendência. Erro
  *  que não é regra de negócio desfaz tudo. */
@@ -313,52 +312,28 @@ const retomarContato = (tx: DbExecutor, v: VisitaLida, usuarioId: string | null,
 
 // ---- Painel -----------------------------------------------------------------------------------------------------------------------------
 
-const EM_ABERTO = `(v.aviso_pendente OR v.funil_pendente OR (v.situacao='REALIZADA' AND v.resultado IS NULL) OR (v.situacao IN ('PEDIDA','CONFIRMADA') AND ${CARTAO}))`;
-export async function listarVisitas(tx: DbExecutor, empresaId: string, podeEditar: boolean) {
-  await exigirInstalada(tx);
-  const agora = await lerAgora(tx), configuracoes = await lerConfiguracoes(tx, empresaId);
-  // O que ainda pede resposta vem inteiro; o corte vale só para o histórico. A lista sai em ordem de data.
-  const lidas = (await lerVisitas(tx, empresaId, `NOT ${EM_ABERTO} AND v.data >= $2::date-60 ORDER BY v.data DESC,v.inicio DESC,v.id DESC LIMIT 500`, [agora.data]))
-    .concat(await lerVisitas(tx, empresaId, EM_ABERTO)).sort((x, y) => `${x.data} ${x.inicio} ${x.id}` < `${y.data} ${y.inicio} ${y.id}` ? -1 : 1);
-  // Regra 8: a festa entrou depois. Lê as festas uma vez por unidade, só dos dias com visita confirmada pela frente.
-  const futuras = lidas.filter(v => v.situacao === 'CONFIRMADA' && !passou(agora, v)), festas = new Map<string | null, Intervalo[]>();
-  for (const u of new Set(futuras.map(v => v.unidadeId))) {
-    const datas = futuras.filter(v => v.unidadeId === u).map(v => v.data).sort();
-    festas.set(u, await festasComVizinhas(tx, empresaId, u, datas[0], datas[datas.length - 1]));
-  }
-  // Regra 12: a mesma família com mais de um pedido ou visita pela frente. As ativas vêm todas em EM_ABERTO.
-  const ativa = (v: VisitaLida) => ['AGUARDANDO', 'OUTRO_HORARIO', 'TROCA_PEDIDA'].includes(real(v, agora)) || (real(v, agora) === 'CONFIRMADA' && !passou(agora, v));
-  const chaves = (v: VisitaLida) => new Set(v.telefones.map(n => chaveTravaTelefone(empresaId, n))), porTelefone = new Map<string, number>();
-  for (const v of lidas.filter(ativa)) for (const k of chaves(v)) porTelefone.set(k, (porTelefone.get(k) ?? 0) + 1);
-  const itens = lidas.map(v => {
-    const situacao = real(v, agora), c = configuracoes.find(x => x.unidadeId === v.unidadeId && x.tipo === v.tipo);
-    const conflitoComFesta = futuras.includes(v) && !!c && impedimento(c, v, { festas: festas.get(v.unidadeId) ?? [], bloqueios: [], visitas: [] }) === 'FESTA';
-    const comoFoi = v.situacao === 'CONFIRMADA' && v.cartaoAberto && passou(agora, v), falta = v.situacao === 'REALIZADA' && v.resultado === null;
-    const semResposta = v.situacao === 'PEDIDA' && situacao === 'NAO_MARCADA' && v.cartaoAberto;
-    return { id: v.id, unidadeId: v.unidadeId, tipo: v.tipo, origem: v.origem, situacao, data: v.data, inicio: v.inicio, fim: v.fim, pessoas: v.pessoas, festaData: v.festaData, festaConvidados: v.festaConvidados,
-      novoHorario: situacao === 'OUTRO_HORARIO' || situacao === 'TROCA_PEDIDA' ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : null, responderAte: situacao === 'AGUARDANDO' ? v.venceEm : situacao === 'TROCA_PEDIDA' ? v.novaVenceEm : null,
-      jaTemVisita: ativa(v) && [...chaves(v)].some(k => porTelefone.get(k)! > 1), conflitoComFesta, comoFoi, semResposta, funilPendente: v.funilPendente && noFunil(v), avisoPendente: v.avisoPendente, recado: v.recado, resultado: v.resultado, encerradaPor: v.encerradaPor, recebidaPor: v.recebidaPor, revisao: v.revisao, alvo: v.alvo, nome: v.nome,
-      ...(podeEditar ? { telefone: v.telefone } : {}), criadaEm: v.criadaEm,
-      precisa: situacao === 'AGUARDANDO' || situacao === 'TROCA_PEDIDA' || conflitoComFesta || comoFoi || falta || semResposta || v.avisoPendente || (v.funilPendente && noFunil(v)) };
-  });
-  return { hoje: agora.data, itens, precisam: itens.filter(i => i.precisa).length };
-}
+export { detalharVisita, listarVisitas } from './painel.ts';
 
-/** Uma visita com a próxima ação aberta do cartão, para a tela avisar que ela será trocada (regra 15). */
-export async function detalharVisita(tx: DbExecutor, empresaId: string, id: string) {
+/** Antes de marcar por telefone: o cartão aberto que já tem este número e a próxima ação que a visita vai trocar (regras 14 e 15). Só lê. */
+export async function conferirTelefone(tx: DbExecutor, empresaId: string, entrada: unknown) {
+  const { telefone } = conferirTelefoneSchema.parse(entrada);
   await exigirInstalada(tx);
-  const [v] = await lerVisitas(tx, empresaId, 'v.id=$2::uuid', [id]);
-  if (!v) return naoEncontrado('Visita não encontrada.');
-  return { id: v.id, revisao: v.revisao, alvo: v.alvo, acaoAberta: await proximaDoAlvo(tx, empresaId, v.alvo) };
+  const lido = await alvoDoCartao(tx, empresaId, await cartaoDoTelefone(tx, empresaId, telefone));
+  return { cartao: lido && { ...lido, acaoAberta: await proximaDoAlvo(tx, empresaId, lido.alvo) } };
 }
-async function proximaDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo) {
-  return (await tx.query<{ id: string; tipo: string; data: string }>(`SELECT id::text AS id,tipo,data::text AS data FROM oportunidades_acoes WHERE empresa_id=$1::uuid AND ${alvo.tipo === 'CONTATO' ? 'contato_id' : 'fechamento_id'}=$2::uuid AND encerrada_em IS NULL`,
-    [empresaId, alvo.id])).rows[0] ?? null;
+/** O cartão de hoje: contato que virou negociação responde pela negociação. */
+async function alvoDoCartao(tx: DbExecutor, empresaId: string, cartao: Awaited<ReturnType<typeof cartaoDoTelefone>>): Promise<{ nome: string | null; alvo: Alvo } | null> {
+  if (!cartao) return null;
+  if ('fechamentoId' in cartao) return { nome: null, alvo: { tipo: 'FECHAMENTO', id: cartao.fechamentoId } };
+  const { nome, fechamentoId } = (await tx.query<{ nome: string | null; fechamentoId: string | null }>('SELECT nome,fechamento_id::text AS "fechamentoId" FROM marketing_contatos WHERE empresa_id=$1::uuid AND id=$2::uuid', [empresaId, cartao.contatoId])).rows[0];
+  return { nome, alvo: fechamentoId ? { tipo: 'FECHAMENTO', id: fechamentoId } : { tipo: 'CONTATO', id: cartao.contatoId } };
 }
 
 async function marcar(tx: DbExecutor, g: Gestor, i: Extract<ComandoVisita, { acao: 'marcar' }>) {
   await travarVagas(tx, g.empresaId, i.unidadeId, i.tipo);
-  const { recebidaPor, acaoEsperada, ...pedido } = i, hash = hashDoPedido(pedido);
+  const { recebidaPor, acaoEsperada, ...pedido } = i;
+  // O que a tela viu não faz parte do pedido: repetir o envio depois de gravado devolve a mesma visita.
+  const hash = hashDoPedido({ ...pedido, quem: { ...pedido.quem, cartaoEsperado: undefined } });
   const anterior = await pedidoRepetido(tx, g.empresaId, i.chave, hash);
   if (anterior) return { id: anterior, repetido: true };
   const c = await configuracaoDe(tx, { empresaId: g.empresaId, unidadeId: i.unidadeId, tipo: i.tipo }), agora = await lerAgora(tx);
@@ -371,7 +346,9 @@ async function marcar(tx: DbExecutor, g: Gestor, i: Extract<ComandoVisita, { aca
     cartao = tipo === 'CONTATO' ? { contatoId: id } : { fechamentoId: id };
   } else {
     await travarTelefone(tx, g.empresaId, i.quem.telefone);
-    cartao = await cartaoDoTelefone(tx, g.empresaId, i.quem.telefone) ?? await criarContato(tx, g.empresaId, i.unidadeId, i.quem.canal, { ...i.quem, chave: i.chave });
+    const achado = await cartaoDoTelefone(tx, g.empresaId, i.quem.telefone), alvo = (await alvoDoCartao(tx, g.empresaId, achado))?.alvo, visto = i.quem.cartaoEsperado;
+    if (alvo?.tipo !== visto?.tipo || alvo?.id !== visto?.id) conflito('O cartão deste telefone mudou. Toque de novo para conferir.');
+    cartao = achado ?? await criarContato(tx, g.empresaId, i.unidadeId, i.quem.canal, { ...i.quem, chave: i.chave });
   }
   const id = await inserirVisita(tx, { empresaId: g.empresaId, unidadeId: i.unidadeId, tipo: i.tipo, origem: 'EQUIPE', cartao, h, pessoas: i.pessoas, venceEm: null, chave: i.chave, pedidoHash: hash, usuarioId: g.usuarioId });
   const [v] = await lerVisitas(tx, g.empresaId, 'v.id=$2::uuid', [id]);
@@ -397,17 +374,17 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
   await travarConfiguracaoAgenda(tx, g.empresaId, { modo: 'COMPARTILHADA', linha: 'JA_TRAVADA' });
   if (i.acao === 'marcar') return marcar(tx, g, i);
   const v = await travarVisita(tx, g.empresaId, i.id, i.acao === 'link' ? null : i.revisao), agora = await lerAgora(tx), situacao = real(v, agora);
-  const exigir = (vale: boolean) => { if (!vale) recusar('VISITA_MUDOU', MSG_MUDOU); };
+  const exigir = (vale: boolean) => { if (!vale) recusar('VISITA_MUDOU', MSG_MUDOU); }, pode = podeFazer(v, agora, g.gestao);
   const atual: Horario = { data: v.data, inicio: v.inicio, fim: v.fim };
   let token: string | undefined;
   switch (i.acao) {
     case 'aprovar':
       if (v.situacao === 'PEDIDA' && situacao === 'NAO_MARCADA') recusar('VISITA_VENCIDA', 'O prazo deste pedido acabou e a família já viu que não está marcado. Ofereça um horário.');
-      exigir(situacao === 'AGUARDANDO' || situacao === 'TROCA_PEDIDA');
+      exigir(pode.aprovar);
       await confirmar(tx, g, v, agora, situacao === 'TROCA_PEDIDA' ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : atual, i);
       break;
     case 'sugerir': {
-      exigir(v.cartaoAberto && (v.situacao === 'PEDIDA' || v.situacao === 'CONFIRMADA') && !(v.situacao === 'CONFIRMADA' && passou(agora, v)));
+      exigir(pode.sugerir);
       const h = await exigirLivreNaGrade(tx, g.empresaId, await configuracaoDe(tx, v), agora, i, true, v.id);
       exigirOutroHorario(v, h);
       if (i.combinado) { await confirmar(tx, g, v, agora, h, i, i.recado, false); break; }
@@ -423,46 +400,52 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
     case 'recusar':
       // Troca pedida numa visita confirmada: recusa só a troca, e o horário antigo continua valendo.
       if (situacao === 'TROCA_PEDIDA') await gravar(tx, v, g.usuarioId, { recado: i.recado ?? null, avisoPendente: true }, true);
-      else { exigir(v.situacao === 'PEDIDA'); await gravar(tx, v, g.usuarioId, { situacao: 'RECUSADA', encerradaPor: 'BUFFET', venceEm: null, recado: i.recado ?? null, avisoPendente: true }, true); }
+      else { exigir(pode.recusar); await gravar(tx, v, g.usuarioId, { situacao: 'RECUSADA', encerradaPor: 'BUFFET', venceEm: null, recado: i.recado ?? null, avisoPendente: true }, true); }
       break;
     case 'cancelar':
-      exigir(v.situacao === 'CONFIRMADA' && !passou(agora, v));
+      exigir(pode.cancelar);
       await gravar(tx, v, g.usuarioId, { situacao: 'CANCELADA', encerradaPor: 'BUFFET', recado: i.recado ?? null, avisoPendente: true, funilPendente: false }, true);
       if (v.cartaoAberto) await proximaAcao(tx, v, g.usuarioId, { tipo: 'WhatsApp', data: agora.data, observacao: 'Visita cancelada pelo buffet. Avisar a família.' });
       break;
     case 'compareceu':
-      exigir(v.situacao === 'CONFIRMADA' && v.cartaoAberto && passou(agora, v));
+      exigir(pode.presenca);
       await gravar(tx, v, g.usuarioId, { situacao: 'REALIZADA', avisoPendente: false, funilPendente: false }, true);
       if (noFunil(v) && v.acaoId && (await acaoAberta(tx, g.empresaId, v.alvo))?.id === v.acaoId)
         await executarOportunidade(tx, g.empresaId, g.usuarioId, { acao: 'concluir', alvo: v.alvo, esperada: v.acaoId }, g.gestao, g.membershipId);
       break;
     case 'fechou': case 'pensando': case 'nao-fechou':
-      exigir(v.situacao === 'REALIZADA' && v.resultado === null);
+      exigir(pode.resultado);
       await gravar(tx, v, g.usuarioId, { resultado: i.acao === 'fechou' ? 'FECHOU' : i.acao === 'pensando' ? 'PENSANDO' : 'NAO_FECHOU' });
-      if (i.acao === 'nao-fechou') { await perder(tx, g, v, i.perda); break; }
+      if (i.acao === 'nao-fechou') {
+        // Veio motivo: a tela ainda via o cartão no funil e prometeu encerrar a oportunidade. Atualiza antes de registrar só a visita.
+        if (!noFunil(v)) { if (i.perda) recusar('VISITA_MUDOU', MSG_MUDOU); break; }
+        if (!i.perda) return recusar('VISITA_MUDOU', MSG_MUDOU); // o cartão voltou ao funil: a tela precisa pedir o motivo
+        await perder(tx, g, v, i.perda);
+        break;
+      }
       if (i.acao === 'pensando' && i.data < agora.data) recusar('DATA_INVALIDA', 'Escolha hoje ou um dia à frente.', 400);
       // "Fechou" é a palavra da família. A venda continua contando só com contrato e sinal.
       await proximaAcao(tx, v, g.usuarioId, i.acao === 'fechou' ? { tipo: 'Enviar proposta', data: agora.data, observacao: 'A família visitou e quer fechar.' }
         : { tipo: i.contato, data: i.data, observacao: 'A família visitou e ainda está pensando.' });
       break;
     case 'faltou':
-      exigir(v.situacao === 'CONFIRMADA' && v.cartaoAberto && passou(agora, v));
+      exigir(pode.presenca);
       await gravar(tx, v, g.usuarioId, { situacao: 'FALTOU', resultado: i.depois === 'ENCERRAR' ? 'ENCERRADA' : 'OUTRO_HORARIO', avisoPendente: false, funilPendente: false }, true);
       if (i.depois === 'ENCERRAR') await perder(tx, g, v, { motivo: MOTIVO_FALTOU });
       else await proximaAcao(tx, v, g.usuarioId, { tipo: 'WhatsApp', data: agora.data, observacao: 'A família faltou à visita. Oferecer outro horário.' });
       break;
     case 'avisada':
-      exigir(v.avisoPendente);
+      exigir(pode.avisar);
       await gravar(tx, v, g.usuarioId, { avisoPendente: false });
       await tx.query('UPDATE visitas SET avisada_em=clock_timestamp() WHERE empresa_id=$1::uuid AND id=$2::uuid', [g.empresaId, v.id]);
       break;
     case 'funil-trocar':
-      exigir(v.funilPendente && v.situacao === 'CONFIRMADA' && v.cartaoAberto && !passou(agora, v));
+      exigir(pode.trocarAcao);
       await gravar(tx, v, g.usuarioId, { recebidaPor: i.recebidaPor, funilPendente: false });
       await agendarVisita(tx, v, atual, { usuarioId: g.usuarioId, recebidaPor: i.recebidaPor, esperada: i.acaoEsperada });
       break;
     case 'funil-manter':
-      exigir(v.funilPendente);
+      exigir(pode.manterAcao);
       await gravar(tx, v, g.usuarioId, { funilPendente: false });
       break;
     case 'link':
@@ -477,7 +460,7 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
 }
 
 /** Perda pelas regras do funil: numa negociação aberta, só a Gestão. */
-async function perder(tx: DbExecutor, g: Gestor, v: VisitaLida, perda: Extract<ComandoVisita, { acao: 'nao-fechou' }>['perda']) {
+async function perder(tx: DbExecutor, g: Gestor, v: VisitaLida, perda: NonNullable<Extract<ComandoVisita, { acao: 'nao-fechou' }>['perda']>) {
   if (!noFunil(v)) return;
   await executarOportunidade(tx, g.empresaId, g.usuarioId, { acao: 'perder', alvo: v.alvo, esperada: (await acaoAberta(tx, g.empresaId, v.alvo))?.id ?? null, perda }, g.gestao, g.membershipId);
 }

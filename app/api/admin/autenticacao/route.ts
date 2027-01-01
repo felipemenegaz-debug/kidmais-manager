@@ -21,6 +21,8 @@ import { ambienteAtendimento } from '@/lib/whatsapp/atendimento/configuracao';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { fechamentoNegociadoLigado } from '@/lib/fechamentos/propostas/http';
 import { flagLigada } from '@/lib/config/ler';
+import { visitasLigadas } from '@/lib/visitas/ligada';
+import { precisamNoMenu } from '@/lib/visitas/painel';
 import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
@@ -79,6 +81,8 @@ export const GET = rota("/api/admin/autenticacao", async function GET(request: N
                     equipe: flagLigada('EQUIPE_ENABLED'),
                     // Menu Lembretes (fatia 1a): idem.
                     lembretes: flagLigada('LEMBRETES_ENABLED'),
+                    // Menu Visitas ao buffet (189): o número de visitas para responder; chave desligada, sem acesso ou sem a 189 → null (oculto).
+                    visitas: marketingVisivel && visitasLigadas() ? await precisamNoMenu(db(), contexto.empresaAtual.id) : null,
                 }
                 : null;
             return response({ ok: true, data: { sessaoId: session.id, usuarioId: session.usuario_id, nome: session.nome, papel: session.papel, csrf, contexto, comercial, recursos, cadastroAberto: situacaoCadastro().ativo } });
