@@ -51,6 +51,7 @@ test('às 21:30 de Brasília no último dia do mês, recebimento e pagamento sug
 test('na festa, o recebimento sugere o dia de Brasília', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOITE_DO_ULTIMO_DIA });
   const festa = carregarComponente('components/festas/FestaFinanceiro.tsx', {
+    'next/link': { default: 'a' },
     '@/lib/http/admin-fetch': { adminFetch: async () => { throw new Error('não acessar rede'); } },
     '@/lib/financeiro/calculos': calculos,
     '@/lib/financeiro/submissao': submissao,
@@ -102,6 +103,7 @@ test('vencimento e data aparecem como dia/mês/ano nas telas do financeiro, sem 
 
 test('na festa, o vencimento da parcela aparece como dia/mês/ano', () => {
   const festa = carregarComponente('components/festas/FestaFinanceiro.tsx', {
+    'next/link': { default: 'a' },
     '@/lib/http/admin-fetch': { adminFetch: async () => { throw new Error('não acessar rede'); } },
     '@/lib/financeiro/calculos': calculos,
     '@/lib/financeiro/submissao': submissao,

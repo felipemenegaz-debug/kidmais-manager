@@ -12,7 +12,7 @@ import {
   type MovimentoCaixa,
   type TipoOrigemMovimento,
 } from "./abertura.ts";
-import { aberturaVigente, conferidosDaAbertura, esquemaP2, movimentosCaixa } from "./servico.ts";
+import { aberturaVigente, avulsaCancelada, conferidosDaAbertura, esquemaP2, movimentosCaixa } from "./servico.ts";
 
 /**
  * P2 fase B — escritor (plano rev. 3.2 C.2, C.2.2, E.2; plano de execução P2 §3). Grava o que a fase A já lê:
@@ -165,6 +165,7 @@ export async function liquidarEntradaManual(tx: DbExecutor, empresaId: string, a
     if (!mesmaLiquidacao(vencedora, input)) conflito();
     return { reutilizado: true, id: vencedora.id };
   }
+  if (await avulsaCancelada(tx, input.entradaId)) recusar("CANCELADA", "Esta cobrança foi cancelada.", 409);
   if (linha.recebido_em) recusar("JA_RECEBIDA", "Esta entrada já foi registrada como recebida.", 409);
   const somado = await tx.query<{ recebido: string }>(
     `SELECT COALESCE(SUM(valor), 0)::text AS recebido

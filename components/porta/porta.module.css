@@ -9,6 +9,7 @@
 .base :focus-visible { outline:2px solid var(--km-teal); outline-offset:3px; }
 .base h2:focus { outline:none; }
 .base a.mini { display:inline-flex; align-items:center; margin-left:8px; text-decoration:none; }
+.acoes a.mini { margin-left:0; }
 .base button.principal { min-height:48px; border:0; background:var(--admin-primary); font-size:15px; }
 .base button.leve { background:transparent; font-weight:500; flex:none; }
 .base button.marcar { width:100%; min-height:56px; margin-top:16px; }
@@ -105,6 +106,32 @@ h3 + .conta { border-top:0; }
 .grupo legend { padding:0; color:var(--km-lilac); font-size:16px; font-weight:900; }
 .campos { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)); gap:14px; margin-top:12px; }
 .quieto { display:grid; gap:10px; margin:12px 0 0; padding:0; list-style:none; color:var(--km-text-2); font-size:14px; }
+.pilha { display:grid; gap:20px; min-width:0; }
+.contas { margin:12px 0 0; padding:0; list-style:none; font-size:15px; }
+.contas li { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:10px 0; border-top:1px solid rgba(255,255,255,.07); }
+.contas li:first-child { border-top:0; }
+.contas li > span:first-child { min-width:0; overflow-wrap:anywhere; }
+.contas li > span:last-child { flex:none; max-width:55%; text-align:right; font-variant-numeric:tabular-nums; }
+.contas small { display:block; color:var(--km-text-2); font-size:13px; }
+.forte { font-weight:700; }
+.card > .contas + .ajuda, .card > p + .ajuda { margin-top:12px; }
+.dobrada { padding:14px 0; }
+.dobrada + .dobrada { border-top:1px solid rgba(255,255,255,.07); }
+.dobrada > button { margin-top:10px; }
+.antes { margin-top:20px; }
+.antes summary { min-height:44px; padding:11px 0; color:var(--km-text-2); font-size:14px; cursor:pointer; }
+@media print {
+  :global(body):has(.imprime) { background:white; color:black; }
+  :global(body):has(.imprime) :global(header:has(nav[aria-label="Menu administrativo"])),
+  :global(body):has(.imprime) :global(aside:has(nav[aria-label="Menu administrativo"])),
+  :global(body):has(.imprime) :global(button[aria-controls="menu-admin"]) { display:none !important; }
+  :global(body):has(.imprime) :global(a[href^="/admin/ajuda/"]) { display:none !important; }
+  .imprime { max-width:none; margin:0; padding:0; background:white; }
+  .imprime, .imprime * { color:black !important; box-shadow:none !important; }
+  .imprime .card { border:1px solid #999; background:white; break-inside:avoid; }
+  .imprime .duas { grid-template-columns:minmax(0,1fr); }
+  .imprime .soTela, .imprime button, .imprime form, .imprime > a, .imprime .acoes, .imprime .antes { display:none !important; }
+}
 @media(max-width:950px) { .duas { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:800px) { .pagina { padding-right:16px; padding-bottom:40px; padding-left:16px; } }
 @media(max-width:699px) {

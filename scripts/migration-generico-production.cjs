@@ -779,6 +779,14 @@ const MIGRATIONS = Object.freeze({
       restricaoNaTabela('oportunidades_acoes', 'kidmais189_acoes_empresa_id_uk')],
     // CREATE TABLE no schema e REFERENCES nas seis tabelas citadas; oportunidades_acoes ganha a UNIQUE por empresa. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['oportunidades_acoes'], funcoes: [], referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos', 'marketing_contatos', 'fechamentos', 'oportunidades_acoes']}}),
+  '190': congelar({escopo: 'conferência da contagem da festa e cobrança separada: uma tabela nova vazia, festa_conferencias (a contagem que a Gestão viu, a decisão sobre os convidados a mais e, quando cobra, a entrada avulsa de Contas a receber; só números e só aceita ser cancelada, uma vez, sem recebimento), com duas funções e dois gatilhos só nela; nenhuma tabela, coluna, função, gatilho ou linha existente muda; as FKs travam empresas, usuarios_administrativos, festas e financeiro_entradas_manuais em SHARE ROW EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 190 e fica atrás de PORTA_FESTA_ENABLED, desligada por padrão; exige a 120 e a 187',
+    arquivos: [['precheck', 'database/checks/20261231_190_precheck.sql', '16d1c0c76225d9a1acd5c8b4a3315d66b66c21d49e6970d2dd873b0ca18de1b3'],
+      ['migration', 'database/migrations/20261231_190_festa_conferencias.sql', 'f2e0ffedbb37dff74f791dfc49b1202ae56a3029f82540db1d221673e1656bf2'],
+      ['postcheck', 'database/checks/20261231_190_postcheck.sql', '7cd7f58babddda40ce53f577751f3a2701d3ee45bda3955479fc8b751be9474c']],
+    criados: [tabela('festa_conferencias'), funcao('kidmais190_conferencia_guardar()'), funcao('kidmais190_sem_truncate()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES nas quatro tabelas citadas. Os gatilhos (SECURITY INVOKER) só leem com o papel de quem
+    // escreve na tabela nova, em execução. Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'festas', 'financeiro_entradas_manuais']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1276,7 +1284,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187', '188', '189']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183', '185', '186', '187', '188', '189', '190']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
