@@ -26,6 +26,10 @@ async function pessoa(c: ClientePg, empresaId: string, papel: "REPRESENTANTE_AUT
  *   6. domínio não verificado, duplicado, host desconhecido e remoção (provedor simulado).
  */
 const BASE = "http://127.0.0.1:3000";
+// Datas relativas a hoje (São Paulo): os fatos da suíte nascem com now(). O período fixo (até 2026-12-31) venceu na virada
+// do ano e derrubou a suíte em toda PR. O dia seguinte no fim cobre a rodada que atravessa a meia-noite.
+const diaRelativo = (dias: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() + dias * 86_400_000));
+const RESUMO_DO_PERIODO = `/api/admin/marketing/resumo?de=${diaRelativo(-364)}&ate=${diaRelativo(1)}`;
 type Rota = { GET?: (r: unknown, ctx?: unknown) => Promise<Resposta>; POST?: (r: unknown, ctx?: unknown) => Promise<Resposta> };
 
 test("Entrega A: site, formulário com campanha, atribuição até contrato, painel, isolamento A×B, publicação e domínio", { timeout: 300_000 }, async (t) => {
@@ -143,8 +147,8 @@ test("Entrega A: site, formulário com campanha, atribuição até contrato, pai
     await t.test("1. negociações vinculadas herdam a origem do contato; contrato herda pelo vínculo; painel por campanha sem duplicar", async () => {
       const contatoDe = async (nome: string) => (await c.query(`SELECT id::text, cliente_id::text FROM marketing_contatos WHERE empresa_id = $1 AND nome = $2`, [A, nome])).rows[0];
       const nina = await contatoDe("Nina Nova"), rita = await contatoDe("Rita (outro nome)");
-      fechNina = await fechamento(c, A, baseA, nina.cliente_id, { data: "2026-12-12", status: "AGUARDANDO_CONTRATO" });
-      fechRita = await fechamento(c, A, baseA, rita.cliente_id, { data: "2026-12-19", status: "AGUARDANDO_CONTRATO" });
+      fechNina = await fechamento(c, A, baseA, nina.cliente_id, { data: diaRelativo(30), status: "AGUARDANDO_CONTRATO" });
+      fechRita = await fechamento(c, A, baseA, rita.cliente_id, { data: diaRelativo(37), status: "AGUARDANDO_CONTRATO" });
       await ok(contatos, "POST", "/api/admin/marketing/contatos", { acao: "vincular-negociacao", id: nina.id, fechamentoId: fechNina });
       await ok(contatos, "POST", "/api/admin/marketing/contatos", { acao: "vincular-negociacao", id: rita.id, fechamentoId: fechRita });
       const origemNeg = (await c.query(`SELECT alvo_id::text, origem_codigo, metodo, campanha_id::text FROM marketing_atribuicoes WHERE alvo_tipo = 'FECHAMENTO' AND vigente ORDER BY alvo_id`)).rows;
@@ -154,7 +158,7 @@ test("Entrega A: site, formulário com campanha, atribuição até contrato, pai
       assert.equal(repetido.status, 200, "repetir o mesmo vínculo é idempotente");
       assert.equal((await c.query("SELECT count(*)::int AS n FROM marketing_atribuicoes WHERE alvo_tipo='FECHAMENTO' AND alvo_id=$1", [fechNina])).rows[0].n, 1, "sem atribuição duplicada");
       await contratoAssinado(c, fechNina, 4500, 1000);
-      const painel = (await ok(resumo, "GET", "/api/admin/marketing/resumo?de=2026-01-01&ate=2026-12-31")).painel;
+      const painel = (await ok(resumo, "GET", RESUMO_DO_PERIODO)).painel;
       const linha = painel.linhas.find((l: { campanhaId: string }) => l.campanhaId === campanhaId);
       assert.deepEqual({ cliques: linha.cliquesLink, contatos: linha.contatos, negociacoes: linha.negociacoes, contratos: linha.contratos, contratada: linha.receitaContratadaCentavos,
         recebida: linha.receitaRecebidaCentavos, conversao: linha.conversao, orcamento: linha.orcamentoCentavos },
@@ -163,7 +167,7 @@ test("Entrega A: site, formulário com campanha, atribuição até contrato, pai
       assert.equal(painel.linhas.find((l: { origemCodigo: string }) => l.origemCodigo === "DESCONHECIDA").contatos, 1);
       // Repetir o envio depois do contrato não muda nada.
       await formulario.POST!(pedido(`${BASE}/api/publico/marketing/${slug}/contato`, { nome: "Nina Nova", telefone: "11988881002", chave: "chave-nina-0000000001", kc: "nov-centro" }, "POST"), { params: Promise.resolve({ slug }) });
-      const depois = (await ok(resumo, "GET", "/api/admin/marketing/resumo?de=2026-01-01&ate=2026-12-31")).painel;
+      const depois = (await ok(resumo, "GET", RESUMO_DO_PERIODO)).painel;
       assert.deepEqual(depois.total, painel.total);
     });
 
@@ -190,7 +194,7 @@ test("Entrega A: site, formulário com campanha, atribuição até contrato, pai
       }
       const listaB = await ok(contatos, "GET", "/api/admin/marketing/contatos");
       assert.equal(listaB.contatos.length, 0);
-      assert.equal((await ok(resumo, "GET", "/api/admin/marketing/resumo?de=2026-01-01&ate=2026-12-31")).painel.total.contatos, 0);
+      assert.equal((await ok(resumo, "GET", RESUMO_DO_PERIODO)).painel.total.contatos, 0);
       assert.equal((await ok(site, "GET", "/api/admin/marketing/site")).site, null);
       assert.equal((await ok(campanhas, "GET", "/api/admin/marketing/campanhas")).campanhas.length, 0);
       assert.equal(await n(`SELECT count(*)::int AS n FROM marketing_contatos WHERE id = $1 AND status = 'DESCARTADO'`, [ninaContato]), 0, "nada de A mudou");
