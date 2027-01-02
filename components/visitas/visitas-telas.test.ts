@@ -10,7 +10,7 @@ const visita = (m: Partial<Visita> = {}): Visita => ({ id: 'v1', unidadeId: null
   novoHorario: null, seguraOAtual: true, responderAte: '2027-01-12T22:20:00.000Z', jaTemVisita: false, conflitoComFesta: false, comoFoi: false, semResposta: false, funilPendente: false, avisoPendente: false, recado: null, resultado: null,
   encerradaPor: null, recebidaPor: null, revisao: 4, alvo: { tipo: 'CONTATO', id: 'c1' }, nome: 'Marina Exemplo', telefone: '11900000000', pode: { ...PODE, aprovar: true, sugerir: true, recusar: true }, criadaEm: '2027-01-10T12:00:00.000Z', precisa: true, ...m });
 const confirmada = (m: Partial<Visita> = {}) => visita({ situacao: 'CONFIRMADA', responderAte: null, precisa: false, pode: { ...PODE, sugerir: true, cancelar: true }, ...m });
-const dados = (itens: Visita[], m: Partial<DadosVisitas> = {}): DadosVisitas => ({ hoje: '2027-01-11', buffet: 'Buffet Exemplo', unidades: [{ id: null, nome: '' }], itens, precisam: itens.filter((i) => i.precisa).length, podeEditar: true, gestao: true,
+const dados = (itens: Visita[], m: Partial<DadosVisitas> = {}): DadosVisitas => ({ hoje: '2027-01-11', buffet: 'Buffet Exemplo', pagina: null, endereco: '', unidades: [{ id: null, nome: '' }], itens, precisam: itens.filter((i) => i.precisa).length, podeEditar: true, gestao: true,
   usuarioId: 'u1', responsaveis: [{ id: 'u1', nome: 'Ana' }, { id: 'u2', nome: 'Beto' }], ...m });
 
 test('textos: datas, prazo de Brasília e selos', () => {
@@ -19,6 +19,14 @@ test('textos: datas, prazo de Brasília e selos', () => {
   const s = (m: Partial<Visita>) => textos.selo(visita(m)).texto;
   assert.deepEqual([s({}), s({ situacao: 'OUTRO_HORARIO' }), s({ situacao: 'CONFIRMADA' }), s({ situacao: 'CONFIRMADA', comoFoi: true }), s({ situacao: 'TROCA_PEDIDA' }), s({ situacao: 'NAO_MARCADA', semResposta: true }), s({ situacao: 'NAO_MARCADA' }), s({ situacao: 'CANCELADA', encerradaPor: 'FAMILIA' }), s({ situacao: 'FALTOU' })],
     ['Esperando você', 'Esperando a família', 'Confirmada', 'Como foi?', 'Quer mudar de horário', 'Venceu sem resposta', 'Não marcada', 'Cancelada pela família', 'Faltou']);
+});
+
+test('mensagens: com o link do pedido e o endereço; degustação recusada segue sem link', () => {
+  const novo = { data: '2027-01-15', inicio: '10:00', fim: '10:45' }, url = 'https://exemplo.test/b/x/visita/pedido#abc', m = (v: Visita, manteve = false) => textos.mensagem(v, 'Buffet Exemplo', manteve, url, 'Rua de Exemplo, 100');
+  assert.equal(m(confirmada()), `Olá, Marina! Buffet Exemplo confirma a sua visita: quinta, 14/01, às 14h.\nEndereço: Rua de Exemplo, 100.\nSe precisar mudar, use este link: ${url}`);
+  assert.match(m(visita({ situacao: 'OUTRO_HORARIO', novoHorario: novo, seguraOAtual: false })), /Pode ser\?\nConfirme por aqui: https/);
+  for (const situacao of ['CONFIRMADA', 'OUTRO_HORARIO', 'RECUSADA', 'CANCELADA', 'NAO_MARCADA'] as const) { const t = m(visita({ situacao, novoHorario: novo })); assert.equal(t.split(url).length, 2, situacao); assert.ok(!t.includes('responda por aqui'), situacao); }
+  assert.deepEqual([visita({ situacao: 'RECUSADA' }), visita({ situacao: 'RECUSADA', tipo: 'DEGUSTACAO' }), visita({ situacao: 'CONFIRMADA', tipo: 'DEGUSTACAO' })].map(textos.levaLink), [true, false, true]);
 });
 
 test('mensagens: sem link, com o horário certo em cada situação e o recado do buffet', () => {
@@ -138,12 +146,14 @@ test('pedidos: "Fechou" leva à proposta, criando o cliente do contato ou abrind
 const Janela = 'janela', Escolher = 'escolher', Motivo = 'motivo';
 type Detalhe = { id: string; revisao: number; alvo: unknown; acaoAberta: { id: string; tipo: string; data: string } | null; horariosLigados: boolean; livres: unknown[] };
 const detalhado = (m: Partial<Detalhe> = {}): Detalhe => ({ id: 'v1', revisao: 4, alvo: null, acaoAberta: { id: 'a1', tipo: 'Enviar proposta', data: '2027-01-13' }, horariosLigados: true, livres: [{ data: '2027-01-15', inicio: '10:00', fim: '10:45' }], ...m });
+const links: unknown[] = [], semLink = { agora: false };
 function janela(tipo: string, v: Visita, detalhe: Detalhe | null = detalhado(), m: Record<string, unknown> = {}) {
   let releituras = 0; const recarregar = () => { releituras++; };
   const gravados: Array<[Record<string, unknown>, unknown]> = [], urls: unknown[] = [];
   const c = carregarComponente('components/visitas/DialogoVisita.tsx', {
     '@/lib/equipe/convites-mensagem': { linkWhatsApp: (t: string, m: string) => `${t}|${m}` }, '../admin/oportunidades/MotivoPerda': { MotivoPerda: Motivo }, './usar-visitas': { API_VISITAS: '/api/admin/visitas' },
-    '../admin/marketing/comum': { useMarketing: (u: unknown) => { urls.push(u); return { dados: u ? detalhe : null, falha: null, carregando: !!u && !detalhe, recarregar }; } },
+    '../admin/marketing/comum': { enviarMarketing: async (_u: string, c: unknown) => { links.push(c); if (semLink.agora) throw new Error('fora do ar'); return { id: 'v1', token: `T${links.length}` }; },
+      useMarketing: (u: unknown) => { urls.push(u); return { dados: u ? detalhe : null, falha: null, carregando: !!u && !detalhe, recarregar }; } },
     './Janela': { Janela, EscolherHorario: Escolher, chaveDoHorario: (h: { data: string; inicio: string }) => `${h.data} ${h.inicio}` }, './textos': textos, './visitas.module.css': cssFalso,
   });
   const desenhar = () => c.render('DialogoVisita', { tipo, visita: v, dados: dados([v]), gravando: false, falha: '', aoFechar() {}, aoGravar: (x: Record<string, unknown>, y: unknown) => gravados.push([x, y]), ...m });
@@ -153,6 +163,19 @@ const escolher = (arvore: unknown, valor: string) => {
   // Os itens de escolha são componentes do arquivo real: chegam como elementos com as props.
   const r = elementos(arvore).find((e) => e.props.valor === valor && typeof e.props.aoMudar === 'function'); assert.ok(r, valor); (r.props.aoMudar as (v: string) => void)(valor);
 };
+
+test('avisar: prepara um link novo antes de liberar a mensagem; sem o link, a mensagem segue e dá para tentar de novo', async () => {
+  const pagina = 'https://exemplo.test/b/x/visita', v = confirmada(), itens = { dados: dados([v], { pagina, endereco: 'Rua de Exemplo, 100' }) }, campo = (x: unknown) => achar(x, 'textarea').props.value;
+  links.length = 0; semLink.agora = true;
+  const j = janela('avisar', v, null, itens); assert.equal(campo(j.desenhar()), 'Preparando a mensagem…'); assert.equal(achar(j.desenhar(), 'button', 'Copiar mensagem').props.disabled, true);
+  j.efeitos(); await tique(); assert.deepEqual(links, [{ acao: 'link', id: 'v1' }]);
+  const falhou = j.desenhar(); assert.match(String(campo(falhou)), /responda por aqui/); assert.match(texto(falhou), /Não foi possível criar o link/); assert.ok(!achar(falhou, 'button', 'Copiar mensagem').props.disabled);
+  semLink.agora = false; (achar(falhou, 'button', 'Tentar de novo').props.onClick as () => void)(); j.desenhar(); j.efeitos(); await tique();
+  assert.match(String(campo(j.desenhar())), /Endereço: Rua de Exemplo, 100\.\nSe precisar mudar, use este link: https:\/\/exemplo\.test\/b\/x\/visita\/pedido#T2$/);
+  // Sem endereço público, ou degustação recusada: nenhum link é criado.
+  links.length = 0; for (const [w, m] of [[v, {}], [visita({ situacao: 'RECUSADA', tipo: 'DEGUSTACAO' }), itens]] as const) { const s = janela('avisar', w, null, m); s.desenhar(); s.efeitos(); await tique(); assert.match(String(campo(s.desenhar())), /responda por aqui/); }
+  assert.equal(links.length, 0);
+});
 
 test('aprovar: mostra a próxima ação que sai e manda a que a tela mostrou', () => {
   const j = janela('aprovar', visita()), arvore = j.desenhar();
@@ -233,8 +256,8 @@ test('rever próxima ação: trocar só quando o servidor permite', () => {
 // ---- Horários ---------------------------------------------------------------------------------------------------------------------------
 
 const config = (m: Record<string, unknown> = {}) => ({ unidadeId: null, tipo: 'VISITA', ativa: true, duracaoMin: 45, folgaMin: 15, vagas: 1, antecedenciaDias: 1, janelaDias: 45, festaImpede: true, margemFestaMin: 60, recado: null, codigoConvite: 'x', revisao: 2, periodos: [{ dia: 2, inicio: '14:00', fim: '18:00' }], diasFechados: [], ...m });
-function horarios(gestao: boolean, falha: unknown = null, enviar: (u: string, c: unknown) => Promise<unknown> = async () => config({ revisao: 3 })) {
-  const d = falha ? null : { hoje: '2027-01-11', gestao, lista: ['VISITA', 'DEGUSTACAO'].map((tipo) => ({ unidade: { id: null, nome: '' }, tipo, configuracao: config({ tipo }), livres: [{ data: '2027-01-12', inicio: '14:00', fim: '14:45' }] })) };
+function horarios(gestao: boolean, falha: unknown = null, enviar: (u: string, c: unknown) => Promise<unknown> = async () => config({ revisao: 3 }), m: Record<string, unknown> = {}) {
+  const d = falha ? null : { hoje: '2027-01-11', pagina: 'https://exemplo.test/b/x/visita', gestao, lista: ['VISITA', 'DEGUSTACAO'].map((tipo) => ({ unidade: { id: null, nome: '' }, tipo, configuracao: config({ tipo, ...m }), livres: [{ data: '2027-01-12', inicio: '14:00', fim: '14:45' }] })) };
   return carregarComponente('components/visitas/HorariosVisita.tsx', {
     'next/link': { default: 'a' }, 'next/navigation': { useRouter: () => ({}) }, '../admin/marketing/comum': { useMarketing: () => ({ dados: d, falha, recarregar() {}, setDados() {} }), enviarMarketing: enviar },
     '../admin/marketing/protecao-saida': { useProtecaoDeSaida: () => ({ pendente: null }) }, '@/lib/visitas/regras': regras, './usar-visitas': { API_VISITAS: '/api/admin/visitas' }, './textos': textos, './visitas.module.css': cssFalso,
@@ -246,6 +269,14 @@ test('horários: só a Gestão muda; os demais veem tudo desativado e sem botão
   assert.equal(elementos(leitor).find((e) => e.type === 'input' && e.props.type === 'checkbox')!.props.disabled, true);
   const dona = horarios(true).render(); assert.equal(achar(dona, 'fieldset').props.disabled, false); assert.equal(achar(dona, 'button', 'Salvar horários').props.disabled, true, 'nada mudou');
   assert.ok(elementos(dona).some((e) => e.type === 'option' && e.props.value === 45 && texto(e) === 'próximos 45 dias'), 'valor salvo fora da lista continua escolhível');
+});
+
+test('horários: o link copiado é o da página; o da degustação leva o convite; desligado, não aparece', () => {
+  const links = (c: ReturnType<typeof horarios>) => elementos(c.render()).filter((e) => e.type === 'a' && e.props.target === '_blank').map((e) => e.props.href), c = horarios(true);
+  assert.deepEqual(links(c), ['https://exemplo.test/b/x/visita']); assert.ok(achar(c.render(), 'button', 'Copiar link da visita'));
+  (achar(c.render(), 'button', 'Degustação').props.onClick as (e: unknown) => void)({ currentTarget: null });
+  assert.deepEqual(links(c), ['https://exemplo.test/b/x/visita#convite=x']); assert.ok(achar(c.render(), 'button', 'Copiar link da degustação'));
+  assert.deepEqual(links(horarios(true, null, undefined, { ativa: false })), []);
 });
 
 test('horários: salvar manda a revisão lida, sem o código do convite; erro do servidor aparece', async () => {

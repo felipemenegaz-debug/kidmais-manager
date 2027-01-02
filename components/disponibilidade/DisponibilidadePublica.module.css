@@ -392,6 +392,14 @@
   margin: 0 0 18px;
   padding: 22px;
 }
+.visitCard { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.visitCard h2 { margin: 0; font-size: 19px; }
+.visitCard p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.visitCard a {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 18px; border: 1px solid var(--lilac); border-radius: 999px;
+  color: var(--lilac); font-size: 14px; font-weight: 800; text-decoration: none;
+}
+.visitCard a:hover { background: var(--lilac); color: var(--ia-tinta); }
 /* Pacotes e preços antes de informar os convidados: mesmo cartão, largura contida. */
 .pacotesAntes { max-width: 420px; margin: 0 0 18px; }
 @media (max-width: 620px) { .pacotesAntes { max-width: none; } }

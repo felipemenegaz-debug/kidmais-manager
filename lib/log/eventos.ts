@@ -410,6 +410,9 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais IA]", evento: "leitura aparada ao limite", chaves: ["motivo", "falha", "quantidade"], motivos: ROTULOS_LEITURA_DOCUMENTO },
   { prefixo: "[Kidmais IA]", evento: "resposta sem texto", chaves: ["motivo", "quantidade"], motivos: MOTIVOS_RESPOSTA_SEM_TEXTO },
   { prefixo: "[meta]", evento: "lead do pedido público não registrado", chaves: SEM_CHAVES },
+  // Visita marcada pela família (189): e-mail de aviso à equipe, depois do COMMIT. Só o total que não saiu ou o erro; nunca o destinatário.
+  { prefixo: "[visitas]", evento: "aviso à equipe não saiu", chaves: ["quantidade"] },
+  { prefixo: "[visitas]", evento: "aviso à equipe falhou", chaves: ["erro"] },
 
   {
     prefixo: "[Venda]",

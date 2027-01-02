@@ -39,12 +39,17 @@ export default function HorariosVisita() {
   const router = useRouter();
   const { dados, falha, recarregar, setDados } = useMarketing<Dados>(API);
   const [tipo, setTipo] = useState<TipoVisita>('VISITA'), [unidade, setUnidade] = useState<string | null>(null);
-  const [edicao, setEdicao] = useState<Config | null>(null), [novoDia, setNovoDia] = useState('');
+  const [edicao, setEdicao] = useState<Config | null>(null), [novoDia, setNovoDia] = useState(''), [copia, setCopia] = useState('');
   const [salvando, setSalvando] = useState(false), [aviso, setAviso] = useState<{ texto: string; falhou: boolean } | null>(null);
   const escolhida = unidade ?? dados?.lista[0]?.unidade.id ?? '';
   const item = dados?.lista.find((l) => l.tipo === tipo && (l.unidade.id ?? '') === escolhida);
   const c = edicao ?? item?.configuracao, alterado = !!edicao && JSON.stringify(edicao) !== JSON.stringify(item?.configuracao);
   const travado = !dados?.gestao || salvando;
+  // O link vale para o que está salvo: com os pedidos desligados, a página abriria sem horário.
+  const salvo = item?.configuracao, linkDaFamilia = !dados?.pagina || !salvo?.ativa ? null : tipo === 'VISITA' ? dados.pagina : salvo.codigoConvite ? `${dados.pagina}#convite=${salvo.codigoConvite}` : null;
+  async function copiarLink() {
+    try { await navigator.clipboard.writeText(linkDaFamilia!); setCopia('Link copiado.'); } catch { setCopia(`Não foi possível copiar. O link é ${linkDaFamilia}`); }
+  }
   const unidades = dados?.lista.filter((l) => l.tipo === 'VISITA').map((l) => l.unidade) ?? [];
 
   const protecao = useProtecaoDeSaida(alterado, (href, substituir) => (substituir ? router.replace(href) : router.push(href)));
@@ -64,7 +69,7 @@ export default function HorariosVisita() {
   const mudarPeriodo = (p: Periodo, m: Partial<Periodo> | null) => mudar({ periodos: c!.periodos.flatMap((x) => (x === p ? (m ? [{ ...x, ...m }] : []) : [x])) });
   async function trocar(aplicar: () => void, gatilho: HTMLElement) {
     if (alterado && !(await dialogo.confirmar(TITULO_DESCARTAR, 'Os horários mudados ainda não foram salvos. Trocar sem salvar?', undefined, gatilho))) return;
-    setEdicao(null); setAviso(null); setNovoDia(''); aplicar();
+    setEdicao(null); setAviso(null); setCopia(''); setNovoDia(''); aplicar();
   }
   async function salvar() {
     if (!c || travado) return;
@@ -100,11 +105,14 @@ export default function HorariosVisita() {
       <div className={styles.layout}>
         <form noValidate onSubmit={(e) => { e.preventDefault(); void salvar(); }}>
           <section className={styles.card}><h2>{tipo === 'VISITA' ? 'Visita ao espaço' : 'Degustação'}</h2>
-            <p className={styles.ajuda}>{tipo === 'VISITA' ? 'Por enquanto, a equipe marca pelo painel. A página para a família pedir sozinha ainda não está no ar.' : 'Só para quem você convidar. Por enquanto, a equipe marca pelo painel.'}</p>
+            <p className={styles.ajuda}>{tipo === 'VISITA' ? 'A família pede pela página do buffet, e você confirma.' : 'Só para quem você convidar: mande o link da degustação. Ela não aparece na página do buffet.'}</p>
             <div className={styles.campos}>
               {unidades.length > 1 && <label>Unidade<select value={escolhida} disabled={salvando} onChange={(e) => { const v = e.target.value; void trocar(() => setUnidade(v), e.currentTarget); }}>{unidades.map((u) => <option key={u.id ?? ''} value={u.id ?? ''}>{u.nome}</option>)}</select></label>}
               <label className={styles.linha}><input type="checkbox" checked={c.ativa} disabled={travado} onChange={(e) => mudar({ ativa: e.target.checked })} />{unidades.length > 1 ? 'Receber pedidos nesta unidade' : 'Receber pedidos'}</label>
-            </div></section>
+            </div>
+            {linkDaFamilia && <div className={styles.acoes}><button type="button" onClick={() => void copiarLink()}>{tipo === 'VISITA' ? 'Copiar link da visita' : 'Copiar link da degustação'}</button>
+              <a href={linkDaFamilia} target="_blank" rel="noopener noreferrer">Ver como a família vê</a></div>}
+            <p className={styles.ajuda} role="status">{copia}</p></section>
           <fieldset className={styles.regras} disabled={travado}>
             <section className={styles.card}><h2>Dias e horários</h2><p className={styles.ajuda}>Marque os dias. Um dia pode ter até três períodos.</p>
               {[1, 2, 3, 4, 5, 6, 0].map((dia) => {
@@ -135,7 +143,7 @@ export default function HorariosVisita() {
                 <div className={styles.periodo}><input type="date" aria-label="Novo dia sem visita" min={dados.hoje} value={novoDia} onChange={(e) => setNovoDia(e.target.value)} />
                   <button type="button" disabled={!novoDia || novoDia < dados.hoje || c.diasFechados.includes(novoDia)} onClick={() => { mudar({ diasFechados: [...c.diasFechados, novoDia].sort() }); setNovoDia(''); }}>Adicionar dia</button></div></div>
               <label className={styles.cheio}>Recado para a família (opcional)<textarea rows={2} maxLength={RECADO_HORARIOS_MAX} value={c.recado ?? ''} aria-describedby="ajuda-recado" onChange={(e) => mudar({ recado: e.target.value.trim() ? e.target.value : null })} /></label>
-              <p id="ajuda-recado" className={`${styles.ajuda} ${styles.cheio}`}>Um aviso igual para todas, como estacionamento ou entrada. A família vai ver na página do pedido, que ainda não está no ar.</p>
+              <p id="ajuda-recado" className={`${styles.ajuda} ${styles.cheio}`}>Um aviso igual para todas, como estacionamento ou entrada. A família vê na página do pedido.</p>
             </div></section>
           </fieldset>
           {aviso?.falhou && <p className={styles.aviso} role="alert">{aviso.texto}</p>}
