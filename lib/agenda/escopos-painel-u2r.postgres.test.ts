@@ -41,9 +41,14 @@ const HABILITAR = `INSERT INTO agenda_062_unidades_habilitacao (empresa_id, esta
 const UNIDADES_ANTIGA = /^SELECT id::text AS id, codigo, nome FROM public\.estabelecimentos\s+WHERE empresa_id = \$1::uuid AND public\.kidmais062_unidade_agendavel\(empresa_id, id\) ORDER BY nome, id$/;
 
 /** 02/01/2027: a contagem de festas do horário passou a descontar o contrato cancelado. Mudança proposital, fora do regime também. */
-const FESTAS_ANTIGA = /^SELECT configuracao_agenda_id::text AS id, count\(\*\)::int AS quantidade,[\s\S]* FROM fechamentos\s+WHERE /;
-const FESTAS_NOVA = /^SELECT f\.configuracao_agenda_id::text AS id, count\(\*\)::int AS quantidade,[\s\S]* AND NOT EXISTS \(SELECT 1 FROM contratos c WHERE c\.fechamento_id = f\.id AND c\.status = 'CANCELADO'\)\s+GROUP BY /;
-const contagemDeFestas = ([v, n]: [string, string]) => FESTAS_ANTIGA.test(v) && FESTAS_NOVA.test(n);
+const FESTAS_ANTIGA = `SELECT configuracao_agenda_id::text AS id, count(*)::int AS quantidade, min(data_evento)::text AS proxima, max(data_evento)::text AS ultima
+  FROM fechamentos WHERE configuracao_agenda_id = ANY($1::uuid[]) AND data_evento >= CURRENT_DATE AND status <> 'CANCELADO' GROUP BY configuracao_agenda_id`;
+const FESTAS_NOVA = `SELECT f.configuracao_agenda_id::text AS id, count(*)::int AS quantidade, min(f.data_evento)::text AS proxima, max(f.data_evento)::text AS ultima
+  FROM fechamentos f WHERE f.configuracao_agenda_id = ANY($1::uuid[]) AND f.data_evento >= CURRENT_DATE AND f.status <> 'CANCELADO'
+  AND NOT EXISTS (SELECT 1 FROM contratos c WHERE c.fechamento_id = f.id AND c.status = 'CANCELADO') GROUP BY f.configuracao_agenda_id`;
+const semEspacos = (sql: string) => sql.replace(/\s+/g, " ").trim();
+/** O par inteiro, só com espaços normalizados: qualquer outra mudança nessa consulta reprova. */
+const contagemDeFestas = ([v, n]: [string, string]) => semEspacos(v) === semEspacos(FESTAS_ANTIGA) && semEspacos(n) === semEspacos(FESTAS_NOVA);
 
 type Cfg = typeof import("./configuracao-unidade.ts");
 type Escopo = { estabelecimentoId: string | null; nome: string; configurado: boolean };
