@@ -100,6 +100,12 @@ test("P1-2: PJ nova envia a RAZÃO SOCIAL em nomeCompleto e o representante no c
   assert.equal("representanteNome" in pf.cliente, false);
 });
 
+test("data de nascimento: só vai no corpo quando foi informada aqui", () => {
+  assert.equal("dataNascimento" in corpoDaConclusao(base()).aniversariante, false);
+  assert.equal("dataNascimento" in corpoDaConclusao(base({ nascimento: null })).aniversariante, false);
+  assert.equal((corpoDaConclusao(base({ nascimento: "2021-05-20" })).aniversariante as { dataNascimento?: string }).dataNascimento, "2021-05-20");
+});
+
 test("P1-3: cliente existente com alteração AUTORIZADA envia atualizarCadastro=true; sem decisão, recusada ou sem alteração = false", () => {
   const comprovado = cadastroDoContexto({ nomeCompleto: "Maria Sintética", email: "m@example.invalid", telefone: "1133334444", whatsapp: "11999998888" });
   assert.equal(cadastroCompleto(comprovado), false, "endereço parcial");

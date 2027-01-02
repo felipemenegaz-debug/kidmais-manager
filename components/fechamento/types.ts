@@ -84,6 +84,8 @@ export type FechamentoForm = {
 
   nomeAniversariante: string;
   idadeAniversariante: number | "";
+  /** Texto digitado (dd/mm/aaaa); o envio manda a data em ISO. */
+  nascimentoAniversariante: string;
   temaFesta: string;
 
   formaPagamento: FormaPagamento | "";

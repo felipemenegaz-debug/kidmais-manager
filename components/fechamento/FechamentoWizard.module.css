@@ -56,7 +56,7 @@
 .stepTitle p { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
 
 .field, .fieldGroup { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
-.field > span, .groupLabel { font-size: 13px; font-weight: 850; }
+.field > span, .field > label, .groupLabel { font-size: 13px; font-weight: 850; }
 .field input, .field select, .field textarea {
   width: 100%; min-height: 50px; border: 1px solid var(--border); border-radius: 13px;
   background: #fff; padding: 13px 14px; color: var(--ink); font: inherit; outline: none;
@@ -65,6 +65,11 @@
 .field textarea { min-height: 112px; resize: vertical; }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--lilac); box-shadow: 0 0 0 4px rgba(149,91,225,.12); }
 .field small { color: var(--muted); line-height: 1.5; }
+.field small a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.field .nascimentoErro { color: #b42318; font-weight: 600; }
+.publico .birthdayCard span { color: var(--muted); }
+.publico .field .nascimentoErro { color: var(--ia-rosa); }
+.idadeCalculada { display: flex; align-items: center; min-height: 50px; padding: 12px 14px; border: 1px solid #467b69; border-radius: 13px; background: #16352f; color: var(--ia-menta, #80f5c4); font-size: 16px; font-weight: 600; }
 
 .optionGridTwo, .packageGrid, .paymentGrid, .additionalGrid, .summaryGrid, .valueCards, .formGrid, .packageDetails, .successSummary {
   display: grid; gap: 14px;
