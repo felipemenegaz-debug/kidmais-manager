@@ -32,6 +32,8 @@ type Motor = { executarCiclo(b: unknown, t: unknown, agora: Date, o?: unknown): 
 type Transp = { transporteSimulado(c: () => unknown): { enviar(m: { telefone: string; execucaoId: string }): Promise<unknown> } };
 type Q = { query(sql: string, v?: unknown[]): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }> };
 
+// Relativa a hoje (São Paulo): a regra PROPOSTA_PARADA só considera festa futura.
+const diaRelativo = (dias: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() + dias * 86_400_000));
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const n = (i: number) => `5511944${String(i).padStart(6, "0")}`;
 
@@ -294,7 +296,7 @@ test("F1: formulário × saída do número do cadastro em transações concorren
         templateTexto: m2.regras.CATALOGO_REGRAS.PROPOSTA_PARADA.texto, templateProvedor: "retomar_proposta_v1" });
       const revisada = await m2.regras.revisarModelo(ex3, E, usuario, regra.id, regra.versao);
       await m2.regras.ativarRegra(ex3, E, usuario, regra.id, revisada.versao);
-      await fechamento(c3, E, await comercial(c3, E), k, { data: "2027-05-10", status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
+      await fechamento(c3, E, await comercial(c3, E), k, { data: diaRelativo(60), status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
       await c3.query("COMMIT");
       const destinos = new Map<string, string>();
       const simulado = m2.transp.transporteSimulado(() => ex2);

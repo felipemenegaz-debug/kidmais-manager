@@ -36,6 +36,10 @@ type Contatos = { capturarContatoPublico(tx: unknown, s: unknown, e: unknown, c:
 type Metricas = { painelMarketing(tx: unknown, e: string, f: unknown): Promise<{ total: Record<string, unknown>; linhas: Array<Record<string, unknown>> }> };
 type Transp = { transporteSimulado(c: () => unknown): { enviar(m: { telefone: string; execucaoId: string }): Promise<{ provedorMensagemId: string }> } };
 
+// Datas relativas a hoje (São Paulo): a regra PROPOSTA_PARADA só considera festa futura e os contratos nascem com now().
+// Com data fixa, a suíte cairia em toda PR a partir de 10/01/2027.
+const diaRelativo = (dias: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() + dias * 86_400_000));
+
 const JANELA = { janelaInicio: "00:00", janelaFim: "23:59", fuso: "America/Sao_Paulo", fimDeSemana: true };
 const regraProposta = (acao: "TAREFA_INTERNA" | "MENSAGEM_WHATSAPP", texto: string | null, versao = 0, esperaDias = 3) => ({
   acao: "salvar-regra", tipo: "PROPOSTA_PARADA", versao, acaoRegra: acao, esperaDias, ...JANELA, limiteFrequenciaDias: 1, maxTentativas: 3,
@@ -90,7 +94,7 @@ test("R1: autorização por destino — o motor só envia ao número autorizado 
     let dia = 0;
     /** Nova negociação parada do cliente → um ciclo do motor → estado, motivo e destino real (se houve envio). */
     const ciclo = async (clienteId: string) => {
-      await fechamento(c, A, base, clienteId, { data: `2027-0${1 + (dia % 9)}-${String(10 + (dia++ % 18)).padStart(2, "0")}`, status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
+      await fechamento(c, A, base, clienteId, { data: diaRelativo(30 + dia++), status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
       await m.motor.executarCiclo(banco, transporte, new Date(), { empresaId: A });
       const e = (await c.query(`SELECT id::text, estado, motivo FROM marketing_automacao_execucoes WHERE cliente_id = $1 ORDER BY criado_em DESC LIMIT 1`, [clienteId])).rows[0];
       return { estado: e.estado as string, motivo: e.motivo as string | null, destino: transporte.destinos.get(e.id) ?? null };
@@ -203,7 +207,7 @@ test("R2: aptidão da empresa revalidada antes de agir — inativa, sem MARKETIN
       const r = await m.regras.salvarRegra(tx, E, g.usuario, regraProposta(acao, acao === "MENSAGEM_WHATSAPP" ? m.regras.CATALOGO_REGRAS.PROPOSTA_PARADA.texto : null));
       const v = acao === "MENSAGEM_WHATSAPP" ? (await m.regras.revisarModelo(tx, E, g.usuario, r.id, r.versao)).versao : r.versao;
       await m.regras.ativarRegra(tx, E, g.usuario, r.id, v);
-      await fechamento(c, E, base, cl, { data: "2027-03-10", status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
+      await fechamento(c, E, base, cl, { data: diaRelativo(60), status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
       assert.equal((await banco.transacao((t2) => m.motor.planejarEmpresa(t2, E, new Date()))).criadas, 1, `${nome}: apta no planejamento`);
       return { E, g, cl };
     };
@@ -286,7 +290,7 @@ test("R3: contrato sem valor legível não vira zero; zero real; misto; incomple
         VALUES ($1, 1, 'ASSINADA', $2::jsonb, $3, now(), 1, $4, 'OTP')`, [contrato, JSON.stringify(valor === null ? {} : { comercial: { valorFinalContrato: valor } }), "a".repeat(64), "c".repeat(64)]);
     };
     const hoje = new Date().toISOString().slice(0, 10);
-    const filtro = { de: "2026-01-01", ate: "2027-12-31", unidadeId: null };
+    const filtro = { de: diaRelativo(-364), ate: diaRelativo(1), unidadeId: null };
     const novaEmpresa = async (nome: string) => { const E = await empresa(c, nome); return { E, base: await comercial(c, E) }; };
     const fech = async (x: { E: string; base: Awaited<ReturnType<typeof comercial>> }, i: number) =>
       fechamento(c, x.E, x.base, await cliente(c, x.E, `Contrato ${i}`, `5511966${String(i).padStart(6, "0")}`), { data: hoje, status: "CONFIRMADO" });
@@ -336,7 +340,7 @@ test("R4: 501 alvos — lotes avançam, cada alvo uma vez, empates, novo ciclo, 
     await c.query(`INSERT INTO fechamentos (data_evento, horario_inicio, horario_fim, configuracao_agenda_id, empresa_id, pacote_id, tabela_preco_id, preco_pacote_id,
         categoria_horario, categoria_preco_aplicada, convidados, convidados_faturados, valor_pacote_base, valor_pacote_aplicado, valor_tabela, origem_fechamento, cliente_id, status,
         atualizado_em, iniciado_em)
-      SELECT '2027-06-01', '14:00', '18:00', $2::uuid, $1::uuid, $3::uuid, $4::uuid, $5::uuid, 'PADRAO', 'PADRAO', 50, 50, 4500, 4500, 4500, 'ATENDIMENTO_KIDMAIS', cl.id,
+      SELECT '${diaRelativo(90)}', '14:00', '18:00', $2::uuid, $1::uuid, $3::uuid, $4::uuid, $5::uuid, 'PADRAO', 'PADRAO', 50, 50, 4500, 4500, 4500, 'ATENDIMENTO_KIDMAIS', cl.id,
              'AGUARDANDO_CONTRATO', $6::timestamptz, $6::timestamptz
         FROM clientes cl WHERE cl.empresa_id = $1::uuid`, [E, base.agenda, base.pacote, base.tabela, base.preco, empate]);
     const r = await m.regras.salvarRegra(tx, E, g.usuario, regraProposta("TAREFA_INTERNA", null));
@@ -425,7 +429,7 @@ test("R4: concorrência — dois planejadores (duas conexões, dados commitados)
     await c1.query(`INSERT INTO fechamentos (data_evento, horario_inicio, horario_fim, configuracao_agenda_id, empresa_id, pacote_id, tabela_preco_id, preco_pacote_id,
         categoria_horario, categoria_preco_aplicada, convidados, convidados_faturados, valor_pacote_base, valor_pacote_aplicado, valor_tabela, origem_fechamento, cliente_id, status,
         atualizado_em, iniciado_em)
-      SELECT '2027-06-01', '14:00', '18:00', $2::uuid, $1::uuid, $3::uuid, $4::uuid, $5::uuid, 'PADRAO', 'PADRAO', 50, 50, 4500, 4500, 4500, 'ATENDIMENTO_KIDMAIS', cl.id,
+      SELECT '${diaRelativo(90)}', '14:00', '18:00', $2::uuid, $1::uuid, $3::uuid, $4::uuid, $5::uuid, 'PADRAO', 'PADRAO', 50, 50, 4500, 4500, 4500, 'ATENDIMENTO_KIDMAIS', cl.id,
              'AGUARDANDO_CONTRATO', now() - interval '10 days', now() - interval '10 days' FROM clientes cl WHERE cl.empresa_id = $1::uuid`, [E, base.agenda, base.pacote, base.tabela, base.preco]);
     const r = await m1.regras.salvarRegra(tx1, E, g.usuario, regraProposta("TAREFA_INTERNA", null));
     await m1.regras.ativarRegra(tx1, E, g.usuario, r.id, r.versao);
