@@ -53,7 +53,7 @@ test('abrir a página não chama o servidor; "Ver convite" faz o POST ver e most
   assert.doesNotMatch(texto(a), /R\$ 0|sem compensação combinada/);
   const titulo = elementos(a).find(e => e.type === 'h3' && texto(e) === 'Detalhes do convite');
   assert.ok(titulo && titulo.props.tabIndex === -1 && titulo.props.ref, 'título dos detalhes recebe o foco');
-  assert.equal(texto(viva(a)), 'Detalhes do convite abertos.');
+  assert.equal(texto(viva(a)), '', 'a região viva não repete o título em foco');
   assert.equal(elementos(a).filter(e => e.props['aria-live']).length, 1, 'uma região viva só, fixa');
 });
 
@@ -108,4 +108,40 @@ test('r3 (Fable P3): valor com centavos, rótulo (dt) menor que a resposta (dd) 
   const linhaBotoes = p[pergunta + 1];
   assert.ok(elementos(linhaBotoes).some(e => e.type === 'button' && texto(e) === 'Sim, recusar'), 'botões no parágrafo seguinte');
   assert.doesNotMatch(texto(linhaBotoes), /Recusar este convite\?/);
+});
+
+/** O que se anuncia sozinho quando a tela muda: toda área role=status, role=alert ou aria-live, com texto. */
+const falas = (arvore: unknown) => elementos(arvore)
+  .filter(e => e.props.role === 'status' || e.props.role === 'alert' || e.props['aria-live'])
+  .map(e => texto(e)).filter(Boolean);
+
+test('leitor de tela (02/01): cada resultado é anunciado uma vez só, pela região fixa, e continua visível na tela', async () => {
+  const espera = 'As vagas já foram preenchidas. Você ficou na lista de espera.';
+  const casos: Array<{ data: Record<string, unknown>; fala: string }> = [
+    { data: { situacao: 'ACEITA' }, fala: 'Pronto! Você aceitou o convite. O buffet já vê sua confirmação.' },
+    { data: { situacao: 'RECUSADA' }, fala: 'Convite recusado. Obrigado por responder.' },
+    { data: { situacao: 'RECUSADA', saiuDaEspera: true }, fala: 'Você saiu da lista de espera. Obrigado por avisar.' },
+    { data: { situacao: 'ESPERA', mensagem: espera, termos: 'a'.repeat(64) }, fala: espera },
+    { data: { situacao: 'INDISPONIVEL', mensagem: 'Esta vaga já foi preenchida.' }, fala: 'Esta vaga já foi preenchida.' },
+    { data: { situacao: 'NAO_CONFIRMADO', mensagem: 'Não foi possível confirmar.' }, fala: 'Não foi possível confirmar.' },
+  ];
+  for (const { data, fala } of casos) {
+    const m = montar([{ ok: true, data: ABERTA }, { ok: true, data }]);
+    m.render(); m.t.efeitos(); await tique();
+    await (botao(m.render(), 'Ver convite')!.props.onClick as () => Promise<void>)();
+    await (botao(m.render(), 'Aceitar')!.props.onClick as () => Promise<void>)();
+    const a = m.render(), caso = JSON.stringify(data);
+    assert.deepEqual(falas(a), [fala], 'uma fala só: ' + caso);
+    assert.equal(texto(viva(a)), fala, 'quem fala é a região fixa: ' + caso);
+    assert.ok(elementos(a).some(e => e.type === 'p' && !e.props['aria-live'] && texto(e) === fala), 'a frase também aparece na tela: ' + caso);
+  }
+});
+
+test('leitor de tela (02/01): ao abrir os detalhes só o título em foco fala; erro de envio é um alerta só', async () => {
+  const m = montar([{ ok: true, data: ABERTA }, { ok: false, erro: 'Sem conexão. Tente de novo.', status: 503 }]);
+  m.render(); m.t.efeitos(); await tique();
+  await (botao(m.render(), 'Ver convite')!.props.onClick as () => Promise<void>)();
+  assert.deepEqual(falas(m.render()), [], 'o título "Detalhes do convite" recebe o foco e já é lido');
+  await (botao(m.render(), 'Aceitar')!.props.onClick as () => Promise<void>)();
+  assert.deepEqual(falas(m.render()), ['Sem conexão. Tente de novo.']);
 });
