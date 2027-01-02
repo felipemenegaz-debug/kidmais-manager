@@ -356,6 +356,147 @@ test("valor fechado sem adicionais, cliente existente com prova (sem prova = 401
   });
 });
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Data de nascimento na contratação (site e proposta)
+
+/** Nascimento de quem faz `idade` anos `depois` dias após a festa. */
+function nascido(festa: string, idade: number, depois: number) {
+  const d = new Date(`${festa}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + depois);
+  return new Date(Date.UTC(d.getUTCFullYear() - idade, d.getUTCMonth(), d.getUTCDate())).toISOString().slice(0, 10);
+}
+const criancas = async (cliente: unknown, db: Client = a) => (await db.query<{ id: string; nome: string; nascimento: string | null }>(
+  "SELECT id::text AS id, nome, data_nascimento::text AS nascimento FROM aniversariantes WHERE cliente_id = $1::uuid ORDER BY criado_em, nome", [cliente])).rows;
+const crianca = (cliente: string, nascimento: string | null, db: Client = a) =>
+  id(db, "INSERT INTO aniversariantes (cliente_id, nome, data_nascimento) VALUES ($1::uuid, 'Theo Exemplo', $2::date) RETURNING id", [cliente, nascimento]);
+
+test("nascimento na proposta: cadastro novo grava a data e a idade é a calculada; a repetição não duplica; data ruim não grava nada", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const f = await montar();
+    const pub = await emitida(f);
+    const v = await abrir(f, pub.token);
+    const amanha = dia(1);
+    const ruim = await recusa(() => concluir(f, conclusao(pub.token, v, { aniversariante: { nome: "Lia", dataNascimento: amanha } })), "DADOS_INVALIDOS");
+    assert.equal(ruim.message, "A data de nascimento não pode ser no futuro.");
+    await recusa(() => concluir(f, conclusao(pub.token, v, { aniversariante: { nome: "Lia", dataNascimento: "1850-01-01" } })), "DADOS_INVALIDOS");
+    assert.equal((await fechamentoDa(pub.propostaId)).length, 0);
+
+    // Festa 30 dias antes do aniversário: vale a idade que vai fazer. A idade digitada (99) não conta.
+    const data = nascido(DATA, 6, 30);
+    const corpo = conclusao(pub.token, v, { aniversariante: { nome: "Lia", idade: 99, dataNascimento: data } });
+    const r = await concluir(f, corpo);
+    assert.deepEqual(await concluir(f, corpo), { protocolo: r.protocolo, repetida: true });
+    await recusa(() => concluir(f, { ...corpo, aniversariante: { ...corpo.aniversariante, dataNascimento: nascido(DATA, 7, 30) } }), "PROPOSTA_JA_CONCLUIDA");
+    const [fe, ...resto] = await fechamentoDa(pub.propostaId);
+    assert.equal(resto.length, 0);
+    assert.equal(fe.idade_aniversariante_evento, 6);
+    assert.deepEqual((await criancas(fe.cliente_id)).map(({ nome, nascimento }) => [nome, nascimento]), [["Lia", data]]);
+    // Informar a data não autoriza lembrete (160).
+    const painel = carregar<typeof import("../../area-familia/lembrete-painel.ts")>("lib/area-familia/lembrete-painel.ts");
+    assert.deepEqual((await painel.lerLembretesDoCliente(executor(a), f.c.empresa, String(fe.cliente_id)))?.lembretes, []);
+  });
+});
+
+test("nascimento na proposta: cadastro sem data é completado uma vez, com histórico; a data guardada nunca é trocada; criança de outra família é recusada", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const f = await montar();
+    const cpf = cpfValido();
+    const cliente = await clientePf(f, cpf);
+    const theo = await crianca(cliente, null);
+    const alheia = await crianca(await clientePf(f, cpfValido()), null);
+    const existente = async () => ({ cliente: dadosCliente(cpf), identidade: { tipo: "CLIENTE_EXISTENTE", provaToken: await prova(f, cpf), atualizarCadastro: false } });
+    // Longe do limite de 60 dias, que é do teste da regra: aqui um 29/02 no caminho muda um dia.
+    const data = nascido(DATA, 6, 70);
+
+    const p1 = await emitida(f);
+    const v1 = await abrir(f, p1.token);
+    const comum = await existente();
+    await recusa(() => concluir(f, conclusao(p1.token, v1, { ...comum, aniversariante: { aniversarianteIdExistente: alheia, nome: "", dataNascimento: data } })), "ANIVERSARIANTE_INVALIDO");
+    assert.equal((await a.query("SELECT data_nascimento FROM aniversariantes WHERE id = $1::uuid", [alheia])).rows[0].data_nascimento, null);
+
+    await concluir(f, conclusao(p1.token, v1, { ...comum, aniversariante: { aniversarianteIdExistente: theo, nome: "", dataNascimento: data } }));
+    assert.equal((await fechamentoDa(p1.propostaId))[0].idade_aniversariante_evento, 5, "70 dias antes do aniversário: a idade do dia");
+    assert.deepEqual((await criancas(cliente)).map((c) => c.nascimento), [data]);
+    const historico = (await a.query<{ detalhe: string; origem: string }>(
+      "SELECT detalhe, origem FROM eventos_historico_cliente WHERE entidade_id = $1::uuid AND tipo_evento = 'ANIVERSARIANTE_ATUALIZADO'", [theo])).rows;
+    assert.equal(historico.length, 1);
+    assert.equal(historico[0].origem, "FECHAMENTO_PUBLICO");
+    const auditoria = (await a.query("SELECT ator_tipo, dados_antes, dados_depois FROM auditoria WHERE entidade_id = $1::uuid AND acao = 'ANIVERSARIANTE_ATUALIZADO'", [theo])).rows;
+    assert.deepEqual(auditoria, [{ ator_tipo: "CLIENTE", dados_antes: { dataNascimento: null }, dados_depois: { dataNascimento: data } }]);
+
+    // Segunda contratação com outra data: fica a guardada, e a idade sai dela.
+    const p2 = await emitida(f, { data: dia(190) });
+    await concluir(f, conclusao(p2.token, await abrir(f, p2.token), { ...(await existente()),
+      aniversariante: { aniversarianteIdExistente: theo, nome: "", idade: 500, dataNascimento: nascido(DATA, 12, 10) } }));
+    assert.equal((await fechamentoDa(p2.propostaId))[0].idade_aniversariante_evento, 6, "50 dias antes: a idade que vai fazer");
+    assert.deepEqual((await criancas(cliente)).map((c) => c.nascimento), [data]);
+    assert.equal(await n("SELECT count(*)::int AS n FROM auditoria WHERE entidade_id = $1::uuid AND acao = 'ANIVERSARIANTE_ATUALIZADO'", [theo]), 1);
+  });
+});
+
+test("nascimento no site: mesma regra do fluxo da proposta; sem data vale a idade informada", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const f = await montar();
+    const site = carregar<typeof import("../services/fechamento-publico.service.ts")>("lib/fechamentos/services/fechamento-publico.service.ts");
+    const enviar = (aniversariante: Record<string, unknown>, idade: number | null, extra: Record<string, unknown> = {}) => site.criarFechamentoPublicoComIdentidade({
+      dataEvento: dia(176), horarioInicio: "10:00", horarioFim: "22:00", configuracaoAgendaId: f.nativo.turno, pacoteId: f.c.pacote,
+      convidados: 30, adicionais: [], formaPagamentoPretendida: "PIX_AVISTA", buffetStatus: "PENDENTE", empresaEsperada: f.c.empresa,
+      identidade: { tipo: "NOVO_CLIENTE" }, cliente: dadosCliente(), aniversariante: { temaPadrao: null, ...aniversariante }, idadeAniversarianteEvento: idade,
+      cpfSemRevelarCadastro: true, ...extra,
+    } as never, executor(a));
+    const data = nascido(dia(176), 1, 0);
+    const nova = await enviar({ nome: "Bia", dataNascimento: data }, null);
+    assert.equal(nova.fechamento.idadeAniversarianteEvento, 1);
+    assert.deepEqual((await criancas(nova.fechamento.clienteId)).map((c) => c.nascimento), [data]);
+    const semData = await enviar({ nome: "Caio" }, 0);
+    assert.equal(semData.fechamento.idadeAniversarianteEvento, 0, "zero é idade, não falta");
+    assert.deepEqual((await criancas(semData.fechamento.clienteId)).map((c) => c.nascimento), [null]);
+    assert.equal((await enviar({ nome: "Duda" }, null)).fechamento.idadeAniversarianteEvento, null);
+    await recusa(() => enviar({ nome: "Eva", dataNascimento: dia(1) }, null), "DADOS_INVALIDOS");
+
+    // Cadastro antigo sem data: a idade digitada vale e nada é gravado; com a data, completa.
+    const cpf = cpfValido();
+    const cliente = await clientePf(f, cpf);
+    const theo = await crianca(cliente, null);
+    const existente = async () => ({ cliente: dadosCliente(cpf), identidade: { tipo: "CLIENTE_EXISTENTE", provaToken: await prova(f, cpf), atualizarCadastro: false } });
+    assert.equal((await enviar({ aniversarianteIdExistente: theo, nome: "Theo Exemplo" }, 7, await existente())).fechamento.idadeAniversarianteEvento, 7);
+    assert.deepEqual((await criancas(cliente)).map((c) => c.nascimento), [null]);
+    assert.equal((await enviar({ aniversarianteIdExistente: theo, nome: "Theo Exemplo", dataNascimento: data }, 7, await existente())).fechamento.idadeAniversarianteEvento, 1);
+    assert.deepEqual((await criancas(cliente)).map((c) => c.nascimento), [data]);
+  });
+});
+
+test("nascimento: duas contratações ao mesmo tempo para a mesma criança sem data; vale a primeira que gravou", { skip: !opt(), timeout: 600_000 }, async () => {
+  await comBancoExclusivo(async (x, y) => {
+    await x.query("BEGIN");
+    const f = await montar(x);
+    const cpf = cpfValido();
+    const cliente = await clientePf(f, cpf, x);
+    const theo = await crianca(cliente, null, x);
+    const p1 = await emitida(f, {}, x);
+    const p2 = await emitida(f, { data: dia(179) }, x);
+    await x.query("COMMIT");
+    const pidY = await pidDe(y);
+    const corpo = async (p: { token: string }, db: Client, data: string) => conclusao(p.token, await abrir(f, p.token, db), {
+      cliente: dadosCliente(cpf), identidade: { tipo: "CLIENTE_EXISTENTE", provaToken: await prova(f, cpf, db), atualizarCadastro: false },
+      aniversariante: { aniversarianteIdExistente: theo, nome: "", dataNascimento: data } });
+    const primeira = nascido(DATA, 6, 0);
+    const c1 = await corpo(p1, x, primeira);
+    const c2 = await corpo(p2, y, nascido(DATA, 9, 0));
+    await x.query("BEGIN");
+    await concluir(f, c1, x);
+    await y.query("BEGIN");
+    const segunda = resultado(concluir(f, c2, y));
+    await esperarTrava(pidY);
+    await x.query("COMMIT");
+    const r = await segunda;
+    await y.query(r.erro ? "ROLLBACK" : "COMMIT");
+    assert.equal(r.erro, null, `${r.erro?.code} ${r.erro?.message}`);
+    assert.deepEqual((await criancas(cliente, x)).map((c) => c.nascimento), [primeira]);
+    assert.equal((await fechamentoDa(p2.propostaId, x))[0].idade_aniversariante_evento, 6);
+  });
+});
+
 test("horário ocupado (festa e bloqueio) e unidade secundária", { skip: !opt(), timeout: 300_000 }, async () => {
   await emTx(async () => {
     const f = await montar();

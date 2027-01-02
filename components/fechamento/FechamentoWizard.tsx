@@ -73,7 +73,10 @@ import {
   statusDataPacote,
   hojeIsoLocal,
 } from "@/lib/agenda/disponibilidade";
-import { calcularIdade, cpfValido } from "@/lib/clientes/utils";
+import { cpfValido } from "@/lib/clientes/utils";
+import { idadeDaFesta, lerNascimento, textoIdadeDaFesta } from "@/lib/clientes/data-nascimento";
+import { hojeBrasilia } from "@/lib/financeiro/calculos";
+import { CamposIdade } from "./CamposIdade";
 import { cnpjRaizPlaceholder, cnpjValido, normalizarCnpj } from "@/lib/cadastro/cnpj";
 import { formatarCnpj } from "@/lib/contratos/documento/contratante-pj";
 import { aceitaQuantidade, agruparPorCategoria, lerAdicionaisDisponiveis, mensagemFalhaAdicionais, pendenciaEscolhas, rotuloUnidade, totalDoAdicional, type AdicionalDaEtapa, type EstadoAdicionais } from "./adicionais-etapa";
@@ -207,6 +210,7 @@ const FORM_INICIAL: FechamentoForm = {
 
   nomeAniversariante: "",
   idadeAniversariante: "",
+  nascimentoAniversariante: "",
   temaFesta: "",
 
   formaPagamento: "",
@@ -1092,13 +1096,22 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     }
   }
 
+  /** Cadastro escolhido na lista (null = aniversariante novo). Com data guardada, o que foi digitado não conta. */
+  const aniversarianteCadastrado = identificacaoStatus === "VERIFICADO"
+    ? clienteEncontrado?.aniversariantes.find((item) => item.id === aniversarianteSelecionadoId) ?? null : null;
+  const nascimentoGuardado = aniversarianteCadastrado?.dataNascimento ?? null;
+  const nascimento = nascimentoGuardado ? { iso: null, erro: null } : lerNascimento(form.nascimentoAniversariante, form.dataFesta, hojeBrasilia());
+  const idadeCalculada = idadeDaFesta(nascimentoGuardado ?? nascimento.iso, form.dataFesta);
+
   function selecionarAniversariante(id: string) {
     setAniversarianteSelecionadoId(id);
+    setErrosCampo((atual) => atual.filter((e) => ![idPublico("nomeAniversariante"), idPublico("nascimentoAniversariante")].includes(e.campo)));
     if (id === "NOVO") {
       setForm((anterior) => ({
         ...anterior,
         nomeAniversariante: "",
         idadeAniversariante: "",
+        nascimentoAniversariante: "",
         temaFesta: "",
       }));
       return;
@@ -1109,16 +1122,11 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     );
     if (!aniversariante) return;
 
-    const referencia = form.dataFesta
-      ? new Date(`${form.dataFesta}T12:00:00`)
-      : new Date();
-
     setForm((anterior) => ({
       ...anterior,
       nomeAniversariante: aniversariante.nome,
-      idadeAniversariante: aniversariante.dataNascimento
-        ? calcularIdade(aniversariante.dataNascimento, referencia)
-        : "",
+      idadeAniversariante: "",
+      nascimentoAniversariante: "",
       temaFesta: aniversariante.temaPadrao ?? "",
     }));
   }
@@ -1397,6 +1405,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
       exigir(!form.cidade, "cidade", "Informe a cidade.");
       exigir(form.uf.length !== 2, "uf", "Informe a UF com 2 letras.");
       exigir(!form.nomeAniversariante, "nomeAniversariante", "Informe o nome do aniversariante.");
+      exigir(Boolean(nascimento.erro), "nascimentoAniversariante", nascimento.erro ?? "");
       setErrosCampo(pendentes);
       if (pendentes.length) {
         setErro("");
@@ -1580,6 +1589,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
               ? aniversarianteSelecionadoId
               : null,
           ...form,
+          idadeAniversariante: idadeCalculada?.idade ?? form.idadeAniversariante,
+          dataNascimentoAniversariante: nascimento.iso,
           escolhasBuffet: form.buffetDefinicao === 'agora' ? escolhasBuffet : {},
           // Percentual mostrado para a forma escolhida: se a regra mudou desde então, o servidor recusa (409) e devolve a atual.
           ...(form.formaPagamento ? {
@@ -3119,12 +3130,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                       <p>Para quem será a festa?</p>
                       <div className={styles.birthdayGrid}>
                         {clienteEncontrado.aniversariantes.map((item) => {
-                          const referencia = form.dataFesta
-                            ? new Date(`${form.dataFesta}T12:00:00`)
-                            : new Date();
-                          const idade = item.dataNascimento
-                            ? calcularIdade(item.dataNascimento, referencia)
-                            : null;
+                          const idade = idadeDaFesta(item.dataNascimento, form.dataFesta);
                           return (
                             <button
                               type="button"
@@ -3135,7 +3141,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                               onClick={() => selecionarAniversariante(item.id)}
                             >
                               <strong>{item.nome}</strong>
-                              <span>{idade == null ? "Data de nascimento não informada" : `${idade} anos na data da festa`}</span>
+                              <span>{idade == null ? "Data de nascimento não informada" : textoIdadeDaFesta(idade)}</span>
                               {item.temaPadrao && <small>Tema anterior/preferido: {item.temaPadrao}</small>}
                             </button>
                           );
@@ -3174,26 +3180,11 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                         {mensagemDe("nomeAniversariante")}
                       </Field>
 
-                      <Field label="Idade que vai fazer">
-                        <input
-                          type="number"
-                          min="0"
-                          max="18"
-                          value={form.idadeAniversariante}
-                          readOnly={Boolean(
-                            clienteEncontrado &&
-                            identificacaoStatus === "VERIFICADO" &&
-                            aniversarianteSelecionadoId &&
-                            aniversarianteSelecionadoId !== "NOVO"
-                          )}
-                          onChange={(e) =>
-                            atualizar(
-                              "idadeAniversariante",
-                              e.target.value ? Number(e.target.value) : ""
-                            )
-                          }
-                        />
-                      </Field>
+                      <CamposIdade key={aniversarianteSelecionadoId} id={idPublico("nascimentoAniversariante")} rotuloIdade="Idade que vai fazer"
+                        guardada={Boolean(nascimentoGuardado)} texto={form.nascimentoAniversariante} erroData={nascimento.erro}
+                        erroExterno={errosPorCampo[idPublico("nascimentoAniversariante")]} calculada={idadeCalculada} idade={form.idadeAniversariante}
+                        aoMudarData={(x) => atualizar("nascimentoAniversariante", x)} aoMudarIdade={(x) => atualizar("idadeAniversariante", x)}
+                        classes={{ campo: styles.field, erro: styles.nascimentoErro, idade: styles.idadeCalculada }} />
 
                       <Field label="Tema da festa">
                         <input

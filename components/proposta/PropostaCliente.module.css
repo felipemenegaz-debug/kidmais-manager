@@ -48,7 +48,7 @@
 .lista > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--ia-linha); }
 .lista > div:last-child { border-bottom: 0; }
 /* Na linha apertada quem cede é o rótulo: o valor em reais nunca quebra no meio do número. */
-.lista dt { color: var(--muted); flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.lista dt { color: var(--muted); flex: 1 1 0; min-width: 7em; overflow-wrap: anywhere; }
 .lista dd { margin: 0; text-align: right; font-weight: 500; flex: 0 1 auto; max-width: 66%; overflow-wrap: break-word; }
 .total dt, .total dd { font-weight: 600; color: var(--ink); font-size: 18px; }
 .passos { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
@@ -60,6 +60,10 @@
   border: 1px solid var(--border); background: var(--ia-elevado); color: var(--ink);
 }
 .campo input:disabled { opacity: .7; }
+.campo small { font-size: 13px; font-weight: 400; line-height: 1.5; color: var(--muted); }
+.campo small a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.campo .erroCampo { color: var(--ia-rosa); font-weight: 600; }
+.idadeCalculada { display: flex; align-items: center; min-height: 50px; padding: 12px 14px; border: 1px solid #467b69; border-radius: 13px; background: #16352f; color: var(--ia-menta, #80f5c4); font-size: 16px; font-weight: 600; }
 .campoComAviso { display: grid; gap: 6px; align-content: start; min-width: 0; }
 .grade { display: grid; gap: 14px; align-items: start; }
 .grupo { margin: 0; min-width: 0; border: 1px solid var(--border); border-radius: 16px; padding: 12px 14px; display: grid; gap: 8px; }

@@ -33,6 +33,7 @@ import { codigoDoPacoteDoEndereco } from "@/lib/comercial/pacotes-v1";
 import { travarConfiguracaoAgenda } from "@/lib/agenda/trava-configuracao";
 import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
+import { temNascimento } from "@/lib/clientes/data-nascimento";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -77,6 +78,7 @@ const fechamentoSchema = z.object({
   outroResponsavel: z.string().trim().max(180).optional(),
   nomeAniversariante: z.string().trim().min(1),
   idadeAniversariante: z.union([z.number().int().min(0).max(120), z.literal("")]),
+  dataNascimentoAniversariante: z.string().date().nullable().optional(),
   temaFesta: z.string().trim().max(200).optional(),
 
 
@@ -133,6 +135,10 @@ export const POST = rota("/api/fechamentos", async function POST(request: NextRe
     );
   }
 
+  // Com a data de nascimento, a idade é recalculada no serviço: a digitada não conta nem recusa o pedido.
+  if (body && typeof body === "object" && temNascimento((body as Record<string, unknown>).dataNascimentoAniversariante)) {
+    body = { ...body, idadeAniversariante: "" };
+  }
   const dados = fechamentoSchema.safeParse(body);
   if (!dados.success) {
     return NextResponse.json(
@@ -325,6 +331,7 @@ export const POST = rota("/api/fechamentos", async function POST(request: NextRe
         aniversarianteIdExistente: dados.data.aniversarianteIdExistente,
         nome: dados.data.nomeAniversariante,
         temaPadrao: dados.data.temaFesta,
+        dataNascimento: dados.data.dataNascimentoAniversariante ?? null,
       },
       ...requestMetadata(request),
       cpfSemRevelarCadastro: escopo.porCodigo,
