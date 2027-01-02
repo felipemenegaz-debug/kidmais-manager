@@ -40,6 +40,11 @@ const HABILITAR = `INSERT INTO agenda_062_unidades_habilitacao (empresa_id, esta
   VALUES ($1::uuid, $2::uuid, $3::uuid, 'REPRESENTANTE_AUTORIZADO', 'Prova U2r')`;
 const UNIDADES_ANTIGA = /^SELECT id::text AS id, codigo, nome FROM public\.estabelecimentos\s+WHERE empresa_id = \$1::uuid AND public\.kidmais062_unidade_agendavel\(empresa_id, id\) ORDER BY nome, id$/;
 
+/** 02/01/2027: a contagem de festas do horário passou a descontar o contrato cancelado. Mudança proposital, fora do regime também. */
+const FESTAS_ANTIGA = /^SELECT configuracao_agenda_id::text AS id, count\(\*\)::int AS quantidade,[\s\S]* FROM fechamentos\s+WHERE /;
+const FESTAS_NOVA = /^SELECT f\.configuracao_agenda_id::text AS id, count\(\*\)::int AS quantidade,[\s\S]* AND NOT EXISTS \(SELECT 1 FROM contratos c WHERE c\.fechamento_id = f\.id AND c\.status = 'CANCELADO'\)\s+GROUP BY /;
+const contagemDeFestas = ([v, n]: [string, string]) => FESTAS_ANTIGA.test(v) && FESTAS_NOVA.test(n);
+
 type Cfg = typeof import("./configuracao-unidade.ts");
 type Escopo = { estabelecimentoId: string | null; nome: string; configurado: boolean };
 type Rota = { GET(r: unknown): Promise<Response>; POST(r: unknown): Promise<Response> };
@@ -278,17 +283,19 @@ test("inércia fora do regime (antigo × novo): sem a 139, com 139+140 e regime 
     const empresas = await empresasForaDoRegime(a);
     const estrangeira = empresas[1]!.unidades[0]!;
     assert.equal((await a.query("SELECT to_regprocedure('public.kidmais139_em_regime(uuid)') IS NULL AS sem")).rows[0].sem, true, "modelo sem a 139");
-    assert.deepEqual(await compararForaDoRegime(a, empresas, estrangeira), [], "sem a 139: nenhum texto SQL muda");
+    const dif1 = await compararForaDoRegime(a, empresas, estrangeira);
+    assert.deepEqual(dif1.filter((d) => !contagemDeFestas(d)), [], "sem a 139: nenhum texto SQL muda, fora a contagem de festas");
 
     await instalarBase(a);
     const dif2 = await compararForaDoRegime(a, empresas, estrangeira);
-    assert.ok(dif2.length > 0);
-    for (const [v, n] of dif2) {
+    const unidades = dif2.filter((d) => !contagemDeFestas(d));
+    assert.ok(unidades.length > 0);
+    for (const [v, n] of unidades) {
       assert.match(v, UNIDADES_ANTIGA, "com a 139 só muda a consulta de unidades");
       assert.match(n, /LEFT JOIN public\.empresa_unidades_regime r ON r\.empresa_id = emp\.empresa_id/);
       assert.match(n, /ORDER BY u\.nome, u\.id::text$/);
     }
-    assert.equal(new Set(dif2.map(([, n]) => n)).size, 1, "uma única consulta nova (a do passo 1)");
+    assert.equal(new Set(unidades.map(([, n]) => n)).size, 1, "uma única consulta nova (a do passo 1)");
 
     const A = await cenario(a, 2);
     const repA = (await representante(a, A)).usuarioId;
