@@ -193,18 +193,22 @@ async function escopoValido(db: DbExecutor, empresaId: string, estabelecimentoId
   return escopo;
 }
 
-/** Festas não canceladas, de hoje em diante, marcadas em cada horário. */
+/**
+ * Festas não canceladas, de hoje em diante, marcadas em cada horário. O cancelamento de contrato assinado muda só
+ * contratos.status (o fechamento não vira CANCELADO), por isso o contrato também é conferido, como em kidmais019_ocupa.
+ */
 async function festasFuturas(db: DbExecutor, ids: string[]) {
   const mapa = new Map<string, HorarioAgenda["festasFuturas"]>();
   if (ids.length === 0) return mapa;
   const r = await db.query<{ id: string; quantidade: number; proxima: string; ultima: string }>(
-    `SELECT configuracao_agenda_id::text AS id, count(*)::int AS quantidade,
-            min(data_evento)::text AS proxima, max(data_evento)::text AS ultima
-       FROM fechamentos
-      WHERE configuracao_agenda_id = ANY($1::uuid[])
-        AND data_evento >= CURRENT_DATE
-        AND status <> 'CANCELADO'
-      GROUP BY configuracao_agenda_id`,
+    `SELECT f.configuracao_agenda_id::text AS id, count(*)::int AS quantidade,
+            min(f.data_evento)::text AS proxima, max(f.data_evento)::text AS ultima
+       FROM fechamentos f
+      WHERE f.configuracao_agenda_id = ANY($1::uuid[])
+        AND f.data_evento >= CURRENT_DATE
+        AND f.status <> 'CANCELADO'
+        AND NOT EXISTS (SELECT 1 FROM contratos c WHERE c.fechamento_id = f.id AND c.status = 'CANCELADO')
+      GROUP BY f.configuracao_agenda_id`,
     [ids],
   );
   for (const l of r.rows) mapa.set(l.id, { quantidade: Number(l.quantidade), proxima: l.proxima, ultima: l.ultima });
