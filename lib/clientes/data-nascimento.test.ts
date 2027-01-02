@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ERRO_NASCIMENTO, erroNascimento, idadeDaFesta, lerNascimento, textoIdadeDaFesta } from "./data-nascimento.ts";
+import { ERRO_NASCIMENTO, erroNascimento, idadeDaFesta, lerNascimento, temNascimento, textoIdadeDaFesta } from "./data-nascimento.ts";
 
 const FESTA = "2027-05-15", HOJE = "2027-01-02";
 const texto = (nascimento: string, festa = FESTA) => { const i = idadeDaFesta(nascimento, festa); return i && textoIdadeDaFesta(i); };
@@ -29,10 +29,25 @@ test("data guardada que não permite a conta não vira idade", () => {
 });
 
 test("a data aceita nunca passa de 120 anos na festa", () => {
-  assert.equal(erroNascimento("1907-01-01", FESTA, HOJE), null);
-  assert.equal(idadeDaFesta("1907-01-01", FESTA)?.idade, 120);
-  assert.equal(idadeDaFesta("1907-06-01", FESTA)?.idade, 120);
-  assert.equal(erroNascimento("1906-12-31", FESTA, HOJE), ERRO_NASCIMENTO.antiga);
+  for (const [nascimento, festa, idade] of [
+    ["1907-05-15", FESTA, 120], // completa 120 no dia
+    ["1907-06-01", FESTA, 120], // faz 120 em 17 dias
+    ["1906-07-15", FESTA, 120], // faz 121 em 61 dias: ainda conta 120
+    ["1906-07-14", FESTA, null], // faz 121 em 60 dias
+    ["1906-05-15", FESTA, null], // 121 no dia
+    ["1907-01-01", "2027-12-15", null], // a janela de 60 dias passa a virada do ano
+    ["1908-02-29", "2028-02-29", 120],
+    ["1908-02-29", "2028-12-31", null], // 28/02/2029 em 59 dias
+  ] as const) {
+    assert.equal(idadeDaFesta(nascimento, festa)?.idade ?? null, idade, `${nascimento} em ${festa}`);
+    assert.equal(erroNascimento(nascimento, festa, HOJE), idade === null ? ERRO_NASCIMENTO.antiga : null, `${nascimento} em ${festa}`);
+  }
+  assert.equal(erroNascimento("1900-01-01", "", HOJE), ERRO_NASCIMENTO.antiga, "sem data da festa, conta hoje");
+});
+
+test("só uma data de calendário dispensa a idade digitada", () => {
+  for (const sim of ["2020-12-01", "2024-02-29"]) assert.ok(temNascimento(sim));
+  for (const nao of ["2020-02-31", "01/12/2020", "", null, undefined, 20201201]) assert.ok(!temNascimento(nao), String(nao));
 });
 
 test("texto digitado: em branco passa; incompleta, inexistente, futura e antiga são recusadas", () => {

@@ -405,7 +405,8 @@ test("nascimento na proposta: cadastro sem data é completado uma vez, com hist�
     const theo = await crianca(cliente, null);
     const alheia = await crianca(await clientePf(f, cpfValido()), null);
     const existente = async () => ({ cliente: dadosCliente(cpf), identidade: { tipo: "CLIENTE_EXISTENTE", provaToken: await prova(f, cpf), atualizarCadastro: false } });
-    const data = nascido(DATA, 6, 61);
+    // Longe do limite de 60 dias, que é do teste da regra: aqui um 29/02 no caminho muda um dia.
+    const data = nascido(DATA, 6, 70);
 
     const p1 = await emitida(f);
     const v1 = await abrir(f, p1.token);
@@ -414,7 +415,7 @@ test("nascimento na proposta: cadastro sem data é completado uma vez, com hist�
     assert.equal((await a.query("SELECT data_nascimento FROM aniversariantes WHERE id = $1::uuid", [alheia])).rows[0].data_nascimento, null);
 
     await concluir(f, conclusao(p1.token, v1, { ...comum, aniversariante: { aniversarianteIdExistente: theo, nome: "", dataNascimento: data } }));
-    assert.equal((await fechamentoDa(p1.propostaId))[0].idade_aniversariante_evento, 5, "61 dias antes do aniversário: a idade do dia");
+    assert.equal((await fechamentoDa(p1.propostaId))[0].idade_aniversariante_evento, 5, "70 dias antes do aniversário: a idade do dia");
     assert.deepEqual((await criancas(cliente)).map((c) => c.nascimento), [data]);
     const historico = (await a.query<{ detalhe: string; origem: string }>(
       "SELECT detalhe, origem FROM eventos_historico_cliente WHERE entidade_id = $1::uuid AND tipo_evento = 'ANIVERSARIANTE_ATUALIZADO'", [theo])).rows;
@@ -424,10 +425,10 @@ test("nascimento na proposta: cadastro sem data é completado uma vez, com hist�
     assert.deepEqual(auditoria, [{ ator_tipo: "CLIENTE", dados_antes: { dataNascimento: null }, dados_depois: { dataNascimento: data } }]);
 
     // Segunda contratação com outra data: fica a guardada, e a idade sai dela.
-    const p2 = await emitida(f, { data: dia(171) });
+    const p2 = await emitida(f, { data: dia(190) });
     await concluir(f, conclusao(p2.token, await abrir(f, p2.token), { ...(await existente()),
-      aniversariante: { aniversarianteIdExistente: theo, nome: "", idade: 50, dataNascimento: nascido(DATA, 12, 10) } }));
-    assert.equal((await fechamentoDa(p2.propostaId))[0].idade_aniversariante_evento, 6, "60 dias antes: a idade que vai fazer");
+      aniversariante: { aniversarianteIdExistente: theo, nome: "", idade: 500, dataNascimento: nascido(DATA, 12, 10) } }));
+    assert.equal((await fechamentoDa(p2.propostaId))[0].idade_aniversariante_evento, 6, "50 dias antes: a idade que vai fazer");
     assert.deepEqual((await criancas(cliente)).map((c) => c.nascimento), [data]);
     assert.equal(await n("SELECT count(*)::int AS n FROM auditoria WHERE entidade_id = $1::uuid AND acao = 'ANIVERSARIANTE_ATUALIZADO'", [theo]), 1);
   });

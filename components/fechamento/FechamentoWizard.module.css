@@ -69,7 +69,7 @@
 .field .nascimentoErro { color: #b42318; font-weight: 600; }
 .publico .birthdayCard span { color: var(--muted); }
 .publico .field .nascimentoErro { color: var(--ia-rosa); }
-.idadeCalculada { display: flex; align-items: center; min-height: 50px; font-size: 17px; }
+.idadeCalculada { display: flex; align-items: center; min-height: 50px; padding: 12px 14px; border: 1px solid #467b69; border-radius: 13px; background: #16352f; color: var(--ia-menta, #80f5c4); font-size: 16px; font-weight: 600; }
 
 .optionGridTwo, .packageGrid, .paymentGrid, .additionalGrid, .summaryGrid, .valueCards, .formGrid, .packageDetails, .successSummary {
   display: grid; gap: 14px;

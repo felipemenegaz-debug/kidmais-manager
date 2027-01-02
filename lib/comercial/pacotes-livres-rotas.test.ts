@@ -192,6 +192,12 @@ test("envio do fechamento: a data de nascimento é opcional, chega ao serviço e
   assert.equal(nascimento(), null);
   assert.equal((await enviar({ dataNascimentoAniversariante: "2020-12-01", idadeAniversariante: "" })).status, 201);
   assert.equal(nascimento(), "2020-12-01");
+  // Com a data, a idade digitada não conta: ausente ou fora da faixa não recusa. Sem a data, continua recusando.
+  for (const idade of [undefined, 121]) {
+    assert.equal((await enviar({ dataNascimentoAniversariante: "2020-12-01", idadeAniversariante: idade })).status, 201, String(idade));
+    assert.equal(a.envios.at(-1)!.idadeAniversarianteEvento, null);
+    assert.equal((await enviar({ idadeAniversariante: idade })).status, 400, String(idade));
+  }
   const antes = a.envios.length;
   for (const ruim of ["01/12/2020", "2020-02-31", ""]) assert.equal((await enviar({ dataNascimentoAniversariante: ruim })).status, 400, ruim);
   assert.equal(a.envios.length, antes);

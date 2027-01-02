@@ -11,6 +11,7 @@ import { PricingServiceError } from "../../comercial/services/errors.ts";
 import { faltaEscolha } from "../../comercial/limites-escolhas.ts";
 import { buscarClienteCanonicoPorId, registrarEventoHistorico, type ClienteRecord } from "../../clientes/repositories/index.ts";
 import { camposFaltantesParaContrato, pessoaJuridicaDisponivel } from "../../clientes/services/index.ts";
+import { temNascimento } from "../../clientes/data-nascimento.ts";
 import { criarIdentityServiceComAmbiente } from "../../identidade/services/index.ts";
 import { exigirModeloCompativelNoFechamento } from "../services/modelo-pj.ts";
 import {
@@ -117,12 +118,13 @@ export const concluirSchema = z.object({
     z.object({ tipo: z.literal("CLIENTE_EXISTENTE"), provaToken: z.string().max(512).nullable().optional(), atualizarCadastro: z.boolean() }).strict(),
   ]),
   cliente: clienteSchema,
-  aniversariante: z.object({
+  // Com a data de nascimento, a idade é recalculada: a digitada não conta, não recusa e não muda o resumo da repetição.
+  aniversariante: z.preprocess((a) => a && typeof a === "object" && temNascimento((a as Record<string, unknown>).dataNascimento) ? { ...a, idade: null } : a, z.object({
     aniversarianteIdExistente: z.string().uuid().nullable().optional(),
     nome: z.string().trim().max(180),
     idade: z.number().int().min(0).max(120).nullable().optional(),
     dataNascimento: z.string().date().nullable().optional(),
-  }).strict(),
+  }).strict()),
   temaFesta: opcional(200),
   responsavelAdicionalNome: opcional(180),
   observacoesCliente: opcional(2000),
