@@ -654,3 +654,75 @@ test("D'' (rodada 3.1, P3-1 do Astra): revisarComercial sem customDb com BEGIN/C
     [p.aprovarPropria.festa, p.aprovarPropria.solicitacao])).rows[0]!;
   assert.equal(d.n, 1, "a decisão persistida é vista por outra conexão");
 });
+
+// ---------- Contagem de festas do horário depois do cancelamento (02/01/2027) ----------
+// Cancelar um contrato ASSINADO muda só contratos.status; o fechamento continua CONFIRMADO/AGUARDANDO_CONTRATO. A contagem de
+// "festas marcadas" do horário (Configurações > Agenda) olhava só o fechamento e prendia o horário para sempre.
+test("festa de contrato assinado e cancelado sai da contagem do horário: libera a data mínima, a edição e a remoção; a festa ativa continua contando", { timeout: 300_000 }, async () => {
+  const p = await comCommit(async () => {
+    const { c, nativo } = await empresaNativa("POR_HORARIO");
+    const horario = await id(a, `INSERT INTO configuracao_agenda (codigo, nome, horario_inicio_padrao, horario_fim_padrao, tolerancia_inicio_minutos, passo_inicio_minutos,
+        ordem_exibicao, empresa_id, capacidade) VALUES ($2, 'Dia', '10:00', '22:00', 0, 30, 1, $1::uuid, 1) RETURNING id`, [c.empresa, `DIA_${randomBytes(4).toString("hex").toUpperCase()}`]);
+    await catalogoNoTurno(a, c, horario);
+    const noHorario = { ...nativo, turno: horario };
+    const assinadas = [];
+    for (const data of [dia(240), dia(250)]) {
+      const e = await emitida(c, noHorario, data, "PIX_AVISTA");
+      await assinarComoCliente(e.contrato, e.cpf);
+      assinadas.push(e);
+    }
+    const semContrato = await festaNativa(c, noHorario, dia(230));
+    for (const capacidade of ["FESTA_CORRIGIR", "FESTA_OPERAR"])
+      await a.query(`INSERT INTO festa_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo) VALUES ($1::uuid, $2::uuid, $4, $3::uuid, 'Gestão sintética')`,
+        [c.empresa, c.membership, c.usuario, capacidade]);
+    return { c, horario, primeira: assinadas[0]!, ultima: assinadas[1]!, semContrato: semContrato.festa };
+  });
+  const festas = carregar<typeof import("../festas/service.ts")>("lib/festas/service.ts");
+  const contexto = () => ({ empresaId: p.c.empresa, usuarioId: p.c.usuario, requestId: randomUUID() });
+  const agenda = () => configuracaoUnidade.lerAgendaEscopo(executor(a), p.c.empresa, null);
+  const contagem = async () => (await agenda()).horarios.find((h) => h.id === p.horario)!.festasFuturas;
+  const desativar = (data: string) => porSavepoint(a)((tx) => configuracaoUnidade.desativarHorarioAPartirDe(tx, contexto(), p.horario, data));
+  /** Salva como a tela: `inicio` muda o horário; null o remove e deixa outro no lugar. */
+  const salvar = async (inicio: string | null) => {
+    const lida = await agenda();
+    const atual = lida.horarios.find((h) => h.id === p.horario)!;
+    const base = { inicio: atual.inicio, fim: atual.fim, dias: atual.dias, capacidade: atual.capacidade, saloes: [] };
+    return porSavepoint(a)((tx) => configuracaoUnidade.salvarAgendaEscopo(tx, {
+      versaoEsperada: lida.versaoAgenda, estabelecimentoId: null, modo: "FIXO", capacidadeTipo: "POR_HORARIO", limiteFestasDia: null, intervaloMinimoMinutos: 0, saloes: [],
+      horarios: [inicio === null ? { ...base, nome: "Outro" } : { ...base, id: atual.id, nome: atual.nome, inicio }],
+    }, contexto(), "CONFIGURACOES"));
+  };
+  const codigo = (esperado: string) => (e: unknown) => { assert.equal((e as { code?: string }).code, esperado, mensagem(e)); return true; };
+  /** A mesma ação da tela da festa (POST /api/admin/festas, 'cancelar_contratacao'). */
+  const cancelar = async (contrato: string) => {
+    const r = (await a.query<{ id: string; revisao: number; versao: string }>(`SELECT f.id::text AS id, f.revisao, cf.versao_vigente_id::text AS versao
+      FROM festas f JOIN contrato_fluxos cf ON cf.contrato_id = f.contrato_id WHERE f.contrato_id = $1::uuid`, [contrato])).rows[0]!;
+    await festas.comandarFesta(r.id, { acao: "cancelar_contratacao", chave: randomUUID(), revisao: Number(r.revisao), versaoId: r.versao, motivo: "Cliente desistiu (sintético)" },
+      { token: p.c.token, requestId: randomUUID(), userAgent: "contagem", empresaSolicitada: p.c.empresa });
+    const s = (await a.query<{ contrato: string; fechamento: string }>(`SELECT c.status AS contrato, f.status AS fechamento FROM contratos c JOIN fechamentos f ON f.id = c.fechamento_id
+      WHERE c.id = $1::uuid`, [contrato])).rows[0]!;
+    assert.equal(s.contrato, "CANCELADO");
+    assert.notEqual(s.fechamento, "CANCELADO", "causa: o cancelamento do contrato assinado não muda o fechamento");
+  };
+
+  await transacaoNova(p.c.empresa, async () => {
+    assert.deepEqual(await contagem(), { quantidade: 3, proxima: dia(230), ultima: dia(250) });
+    await assert.rejects(desativar(dia(241)), codigo("DATA_ANTES_DA_ULTIMA_FESTA"));
+    await cancelar(p.ultima.contrato);
+    assert.deepEqual(await contagem(), { quantidade: 2, proxima: dia(230), ultima: dia(240) }, "a cancelada sai; assinada e pedido sem contrato ficam");
+    // Data mínima: dia seguinte à última festa ATIVA, não à cancelada.
+    await assert.rejects(desativar(dia(240)), codigo("DATA_ANTES_DA_ULTIMA_FESTA"));
+    assert.equal((await desativar(dia(241))).festasMantidas, 2);
+    await porSavepoint(a)((tx) => configuracaoUnidade.cancelarDesativacao(tx, contexto(), p.horario));
+    await cancelar(p.primeira.contrato);
+    assert.deepEqual(await contagem(), { quantidade: 1, proxima: dia(230), ultima: dia(230) });
+    await assert.rejects(salvar("11:00"), codigo("HORARIO_COM_FESTAS"));
+    await assert.rejects(salvar(null), codigo("HORARIO_COM_FESTAS"));
+    await a.query(`UPDATE fechamentos SET status = 'CANCELADO' WHERE id = $1::uuid`, [p.semContrato]);
+    assert.deepEqual(await contagem(), { quantidade: 0, proxima: null, ultima: null });
+    assert.equal((await desativar(dia(0))).festasMantidas, 0, "sem festa ativa, dá para desativar a partir de hoje");
+    await a.query(`UPDATE configuracao_agenda SET desativado_a_partir_de = NULL WHERE id = $1::uuid`, [p.horario]);
+    assert.equal((await salvar("11:00")).horarios.find((h) => h.id === p.horario)?.inicio, "11:00", "editar");
+    assert.equal((await salvar(null)).horarios.some((h) => h.id === p.horario), false, "remover");
+  });
+});
