@@ -305,6 +305,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   precos_adicional: { SEM_DADO_PESSOAL: "observacoes" },
   precos_pacote: { SEM_DADO_PESSOAL: "categoria_horario observacoes tipo_calculo" },
   // 151: o nome de referência da cliente, as condições congeladas e o motivo interno são da negociação (como observacoes_negociacao).
+  // 186: o nome da opção é o rótulo que a equipe dá ao pacote (Essencial, Completa), sem dado da cliente.
+  proposta_fechamento_opcoes: { SEM_DADO_PESSOAL: "nome" },
   proposta_fechamento_versao_adicionais: { SEM_DADO_PESSOAL: "nome_aplicado unidade_cobranca_aplicada" },
   proposta_fechamento_versao_buffet: { SEM_DADO_PESSOAL: "categoria_nome_publicado chave item_nome_publicado" },
   proposta_fechamento_versoes: { CONTRATO: "conteudo motivo_interno", SEM_DADO_PESSOAL: "chave_publicacao conteudo_hash resumo_entradas" },

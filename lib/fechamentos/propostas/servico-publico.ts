@@ -21,6 +21,7 @@ import { criarFechamentoNegociadoNaTransacao, type AdicionalNegociado } from "..
 import { gravarEscolhasBuffet } from "../services/escolhas-buffet.service.ts";
 import { FechamentoServiceError } from "../services/errors.ts";
 import type { CategoriaHorario, FormaPagamentoPretendida } from "../repositories/models.ts";
+import { conjuntoDaVersao, opcoesDaProposta, versaoDaConclusao, type LinhaOpcao } from "./conjunto.ts";
 import { PropostaError } from "./erros.ts";
 import { propostaIndisponivel } from "./empresa-publica.ts";
 import { selarContextoProposta } from "./contexto-identificacao.ts";
@@ -154,6 +155,27 @@ async function propostaPeloToken(tx: DbExecutor, empresaId: string, token: strin
       ${travar ? "FOR UPDATE OF p" : ""}`, [empresaId, sha256Hex(token)])).rows[0] ?? null;
 }
 
+type VersaoPublica = Pick<LinhaPublica, "versao_id" | "conteudo" | "conteudo_hash" | "valida_ate" | "estabelecimento_id" | "pacote_id" | "tabela_preco_id" | "preco_pacote_id">;
+
+/**
+ * Orçamento com opções (186): as opções publicadas JUNTO com a vigente, na ordem, com a versão de cada uma; null = um pacote só.
+ * A proposta já foi achada pela empresa e pelo token; versão de outro conjunto, de outra proposta ou de outra empresa não entra.
+ */
+async function opcoesEmVigor(tx: DbExecutor, empresaId: string, p: LinhaPublica): Promise<Array<{ opcao: LinhaOpcao; versao: VersaoPublica }> | null> {
+  const conjunto = conjuntoDaVersao(await opcoesDaProposta(tx, empresaId, p.id), p.versao_id);
+  if (!conjunto) return null;
+  const versoes = (await tx.query<VersaoPublica>(
+    `SELECT v.id::text AS versao_id, v.conteudo, v.conteudo_hash, v.valida_ate::text AS valida_ate, v.estabelecimento_id::text AS estabelecimento_id,
+            v.pacote_id::text AS pacote_id, v.tabela_preco_id::text AS tabela_preco_id, v.preco_pacote_id::text AS preco_pacote_id
+       FROM proposta_fechamento_versoes v
+      WHERE v.empresa_id = $1::uuid AND v.proposta_id = $2::uuid AND v.publicada AND v.id = ANY($3::uuid[])`,
+    [empresaId, p.id, conjunto.map((o) => o.versaoId)])).rows;
+  const porId = new Map(versoes.map((v) => [v.versao_id, v]));
+  // Conjunto incompleto nunca é oferecido pela metade (a 186 publica todas juntas).
+  if (conjunto.some((o) => !porId.has(o.versaoId))) throw propostaIndisponivel();
+  return conjunto.map((opcao) => ({ opcao, versao: porId.get(opcao.versaoId)! }));
+}
+
 /** Unidade da VERSÃO conferida no tenant (R3-2): a mesma decisão de escopo; divergente ou inválida = indisponível. */
 async function unidadeDaVersao(tx: DbExecutor, empresaId: string, estabelecimentoId: string | null) {
   try {
@@ -163,6 +185,19 @@ async function unidadeDaVersao(tx: DbExecutor, empresaId: string, estabeleciment
   } catch {
     return null;
   }
+}
+
+/** Orçamento com opções já concluído: nome e valor da opção que virou pedido; null = um pacote só. */
+async function opcaoConcluida(tx: DbExecutor, empresaId: string, propostaId: string) {
+  const opcoes = await opcoesDaProposta(tx, empresaId, propostaId);
+  if (!opcoes.length) return null;
+  const versaoId = await versaoDaConclusao(tx, empresaId, propostaId);
+  const opcao = opcoes.find((o) => o.versaoId === versaoId);
+  if (!opcao) return null;
+  const versao = (await tx.query<{ conteudo: ConteudoProposta }>(
+    `SELECT conteudo FROM proposta_fechamento_versoes WHERE id = $1::uuid AND empresa_id = $2::uuid AND proposta_id = $3::uuid AND publicada`,
+    [versaoId, empresaId, propostaId])).rows[0];
+  return versao ? { nome: opcao.nome, valorContratoCentavos: versao.conteudo.composicao.valorContratoCentavos } : null;
 }
 
 async function protocoloDaProposta(tx: DbExecutor, empresaId: string, propostaId: string) {
@@ -200,10 +235,15 @@ export function vistaDoCliente(c: ConteudoProposta, versaoId: string, conteudoHa
 }
 export type VistaProposta = ReturnType<typeof vistaDoCliente>;
 
+/** Uma opção do orçamento para a família: a vista de sempre, com o nome e o selo de recomendada. */
+export type VistaOpcao = VistaProposta & { nome: string; recomendada: boolean };
+
 export type RespostaAbrir =
-  | (VistaProposta & { contextoIdentificacao: string | null })
+  /** `opcoes` só no orçamento com 2 ou 3; os campos de cima são os da recomendada. */
+  | (VistaProposta & { contextoIdentificacao: string | null; opcoes?: VistaOpcao[] })
   | { situacao: "EXPIRADA" }
-  | { situacao: "CONCLUIDA"; protocolo: string | null };
+  /** `opcao` só no orçamento com 2 ou 3: a que virou pedido, como a família a escolheu (a revisão posterior não muda isto). */
+  | { situacao: "CONCLUIDA"; protocolo: string | null; opcao?: { nome: string; valorContratoCentavos: number } };
 
 /**
  * Abre a proposta (leitura): mesma recusa para token inexistente, de outra empresa, substituído e proposta cancelada.
@@ -215,13 +255,21 @@ export async function abrirProposta(tx: DbExecutor, empresaId: string, raw: unkn
   await exigirPropostasInstaladas(tx);
   const p = await propostaPeloToken(tx, empresaId, parsed.data.token, false);
   if (!p) throw propostaIndisponivel();
-  if (p.situacao === "CONCLUIDA") return { situacao: "CONCLUIDA", protocolo: await protocoloDaProposta(tx, empresaId, p.id) };
+  if (p.situacao === "CONCLUIDA") {
+    const opcao = await opcaoConcluida(tx, empresaId, p.id);
+    return { situacao: "CONCLUIDA", protocolo: await protocoloDaProposta(tx, empresaId, p.id), ...(opcao ? { opcao } : {}) };
+  }
   if (p.situacao !== "EMITIDA" || !p.conteudo || !p.versao_id || !p.conteudo_hash) throw propostaIndisponivel();
   if (!(await unidadeDaVersao(tx, empresaId, p.estabelecimento_id))) throw propostaIndisponivel();
   if (p.vencida) return { situacao: "EXPIRADA" };
   // Contexto curto e selado da identificação (P1-1): só uma abertura VÁLIDA (EMITIDA, vigente, unidade conferida) o recebe,
   // preso ao hash DESTE token (r2, P1): gerar novo link revoga o selo da abertura anterior.
-  return { ...vistaDoCliente(p.conteudo, p.versao_id, p.conteudo_hash), contextoIdentificacao: selarContextoProposta(empresaId, p.id, sha256Hex(parsed.data.token)) };
+  const opcoes = await opcoesEmVigor(tx, empresaId, p);
+  return {
+    ...vistaDoCliente(p.conteudo, p.versao_id, p.conteudo_hash), contextoIdentificacao: selarContextoProposta(empresaId, p.id, sha256Hex(parsed.data.token)),
+    ...(opcoes ? { opcoes: opcoes.map(({ opcao, versao }) => ({ ...vistaDoCliente(versao.conteudo!, versao.versao_id!, versao.conteudo_hash!),
+      nome: opcao.nome, recomendada: opcao.recomendada })) } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -397,10 +445,10 @@ export async function camposComerciaisDaVersao(
  *  1. empresa FOR KEY SHARE e 2. configuração da agenda compartilhada (travarConfiguracaoAgenda KEY_SHARE);
  *  3. proposta FOR UPDATE (pela empresa e pelo hash do token);
  *  4. REPETIÇÃO (mesma chave e mesmo resumo = só o protocolo; antes de prova, agenda e validade);
- *  5. situação, versão, hash e validade (relógio corrente);
+ *  5. situação, versão (no orçamento com opções, a escolhida entre as publicadas juntas), hash e validade (relógio corrente);
  *  6. cliente (prova/cadastro, FOR NO KEY UPDATE); 7. aniversariante; 8. data (advisory);
  *  9. revalidação física e salão da VERSÃO (sem regra comercial); 10. reancoragem da referência (R2-7);
- * 11. unidade publicada × a que o Core gravaria (R4-2); 12. INSERT do fechamento; 13. proposta CONCLUIDA.
+ * 11. unidade publicada × a que o Core gravaria (R4-2); 12. a escolhida vira a vigente e INSERT do fechamento; 13. proposta CONCLUIDA.
  */
 export async function concluirProposta(tx: DbExecutor, empresaId: string, raw: unknown, ctx: ContextoPublico): Promise<RespostaConclusao> {
   const entrada = concluirSchema.parse(raw);
@@ -428,6 +476,11 @@ export async function concluirProposta(tx: DbExecutor, empresaId: string, raw: u
   // 5.
   if (p.situacao === "CONCLUIDA") recusar("PROPOSTA_JA_CONCLUIDA", "Esta proposta já foi concluída. Fale com o buffet se precisar de ajuda.", 409);
   if (p.situacao !== "EMITIDA" || !p.conteudo || !p.versao_id || !p.conteudo_hash) throw propostaIndisponivel();
+  // O navegador só diz QUAL opção; valores, pacote e cardápio são os da versão dela, congelada na publicação.
+  const versaoVigenteId = p.versao_id;
+  const opcoes = await opcoesEmVigor(tx, empresaId, p);
+  const escolhida = opcoes?.find((o) => o.versao.versao_id === entrada.versaoId) ?? null;
+  if (escolhida) Object.assign(p, escolhida.versao);
   if (p.versao_id !== entrada.versaoId || p.conteudo_hash !== entrada.conteudoHash) {
     recusar("PROPOSTA_REVISADA", "O buffet publicou uma revisão desta proposta. Confira a nova versão antes de concluir.", 409);
   }
@@ -516,7 +569,11 @@ export async function concluirProposta(tx: DbExecutor, empresaId: string, raw: u
   if ((decidida.estabelecimentoId ?? null) !== (p.estabelecimento_id ?? null)) precisaRevisao("UNIDADE_DIVERGENTE");
 
   const buffet = await escolhasDaVersao(tx, p.versao_id, c, entrada.buffet);
-  // 12.
+  // 12. Só a escolhida vira pedido (regra 8): a 151 exige que o fechamento aponte para a vigente e não deixa a conclusão trocá-la,
+  // então a troca vem antes, sob a mesma trava. As outras opções ficam no histórico.
+  if (p.versao_id !== versaoVigenteId) {
+    await tx.query(`UPDATE propostas_fechamento SET versao_vigente_id = $3::uuid WHERE id = $1::uuid AND empresa_id = $2::uuid`, [p.id, empresaId, p.versao_id]);
+  }
   const { fechamento } = await criarFechamentoNegociadoNaTransacao({
     propostaId: p.id, empresaId, estabelecimentoId: p.estabelecimento_id,
     ...comerciais,
@@ -545,8 +602,9 @@ export async function concluirProposta(tx: DbExecutor, empresaId: string, raw: u
   await tx.query(
     `INSERT INTO auditoria (ator_tipo, usuario_id, acao, entidade_tipo, entidade_id, dados_antes, dados_depois, justificativa, origem, request_id, ip, user_agent)
      VALUES ('CLIENTE', NULL, 'PROPOSTA_FECHAMENTO_CONCLUIDA', 'PROPOSTA_FECHAMENTO', $1::uuid, $2::jsonb, $3::jsonb, NULL, $4, $5, $6, $7)`,
-    [p.id, JSON.stringify({ empresaId, situacao: "EMITIDA", versaoVigenteId: p.versao_id }),
-      JSON.stringify({ empresaId, situacao: "CONCLUIDA", fechamentoId: fechamento.id, valorContratoCentavos: c.composicao.valorContratoCentavos }),
+    [p.id, JSON.stringify({ empresaId, situacao: "EMITIDA", versaoVigenteId }),
+      JSON.stringify({ empresaId, situacao: "CONCLUIDA", fechamentoId: fechamento.id, valorContratoCentavos: c.composicao.valorContratoCentavos,
+        ...(escolhida ? { versaoVigenteId: p.versao_id, opcaoEscolhida: escolhida.opcao.nome, opcoesNaoEscolhidas: opcoes!.filter((o) => o !== escolhida).map((o) => o.opcao.nome) } : {}) }),
       ORIGEM_AUDITORIA, ctx.requestId, ctx.ip, ctx.userAgent?.slice(0, 1000) ?? null]);
   return { protocolo: protocoloDoFechamento(fechamento.id), status: fechamento.status, repetida: false };
 }

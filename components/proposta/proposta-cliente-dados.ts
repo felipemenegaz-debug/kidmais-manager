@@ -25,6 +25,32 @@ export const CADASTRO_VAZIO = {
 };
 export type Cadastro = typeof CADASTRO_VAZIO;
 
+/** O que a consulta do CEP preenche. Número e complemento são sempre da pessoa. */
+const CAMPOS_DO_CEP = ["logradouro", "bairro", "cidade", "uf"] as const;
+export type CampoDoCep = (typeof CAMPOS_DO_CEP)[number];
+
+/**
+ * Outro CEP completo na tela: rua, bairro, cidade e UF do CEP anterior (`dono`) saem na hora, para nunca seguirem com o CEP
+ * novo, nem se a busca falhar. De volta ao CEP do cadastro comprovado (`base`), volta o endereço salvo.
+ */
+export function trocarCep(atual: Cadastro, cepNaTela: string, dono: string, base: Cadastro | null): Cadastro {
+  const novo = { ...atual, cep: cepNaTela }, cep = somenteDigitos(cepNaTela);
+  if (cep === dono) return novo;
+  const salvo = base && somenteDigitos(base.cep) === cep ? base : null;
+  if (salvo || dono) for (const k of CAMPOS_DO_CEP) novo[k] = salvo ? salvo[k] : "";
+  return novo;
+}
+
+/** Junta o endereço achado. Fica o que a pessoa escreveu durante a busca (`mexidos`); com `soVazios` (CEP do endereço já salvo ou na tela), completa só o que falta. */
+export function aplicarCep(
+  atual: Cadastro, achado: Record<CampoDoCep | "cep", string>, soVazios: boolean, mexidos: ReadonlySet<CampoDoCep>,
+): Cadastro {
+  if (somenteDigitos(atual.cep) !== achado.cep) return atual;
+  const novo = { ...atual };
+  for (const k of CAMPOS_DO_CEP) if (!mexidos.has(k) && achado[k] && !(soVazios && atual[k].trim())) novo[k] = achado[k];
+  return novo;
+}
+
 /** Cadastro do contexto da identidade (cliente existente) no formato do formulário. */
 export function cadastroDoContexto(c: Record<string, string | null | undefined>): Cadastro {
   const t = (v: string | null | undefined) => v ?? "";
@@ -194,4 +220,48 @@ export function acompanharAbertura(empresa: string, j: JanelaComEventos, novoId:
 /** Depois do protocolo: a credencial desta aba não é mais necessária. */
 export function esquecerAbertura(empresa: string, j: JanelaDaAba) {
   esquecerTodas(empresa, j);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Orçamento com 2 ou 3 opções (186)
+
+type ItensDaOpcao = {
+  pacoteComposicao: { inclusos: Array<{ nome: string }>; itensEspecificos: Array<{ nome: string }>; buffet: Array<{ nome: string; escolhasMax: number }> };
+  adicionais: Array<{ nome: string }>;
+};
+
+const escolhasDoCardapio = (n: number) => (n === 1 ? "1 escolha" : `até ${n} escolhas`);
+
+/** Itens do pacote congelado de uma opção: nome → quantidade de escolhas do cardápio (0 = item comum). */
+function itensDoPacote(o: ItensDaOpcao) {
+  const c = o.pacoteComposicao;
+  return new Map([...[...c.inclusos, ...c.itensEspecificos].map((i) => [i.nome.trim(), 0] as const), ...c.buffet.map((b) => [b.nome.trim(), b.escolhasMax] as const)]);
+}
+
+/**
+ * O que muda entre as opções, tirado do pacote congelado de cada uma (nada é digitado pelo buffet): `comuns` = em todas; `aMais[i]` = só
+ * o que a opção i tem além disso; `linhas` = item por item. A categoria do cardápio é a mesma pelo NOME: com quantidades diferentes ela
+ * está em todas, "a mais" só em quem tem mais que a menor, e a comparação mostra a quantidade. Adicional contratado conta como "tem":
+ * o mesmo item pago numa opção e incluído no pacote de outra não aparece como falta.
+ */
+export function compararOpcoes(opcoes: ItensDaOpcao[]) {
+  const pacotes = opcoes.map(itensDoPacote);
+  const adicionais = opcoes.map((o) => new Set(o.adicionais.map((a) => a.nome.trim())));
+  const comQuantidade = (item: string, n: number) => (n ? `${item} (${escolhasDoCardapio(n)})` : item);
+  const emTodas = new Map([...(pacotes[0] ?? [])].filter(([item]) => pacotes.every((p) => p.has(item)))
+    .map(([item]) => [item, Math.min(...pacotes.map((p) => p.get(item)!))] as const));
+  const todos = [...new Set([...pacotes.flatMap((p) => [...p.keys()]), ...adicionais.flatMap((a) => [...a])])];
+  return {
+    comuns: [...emTodas].map(([item, n]) => comQuantidade(item, n)),
+    aMais: pacotes.map((p) => [...p].filter(([item, n]) => !emTodas.has(item) || n > emTodas.get(item)!).map(([item, n]) => comQuantidade(item, n))),
+    linhas: todos.map((item) => ({ item, celulas: opcoes.map((_, i) => {
+      const n = pacotes[i].get(item);
+      return n ? escolhasDoCardapio(n) : n === 0 || adicionais[i].has(item) ? "Sim" : "Não";
+    }) })).filter((l) => new Set(l.celulas).size > 1),
+  };
+}
+
+/** Opção em foco: a que a família marcou, se ainda existe na proposta aberta; senão, a recomendada. */
+export function opcaoEmFoco<T extends { versaoId: string; recomendada: boolean }>(opcoes: T[], marcada: string | null): T {
+  return opcoes.find((o) => o.versaoId === marcada) ?? opcoes.find((o) => o.recomendada) ?? opcoes[0];
 }

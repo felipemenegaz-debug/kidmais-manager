@@ -9,6 +9,13 @@ export type FormaPagamento = 'PIX_AVISTA' | 'PIX_PARCELADO' | 'CARTAO_CIELO';
 /** `escolhas`: itens já gravados num adicional de categoria do buffet; a tela não os edita, mas os reenvia intactos. */
 export type AdicionalEscolhido = { codigo: string; nome: string; quantidade: string; escolhas?: string[] };
 
+/**
+ * Orçamento com opções (186): o que é de cada opção. `valorAuto` = o valor é o da tabela, preenchido pela tela enquanto ninguém o
+ * digita (só com a chave das opções ligada); a cobrança acompanha.
+ */
+export type OpcaoFormulario = { nome: string; pacote: string; cobranca: Cobranca; valor: string; valorAuto: boolean; adicionais: AdicionalEscolhido[] };
+
+/** Os campos do pacote no formulário são os da opção ABERTA; `opcoes` vazia = um pacote só, como sempre. */
 export type Formulario = {
   nomeReferencia: string;
   unidadeId: string;
@@ -20,7 +27,11 @@ export type Formulario = {
   minimoFaturavel: string;
   cobranca: Cobranca;
   valor: string;
+  valorAuto: boolean;
   adicionais: AdicionalEscolhido[];
+  opcoes: OpcaoFormulario[];
+  aberta: number;
+  recomendada: number;
   formaPagamento: FormaPagamento;
   pixEntrada: string;
   pixParcela: string;
@@ -171,10 +182,12 @@ export function validadePadrao(agora = new Date()) {
   return `${p.ano}-${dois(p.mes)}-${dois(p.dia)}T23:59`;
 }
 
-export function formularioVazio(inicial?: { unidadeId?: string; data?: string; pacote?: string } | null): Formulario {
+const UM_PACOTE = { opcoes: [] as OpcaoFormulario[], aberta: 0, recomendada: 0 };
+
+export function formularioVazio(inicial?: { unidadeId?: string; data?: string; pacote?: string } | null, valorAuto = false): Formulario {
   return {
     nomeReferencia: '', unidadeId: inicial?.unidadeId ?? '', data: inicial?.data ?? '', horario: '', pacote: inicial?.pacote ?? '',
-    convidados: '', minimoFaturavel: '', cobranca: 'POR_CONVIDADO', valor: '', adicionais: [], formaPagamento: 'PIX_AVISTA',
+    convidados: '', minimoFaturavel: '', cobranca: 'POR_CONVIDADO', valor: '', valorAuto, adicionais: [], ...UM_PACOTE, formaPagamento: 'PIX_AVISTA',
     pixEntrada: '', pixParcela: '', pixParcelas: '', salaoId: '', validaAte: validadePadrao(), motivoInterno: '',
   };
 }
@@ -226,6 +239,7 @@ export function formularioDaProposta(
       convidados: String(e.convidados ?? ''), minimoFaturavel: String(e.minimoFaturavel ?? ''),
       cobranca: cob?.modo ?? 'POR_CONVIDADO',
       valor: reaisDe(cob?.modo === 'VALOR_FECHADO' ? cob.valorCentavos : cob?.valorPorConvidadoCentavos),
+      valorAuto: false, ...UM_PACOTE,
       adicionais: (e.adicionais ?? []).map((a) => ({
         codigo: a.codigo, quantidade: String(a.quantidade), nome: conteudo.adicionais.find((c) => c.codigo === a.codigo)?.nome ?? a.codigo,
         ...(a.escolhas?.length ? { escolhas: [...a.escolhas] } : {}),
@@ -243,6 +257,7 @@ export function formularioDaProposta(
     pacote: idDoPacoteNaLista(conteudo.pacote.codigo, pacotes),
     convidados: String(conteudo.convidados.reais), minimoFaturavel: String(conteudo.convidados.minimoFaturavel),
     cobranca: conteudo.cobranca.modo, valor: reaisDe(conteudo.cobranca.centavos),
+    valorAuto: false, ...UM_PACOTE,
     adicionais: conteudo.adicionais.map((a) => ({
       codigo: a.codigo, nome: a.nome, quantidade: String(a.quantidade), ...(a.escolhas?.length ? { escolhas: [...a.escolhas] } : {}),
     })),
@@ -251,6 +266,108 @@ export function formularioDaProposta(
     pixParcelas: pix?.quantidadeParcelas ? String(pix.quantidadeParcelas) : '',
     salaoId: conteudo.salao?.id ?? '', validaAte: validadeLocal(validaAte ?? conteudo.validaAte), motivoInterno: motivoInterno ?? '',
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Orçamento com 2 ou 3 opções (186)
+
+export const LETRAS = ['A', 'B', 'C'] as const;
+export const MAXIMO_DE_OPCOES = 3;
+export const LIMITE_NOME_OPCAO = 40;
+const CAMPOS_DA_OPCAO = ['pacote', 'cobranca', 'valor', 'valorAuto', 'adicionais'] as const;
+const daOpcao = ({ pacote, cobranca, valor, valorAuto, adicionais }: Omit<OpcaoFormulario, 'nome'>) => ({ pacote, cobranca, valor, valorAuto, adicionais });
+
+/** As partes do formulário: as opções, ou o pacote único (sem nome). */
+export function partesDoFormulario(f: Formulario): OpcaoFormulario[] {
+  return f.opcoes.length ? f.opcoes : [{ nome: '', ...daOpcao(f) }];
+}
+
+/** Muda campos do formulário; o que é da opção aberta vai também para a lista de opções (uma fonte só para o envio). */
+export function comMudanca(f: Formulario, mudanca: Partial<Formulario>): Formulario {
+  const novo = { ...f, ...mudanca };
+  if (!f.opcoes.length || !CAMPOS_DA_OPCAO.some((c) => c in mudanca)) return novo;
+  return { ...novo, opcoes: f.opcoes.map((o, i) => (i === f.aberta ? { nome: o.nome, ...daOpcao(novo) } : o)) };
+}
+
+/** Abre outra opção para editar: só troca o que está na tela; nada do orçamento muda. */
+export function abrirOpcao(f: Formulario, i: number): Formulario {
+  const o = f.opcoes[i];
+  return o ? { ...f, aberta: i, ...daOpcao(o) } : f;
+}
+
+/** Nome sugerido: o do pacote sem "Festa" na frente; já usado em outra opção, "Opção B". */
+export function nomeSugerido(nomeDoPacote: string, i: number, outros: string[]) {
+  const nome = nomeDoPacote.trim().replace(/^festa\s+/i, '').slice(0, LIMITE_NOME_OPCAO).trim();
+  const usado = outros.some((o) => o.trim().toLowerCase() === nome.toLowerCase());
+  return nome && !usado ? nome : `Opção ${LETRAS[i]}`;
+}
+
+/** Oferece mais uma opção (a primeira vez separa o pacote atual como a A, recomendada) e abre a nova. */
+export function adicionarOpcao(f: Formulario, pacotes: Array<{ id: string; nome: string }>): Formulario {
+  const nomeDo = (id: string) => pacotes.find((p) => p.id === id)?.nome ?? '';
+  const atuais = f.opcoes.length ? f.opcoes : [{ nome: nomeSugerido(nomeDo(f.pacote), 0, []), ...daOpcao(f) }];
+  if (atuais.length >= MAXIMO_DE_OPCOES) return f;
+  const pacote = pacotes.find((p) => !atuais.some((o) => o.pacote === p.id))?.id ?? '';
+  const nova: OpcaoFormulario = { nome: nomeSugerido(nomeDo(pacote), atuais.length, atuais.map((o) => o.nome)), pacote, cobranca: 'VALOR_FECHADO', valor: '', valorAuto: true, adicionais: [] };
+  return abrirOpcao({ ...f, opcoes: [...atuais, nova], recomendada: f.opcoes.length ? f.recomendada : 0 }, atuais.length);
+}
+
+/** Retira a opção aberta; com uma só restando, volta a ser proposta de um pacote. */
+export function retirarOpcao(f: Formulario): Formulario {
+  const restam = f.opcoes.filter((_, i) => i !== f.aberta);
+  if (!restam.length) return f;
+  if (restam.length === 1) return { ...f, ...daOpcao(restam[0]), ...UM_PACOTE };
+  const recomendada = f.recomendada === f.aberta ? 0 : f.recomendada > f.aberta ? f.recomendada - 1 : f.recomendada;
+  return abrirOpcao({ ...f, opcoes: restam, recomendada }, Math.min(f.aberta, restam.length - 1));
+}
+
+/** Troca o pacote da parte aberta: adicionais são do pacote; com `comTabela`, o valor volta ao da tabela e o nome acompanha. */
+export function trocarPacote(f: Formulario, pacote: string, pacotes: Array<{ id: string; nome: string }>, comTabela: boolean): Formulario {
+  const nomeDo = (id: string) => pacotes.find((p) => p.id === id)?.nome ?? '';
+  const outros = f.opcoes.filter((_, i) => i !== f.aberta).map((o) => o.nome);
+  const atual = f.opcoes[f.aberta];
+  const nomeAutomatico = atual && (!atual.nome.trim() || atual.nome === `Opção ${LETRAS[f.aberta]}` || atual.nome === nomeSugerido(nomeDo(atual.pacote), f.aberta, outros));
+  const novo = comMudanca(f, { pacote, adicionais: [], ...(comTabela ? { valor: '', valorAuto: true } : {}) });
+  if (!nomeAutomatico) return novo;
+  return { ...novo, opcoes: novo.opcoes.map((o, i) => (i === f.aberta ? { ...o, nome: nomeSugerido(nomeDo(pacote), i, outros) } : o)) };
+}
+
+/** Formulário de um conjunto gravado: o comum vem da recomendada; cada opção, do próprio conteúdo congelado. */
+export function formularioDoConjunto(opcoes: Array<{ nome: string; recomendada: boolean; conteudo: ConteudoCongelado }>,
+  motivoInterno: string | null, validaAte: string | null, pacotes: Array<{ id: string }>): Formulario {
+  const formularios = opcoes.map((o) => formularioDaProposta(o.conteudo, motivoInterno, validaAte, pacotes));
+  const recomendada = Math.max(0, opcoes.findIndex((o) => o.recomendada));
+  return { ...formularios[recomendada], opcoes: formularios.map((f, i) => ({ nome: opcoes[i].nome, ...daOpcao(f) })), aberta: recomendada, recomendada };
+}
+
+/** Preço da tabela lido do servidor para uma parte: null = a tabela não tem preço para este caso. */
+export type PrecoDaTabela = { modo: Cobranca; centavos: number };
+
+/** Convidados reais e cobrados (o maior entre os reais e o mínimo faturável), ou null enquanto não der para saber. */
+export function convidadosDoPreco(f: Pick<Formulario, 'convidados' | 'minimoFaturavel'>) {
+  const reais = lerInteiro(f.convidados, 1, LIMITE_CONVIDADOS);
+  const minimo = f.minimoFaturavel.trim() ? lerInteiro(f.minimoFaturavel, 1, LIMITE_CONVIDADOS) : reais;
+  return 'valor' in reais && 'valor' in minimo ? { reais: reais.valor, cobrados: Math.max(reais.valor, minimo.valor) } : null;
+}
+
+/** Endereço da leitura do preço de um pacote para a festa do formulário; null enquanto falta data, horário ou convidados. */
+export function consultaDoPreco(f: Formulario, pacote: string) {
+  const { configuracaoId } = partesDoHorario(f.horario);
+  const convidados = convidadosDoPreco(f);
+  if (!f.data || !configuracaoId || !pacote || convidados === null) return null;
+  return `/api/admin/propostas-fechamento/preco-tabela?${new URLSearchParams({ pacote, data: f.data, configuracaoId, convidados: String(convidados.reais), cobrados: String(convidados.cobrados) })}`;
+}
+
+/** Valor em vigor de uma parte: o digitado, ou o da tabela enquanto ninguém digitou. Sem preço lido, o campo fica vazio. */
+export function valorDaParte(o: Pick<OpcaoFormulario, 'cobranca' | 'valor' | 'valorAuto'>, preco: PrecoDaTabela | null | undefined) {
+  if (!o.valorAuto) return { cobranca: o.cobranca, valor: o.valor };
+  return preco ? { cobranca: preco.modo, valor: reaisDe(preco.centavos) } : { cobranca: o.cobranca, valor: '' };
+}
+
+/** Formulário com os valores da tabela no lugar dos automáticos, para montar o envio. */
+export function comPrecosDaTabela(f: Formulario, precoDe: (pacote: string) => PrecoDaTabela | null | undefined): Formulario {
+  const aplicar = <T extends OpcaoFormulario | Formulario>(o: T): T => ({ ...o, ...valorDaParte(o, precoDe(o.pacote)) });
+  return { ...aplicar(f), opcoes: f.opcoes.map(aplicar) };
 }
 
 /** Inteiro digitado (só dígitos) dentro de [min, max]: vazio, valor ou inválido. */
@@ -285,49 +402,86 @@ export function condicaoPixDoFormulario(f: Pick<Formulario, 'pixEntrada' | 'pixP
   return { condicao: vazia ? null : condicao };
 }
 
-/** Formulário → entrada das rotas, ou a lista do que falta preencher ou corrigir (antes de chamar o servidor). */
-export function entradaDoFormulario(f: Formulario): { entrada: Record<string, unknown> } | { faltando: string[] } {
+/** Pacote, cobrança e adicionais de uma parte (o pacote único ou uma opção) → o que a rota espera, ou o que falta. */
+function lerParte(o: OpcaoFormulario): { parte: Record<string, unknown> } | { faltando: string[] } {
   const faltando: string[] = [];
-  const h = partesDoHorario(f.horario);
-  const convidadosLido = lerInteiro(f.convidados, 1, LIMITE_CONVIDADOS);
-  const minimoLido = f.minimoFaturavel.trim() ? lerInteiro(f.minimoFaturavel, 1, LIMITE_CONVIDADOS) : convidadosLido;
-  const valorLido = lerDinheiro(f.valor);
-  const validade = validadeIso(f.validaAte);
-  const rotuloValor = f.cobranca === 'VALOR_FECHADO' ? 'valor fechado' : 'valor por convidado';
-  if (!f.nomeReferencia.trim()) faltando.push('nome de referência');
-  if (!f.data) faltando.push('data');
-  if (!h.configuracaoId) faltando.push('horário');
-  if (!f.pacote) faltando.push('pacote');
-  if (!('valor' in convidadosLido)) faltando.push(`convidados (número inteiro de 1 a ${LIMITE_CONVIDADOS})`);
-  if (!('valor' in minimoLido)) faltando.push(`mínimo faturável (número inteiro de 1 a ${LIMITE_CONVIDADOS})`);
+  const valorLido = lerDinheiro(o.valor);
+  const rotuloValor = o.cobranca === 'VALOR_FECHADO' ? 'valor fechado' : 'valor por convidado';
+  if (!o.pacote) faltando.push('pacote');
   if ('vazio' in valorLido) faltando.push(rotuloValor);
   else if (!('centavos' in valorLido) || valorLido.centavos < 1 || valorLido.centavos > LIMITE_CENTAVOS) faltando.push(`${rotuloValor} (valor em reais acima de zero, ex.: 1.234,56)`);
-  if (!validade) faltando.push('validade');
-  if (f.motivoInterno.trim().length < 3) faltando.push('motivo interno (mínimo de 3 caracteres)');
-  const adicionais = f.adicionais.map((a) => {
+  const adicionais = o.adicionais.map((a) => {
     const q = lerInteiro(a.quantidade, 1, 10_000);
     return { codigo: a.codigo, quantidade: 'valor' in q ? q.valor : NaN, ...(a.escolhas?.length ? { escolhas: [...a.escolhas] } : {}) };
   });
   if (adicionais.some((a) => Number.isNaN(a.quantidade))) faltando.push('quantidade dos adicionais (número inteiro de 1 a 10000)');
+  if (faltando.length || !('centavos' in valorLido)) return { faltando };
+  return {
+    parte: {
+      pacote: o.pacote,
+      cobranca: o.cobranca === 'VALOR_FECHADO'
+        ? { modo: 'VALOR_FECHADO', valorCentavos: valorLido.centavos }
+        : { modo: 'POR_CONVIDADO', valorPorConvidadoCentavos: valorLido.centavos },
+      adicionais,
+    },
+  };
+}
+
+/** Opções → o que a rota espera, ou o que falta em cada uma ("opção B: valor fechado"). */
+function lerOpcoes(opcoes: OpcaoFormulario[]) {
+  const faltando: string[] = [];
+  let primeira = -1;
+  const lidas = opcoes.map((o, i) => {
+    const lida = lerParte(o);
+    const problemas = 'faltando' in lida ? lida.faltando : [];
+    if (!o.nome.trim()) problemas.unshift('nome que a família vê');
+    else if (opcoes.some((x, k) => k < i && x.nome.trim().toLowerCase() === o.nome.trim().toLowerCase())) problemas.unshift('nome repetido (use um nome diferente em cada opção)');
+    if (problemas.length && primeira < 0) primeira = i;
+    faltando.push(...problemas.map((p) => `opção ${LETRAS[i]}: ${p}`));
+    return { nome: o.nome.trim(), ...('parte' in lida ? lida.parte : {}) };
+  });
+  return faltando.length ? { faltando, primeira } : { lidas };
+}
+
+/**
+ * Formulário → entrada das rotas, ou a lista do que falta preencher ou corrigir (antes de chamar o servidor). Com opções, o término
+ * não vai: cada pacote tem a própria duração e quem calcula é o servidor.
+ */
+export function entradaDoFormulario(f: Formulario): { entrada: Record<string, unknown> } | { faltando: string[]; opcao?: number } {
+  const faltando: string[] = [];
+  const h = partesDoHorario(f.horario);
+  const convidadosLido = lerInteiro(f.convidados, 1, LIMITE_CONVIDADOS);
+  const minimoLido = f.minimoFaturavel.trim() ? lerInteiro(f.minimoFaturavel, 1, LIMITE_CONVIDADOS) : convidadosLido;
+  const validade = validadeIso(f.validaAte);
+  const unica = f.opcoes.length ? null : lerParte(partesDoFormulario(f)[0]);
+  const conjunto = f.opcoes.length ? lerOpcoes(f.opcoes) : null;
+  const daUnica = unica && 'faltando' in unica ? unica.faltando : [];
+  if (!f.nomeReferencia.trim()) faltando.push('nome de referência');
+  if (!f.data) faltando.push('data');
+  if (!h.configuracaoId) faltando.push('horário');
+  faltando.push(...daUnica.filter((p) => p === 'pacote'));
+  if (!('valor' in convidadosLido)) faltando.push(`convidados (número inteiro de 1 a ${LIMITE_CONVIDADOS})`);
+  if (!('valor' in minimoLido)) faltando.push(`mínimo faturável (número inteiro de 1 a ${LIMITE_CONVIDADOS})`);
+  faltando.push(...daUnica.filter((p) => p.startsWith('valor')));
+  if (!validade) faltando.push('validade');
+  if (f.motivoInterno.trim().length < 3) faltando.push('motivo interno (mínimo de 3 caracteres)');
+  faltando.push(...daUnica.filter((p) => p.startsWith('quantidade')));
+  if (conjunto && 'faltando' in conjunto) faltando.push(...conjunto.faltando!);
   const pix: { problemas?: string[]; condicao?: Record<string, number | null> | null } =
     f.formaPagamento === 'PIX_PARCELADO' ? condicaoPixDoFormulario(f) : { condicao: null };
   if (pix.problemas) faltando.push(...pix.problemas);
-  if (faltando.length || !('valor' in convidadosLido) || !('valor' in minimoLido) || !('centavos' in valorLido) || pix.problemas) return { faltando };
-  const convidados = convidadosLido.valor;
-  const minimo = minimoLido.valor;
-  const valor = valorLido.centavos;
+  // `opcao`: a primeira com falta, para a tela abri-la.
+  if (faltando.length || !('valor' in convidadosLido) || !('valor' in minimoLido)) return { faltando, ...(conjunto && 'primeira' in conjunto ? { opcao: conjunto.primeira } : {}) };
+  const { pacote, cobranca, adicionais } = (unica && 'parte' in unica ? unica.parte : {}) as Record<string, unknown>;
   return {
     entrada: {
       nomeReferencia: f.nomeReferencia.trim(),
       unidadeId: f.unidadeId || null,
       data: f.data,
-      configuracaoId: h.configuracaoId, inicio: h.inicio, fim: h.fim, ajusteMinutos: h.ajusteMinutos,
-      pacote: f.pacote,
-      convidados, minimoFaturavel: minimo,
-      cobranca: f.cobranca === 'VALOR_FECHADO'
-        ? { modo: 'VALOR_FECHADO', valorCentavos: valor }
-        : { modo: 'POR_CONVIDADO', valorPorConvidadoCentavos: valor },
-      adicionais,
+      configuracaoId: h.configuracaoId, inicio: h.inicio, ...(conjunto ? {} : { fim: h.fim }), ajusteMinutos: h.ajusteMinutos,
+      ...(conjunto ? {} : { pacote }),
+      convidados: convidadosLido.valor, minimoFaturavel: minimoLido.valor,
+      ...(conjunto ? { opcoes: conjunto.lidas, recomendada: f.recomendada } : { cobranca, adicionais }),
       formaPagamento: f.formaPagamento,
       ...(pix.condicao ? { condicaoPix: pix.condicao } : {}),
       ...(f.salaoId ? { salaoId: f.salaoId } : {}),

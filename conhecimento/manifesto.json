@@ -421,14 +421,14 @@
       "arquivo": "fechamento-negociado.md",
       "id": "fechamento-negociado",
       "titulo": "Fechamento negociado",
-      "versao": 2,
+      "versao": 3,
       "vigenteDesde": "2026-12-31",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "f1ca991c7fd3ed39f38c3a0712a5eb20e21846ccbcfec7991aad329db973bd61"
+      "sha256": "85475604d0500077065cfa2aaaaf1198b87479309701407507906b041a3fc367"
     },
     {
       "arquivo": "cancelar-fechamento.md",

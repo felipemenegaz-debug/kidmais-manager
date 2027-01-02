@@ -10,11 +10,14 @@ import { resumoDasCausas, useCausasDoDia } from '../CausasDaIndisponibilidade';
 import { ROTULO_SITUACAO } from './PropostasDaData';
 import { mensagemDoErro } from './mensagens';
 import {
-  FORMAS, brl, comparacaoComTabela, dataCurta, diferencaDasCondicoes, entradaDoFormulario, formularioDaProposta,
-  formularioVazio, horarioDe, instanteCurto, linkDaProposta, partesDoHorario, validadeIso, validadePadrao, type ConteudoCongelado, type Formulario,
+  FORMAS, LETRAS, LIMITE_NOME_OPCAO, MAXIMO_DE_OPCOES, abrirOpcao, adicionarOpcao, brl, centavosDe, comMudanca, comPrecosDaTabela, comparacaoComTabela, consultaDoPreco,
+  dataCurta, diferencaDasCondicoes, entradaDoFormulario, formularioDaProposta, formularioDoConjunto, formularioVazio, horarioDe, instanteCurto,
+  linkDaProposta, partesDoFormulario, partesDoHorario, retirarOpcao, trocarPacote, validadeIso, validadePadrao, valorDaParte,
+  type ConteudoCongelado, type Formulario, type PrecoDaTabela,
 } from './formulario';
 import { avisoDaRevisaoConcluida, caminhoDoPedido, explicacaoDoPedido, revisavel, rotuloDoPedido, type PedidoDaProposta } from './pos-conclusao';
 import styles from '../revisao-fechamento.module.css';
+import opcoesCss from './opcoes.module.css';
 
 /**
  * Fechamento negociado (etapa 3): editor da proposta (nova ou "Revisar proposta"). Usa as rotas da etapa 2
@@ -29,18 +32,25 @@ import styles from '../revisao-fechamento.module.css';
  * - O `estado` só muda junto com o formulário: pela resposta de uma gravação desta tela ou por uma leitura que aplica o
  *   formulário (abertura, depois da publicação, "Abrir a versão atual"). Leituras de acompanhamento não o mudam.
  * - Prévia presa à revisão do formulário que a pediu; salvar/publicar travam os campos até o resultado.
+ * - Orçamento com opções (186, telas aprovadas em 29/12/2026): com `opcoesLigadas`, a mesma tela monta 2 ou 3 opções num link só e
+ *   o valor já vem com o preço da tabela. Os campos do pacote mostram a opção aberta; trocar de opção não invalida a prévia. Sem a
+ *   chave, a tela é a de sempre.
  * - Criação com chave de intenção gerada uma vez: repetir depois de resposta perdida devolve a mesma proposta; se o
  *   estado devolvido não for o rascunho criado por esta tela, abre o quadro sem reaplicar o formulário.
  */
 
-type Versao = { numero: number; publicada: boolean; publicadoEm: string | null; publicadoPor: string | null; validaAte: string | null; valorContratoCentavos: number | null };
+/** Opção de um conjunto gravado (186). */
+type OpcaoGravada = { versaoId: string; numero: number; nome: string; recomendada: boolean; conteudo: ConteudoCongelado };
+type Versao = { opcao?: { nome: string } | null; numero: number; publicada: boolean; publicadoEm: string | null; publicadoPor: string | null; validaAte: string | null; valorContratoCentavos: number | null };
 // r5 (Astra r4 P1): `geracaoLink` = geração do link (valor opaco do servidor; null sem link). Muda a cada novo link.
 type Estado = { situacao: string; versaoVigenteId: string | null; marcaRascunho: string | null; geracaoLink: string | null };
 type Detalhe = {
   id: string; situacao: string; estado: Estado; nomeReferencia: string; linkEmitidoEm: string | null; fechamentoId: string | null;
   enderecoBuffet: string | null;
   vigente: { id: string; validaAte: string | null; motivoInterno: string | null; conteudo: ConteudoCongelado } | null;
-  rascunho: { versaoBaseId: string | null; validaAte: string | null; motivoInterno: string | null; conteudo: ConteudoCongelado } | null;
+  rascunho: { versaoBaseId: string | null; validaAte: string | null; motivoInterno: string | null; conteudo: ConteudoCongelado; opcoes?: OpcaoGravada[] | null } | null;
+  /** 186: as opções publicadas em vigor e, na concluída, a que a família escolheu; null = um pacote só. */
+  conjunto?: { escolhidaId: string | null; opcoes: OpcaoGravada[] } | null;
   versoes: Versao[];
   /** Etapa 5: situação do pedido da proposta concluída (null nas demais). */
   pedido?: PedidoDaProposta | null;
@@ -56,7 +66,8 @@ type Agenda = {
 type Salao = { id: string; nome: string; elegivel: boolean; ocupacoes: unknown[] };
 type Adicional = { codigo?: string; nome: string; preco: number; unidadeCobranca: string };
 /** r3 (Astra r2 P1): a prévia traz a assinatura das condições resolvidas; publicar/aplicar só com ela, para o formulário atual. */
-type Previa = { horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null }; conteudo: ConteudoCongelado | null; assinaturaCondicoes: string | null; avisoPrazoPix?: string | null };
+type Previa = { horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null }; conteudo: ConteudoCongelado | null; assinaturaCondicoes: string | null; avisoPrazoPix?: string | null;
+  opcoes?: Array<{ nome: string | null; recomendada: boolean; conteudo: ConteudoCongelado }> };
 type Inicial = { unidadeId: string; data: string; pacote: string; configuracaoId: string };
 type Resultado = { ok: true; data: unknown } | { ok: false; mensagem: string; status: number; codigo: string; detalhes?: unknown };
 const API = '/api/admin/propostas-fechamento';
@@ -116,9 +127,10 @@ const RESPOSTA = {
   revisaoConcluida: (d: Record<string, unknown>) => texto(d.versaoId) && d.situacao === 'CONCLUIDA' && estadoValido(d.estado),
   detalhe: (d: Record<string, unknown>) => ehUuid(d.id) && typeof d.situacao === 'string' && Array.isArray(d.versoes) && estadoValido(d.estado),
 };
-/** r3: prévia que vale para publicar/aplicar: horário livre, conteúdo e assinatura no formato. */
+/** r3: prévia que vale para publicar/aplicar: horário livre, conteúdo e assinatura no formato (com opções, uma por opção, em sequência). */
 const previaValida = (p: Previa | null): p is Previa & { conteudo: ConteudoCongelado; assinaturaCondicoes: string } =>
-  Boolean(p && p.horario.situacao === 'LIVRE' && p.conteudo && typeof p.assinaturaCondicoes === 'string' && MARCA.test(p.assinaturaCondicoes));
+  Boolean(p && p.horario.situacao === 'LIVRE' && p.conteudo && typeof p.assinaturaCondicoes === 'string'
+    && /^[0-9a-f]+$/.test(p.assinaturaCondicoes) && p.assinaturaCondicoes.length === 64 * (p.opcoes?.length || 1));
 /** r3: prévia nova devolvida no 409 CONDICOES_MUDARAM (detalhes.previa); fora do formato = null. */
 function previaDoConflito(detalhes: unknown): Previa | null {
   const p = detalhes && typeof detalhes === 'object' ? (detalhes as { previa?: unknown }).previa : null;
@@ -162,18 +174,61 @@ function useLeitura<T>(url: string | null, extrair: (corpo: Record<string, unkno
   if (!url || lido?.url !== url) return null;
   return lido.valor === null ? { erro: true as const } : { valor: lido.valor };
 }
+/**
+ * Preço da tabela de cada endereço pedido (um por pacote do formulário). Ausente = ainda lendo; null = a tabela não tem preço para o
+ * caso; 'erro' = não deu para ler (`repetir` lê de novo). Depois da primeira leitura, espera a digitação parar antes de pedir.
+ */
+const ESPERA_DO_PRECO = 300;
+function usePrecosDaTabela(urls: string[]) {
+  const [lidos, setLidos] = useState<Record<string, PrecoDaTabela | null | 'erro'>>({});
+  const [tentativa, setTentativa] = useState(0);
+  const pedidos = useRef(new Set<string>());
+  const chave = urls.join('\n');
+  useEffect(() => {
+    const novos = (chave ? chave.split('\n') : []).filter((url) => !pedidos.current.has(url));
+    if (!novos.length) return;
+    const ler = () => novos.forEach((url) => {
+      pedidos.current.add(url);
+      void chamar(url).then((r) => {
+        const corpo = r.ok && r.data && typeof r.data === 'object' ? r.data as { preco?: PrecoDaTabela | null } : null;
+        const valido = corpo !== null && (corpo.preco === null || (typeof corpo.preco?.centavos === 'number' && ['POR_CONVIDADO', 'VALOR_FECHADO'].includes(corpo.preco.modo)));
+        if (!valido) pedidos.current.delete(url);
+        setLidos((l) => ({ ...l, [url]: valido ? corpo.preco ?? null : 'erro' }));
+      });
+    });
+    if (!pedidos.current.size) { ler(); return; }
+    const espera = setTimeout(ler, ESPERA_DO_PRECO);
+    return () => clearTimeout(espera);
+  }, [chave, tentativa]);
+  const repetir = (url: string) => {
+    setLidos((l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== url)));
+    setTentativa((n) => n + 1);
+  };
+  return { lidos, repetir };
+}
+
+/** O que mudou entre duas prévias; com opções, cada linha diz de qual opção é. */
+function mudancasDaPrevia(antes: Previa, depois: Previa) {
+  if (depois.opcoes?.length && antes.opcoes?.length === depois.opcoes.length) {
+    return depois.opcoes.flatMap((o, i) => diferencaDasCondicoes(antes.opcoes![i].conteudo, o.conteudo).map((l) => `${LETRAS[i]}. ${o.nome}: ${l}`));
+  }
+  return antes.conteudo && depois.conteudo ? diferencaDasCondicoes(antes.conteudo, depois.conteudo) : [];
+}
+
 const valorLido = <T,>(l: { valor: T } | { erro: true } | null): T | null => (l && 'valor' in l ? l.valor : null);
 
-export default function EditorNegociado({ propostaId: idInicial, inicial }: { propostaId: string | null; inicial: Inicial | null }) {
+export default function EditorNegociado({ propostaId: idInicial, inicial, opcoesLigadas = false }: {
+  propostaId: string | null; inicial: Inicial | null; opcoesLigadas?: boolean;
+}) {
   const permissoes = usePermissoesAdmin();
   const gestao = permissoes?.gestaoEmpresa === true;
   const [propostaId, setPropostaId] = useState(idInicial);
   const [detalhe, setDetalhe] = useState<Detalhe | null>(null);
   const [carregando, setCarregando] = useState(Boolean(idInicial));
-  const [form, setForm] = useState<Formulario>(() => formularioVazio(inicial));
+  const [form, setForm] = useState<Formulario>(() => formularioVazio(inicial, opcoesLigadas));
   const [previa, setPrevia] = useState<Previa | null>(null);
   // r3 (Astra r2 P1): 409 CONDICOES_MUDARAM — a prévia conferida antes e a nova (mostrada); só um novo clique confirma.
-  const [condicoesMudaram, setCondicoesMudaram] = useState<{ antes: ConteudoCongelado } | null>(null);
+  const [condicoesMudaram, setCondicoesMudaram] = useState<{ antes: Previa } | null>(null);
   const [mensagem, setMensagem] = useState('');
   const [aviso, setAviso] = useState('');
   // 'previa' deixa os campos editáveis (a resposta é descartada se mudarem); 'gravando' trava os campos.
@@ -212,6 +267,18 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   // Etapa 5: modo "Revisar condições" da proposta concluída (só a Gestão, só com o pedido revisável). A unidade e o nome
   // ficam travados; a publicação vai para .../revisar-concluida; a prévia mostra a diferença para as condições em vigor.
   const [revisandoConcluida, setRevisandoConcluida] = useState(false);
+  // Orçamento com opções: o botão usado some da tela; o foco vai para um ponto que fica e o leitor de tela ouve o que mudou.
+  const [avisoOpcoes, setAvisoOpcoes] = useState('');
+  const focar = useRef<'opcao' | 'pacote' | 'valor' | null>(null);
+  const tituloOpcaoRef = useRef<HTMLHeadingElement>(null);
+  const pacoteRef = useRef<HTMLSelectElement>(null);
+  const valorRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const alvo = focar.current;
+    if (!alvo) return;
+    focar.current = null;
+    ({ opcao: tituloOpcaoRef, pacote: pacoteRef, valor: valorRef })[alvo].current?.focus();
+  });
 
   function definirEstado(valor: Estado | null) {
     estadoRef.current = valor;
@@ -266,7 +333,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       // r2 (Astra r1 P1): a concluída abre e recarrega só da vigente (o que a cliente aceitou). Um rascunho anterior à
       // conclusão nunca entra no formulário; a marca dele continua no estado esperado (o servidor o descarta ao aplicar).
       const gravado = d.situacao === 'CONCLUIDA' ? d.vigente : (d.rascunho ?? d.vigente);
-      if (gravado) aplicarForm(formularioDaProposta(gravado.conteudo, gravado.motivoInterno, gravado.validaAte, pacotes));
+      // 186: rascunho com opções, ou o conjunto publicado; a concluída revisa só a opção escolhida (a vigente).
+      const conjunto = d.situacao === 'CONCLUIDA' ? null : d.rascunho ? d.rascunho.opcoes : d.conjunto?.opcoes;
+      if (gravado) aplicarForm(conjunto?.length
+        ? formularioDoConjunto(conjunto, gravado.motivoInterno, gravado.validaAte, pacotes)
+        : formularioDaProposta(gravado.conteudo, gravado.motivoInterno, gravado.validaAte, pacotes));
       setHorarioAConferir(false);
       definirEstado(d.estado);
       marcarAplicacao(false);
@@ -278,6 +349,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   }, [propostaId, revisao]);
 
   const horario = partesDoHorario(form.horario);
+  const emOpcoes = form.opcoes.length > 0;
   const parametrosAgenda = new URLSearchParams();
   if (form.data) parametrosAgenda.set('data', form.data);
   if (form.unidadeId) parametrosAgenda.set('unidadeId', form.unidadeId);
@@ -300,6 +372,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
     const lista = (b.data as { adicionais?: unknown } | undefined)?.adicionais;
     return Array.isArray(lista) ? lista as Adicional[] : null;
   });
+  // Preço da tabela (só com a chave das opções): preenche o valor de cada parte enquanto ninguém o digita.
+  const { lidos: precos, repetir: repetirPreco } = usePrecosDaTabela(opcoesLigadas
+    ? [...new Set(partesDoFormulario(form).map((o) => consultaDoPreco(form, o.pacote)).filter((u): u is string => u !== null))] : []);
+  const precoLido = (f: Formulario, pacote: string) => { const url = opcoesLigadas ? consultaDoPreco(f, pacote) : null; return url ? precos[url] : undefined; };
+  const precoDe = (f: Formulario) => (pacote: string) => { const p = precoLido(f, pacote); return p === 'erro' ? null : p; };
   const causasDe = useCausasDoDia(form.data || null, form.unidadeId, 0);
 
   // Horário em foco vindo da Agenda: o padrão (sem ajuste) daquele horário configurado, quando a data o tiver.
@@ -324,7 +401,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   const editavel = !propostaId || (detalhe !== null && (['RASCUNHO', 'EMITIDA', 'EXPIRADA'].includes(situacao ?? '') || modoConcluida));
   const publicada = situacao === 'EMITIDA' || situacao === 'EXPIRADA';
   const periodos = agenda?.periodos ?? null;
-  const horarioNaLista = (periodos ?? []).some((p) => p.horarios.some((h) => horarioDe(p.configuracaoId, h.inicio, h.fim, h.ajusteMinutos) === form.horario));
+  // Com opções, o início é o mesmo em todas e o término segue cada pacote: o horário escolhido é reconhecido só pelo início.
+  const horarioListado = (periodos ?? []).flatMap((p) => p.horarios.filter((h) => (emOpcoes
+    ? p.configuracaoId === horario.configuracaoId && h.inicio === horario.inicio && h.ajusteMinutos === horario.ajusteMinutos
+    : horarioDe(p.configuracaoId, h.inicio, h.fim, h.ajusteMinutos) === form.horario)).map((h) => horarioDe(p.configuracaoId, h.inicio, h.fim, h.ajusteMinutos)))[0];
+  const horarioNaLista = Boolean(horarioListado);
   // Depois da troca de pacote: horários do pacote novo ainda carregando, ou o horário escolhido deixou de existir nele.
   const horarioPendente = horarioAConferir && Boolean(form.horario) && (periodos === null || !horarioNaLista);
   const horarioSumiu = horarioPendente && periodos !== null;
@@ -335,10 +416,64 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   const revisando = estado !== null && estado.situacao !== 'RASCUNHO';
 
   function mudar<K extends keyof Formulario>(campo: K, valor: Formulario[K]) {
-    const novo = { ...formRef.current, [campo]: valor };
     if (campo === 'horario') setHorarioAConferir(false);
-    if (campo === 'pacote' && valor !== formRef.current.pacote) setHorarioAConferir(true);
+    aplicarForm(comMudanca(formRef.current, { [campo]: valor }));
+  }
+
+  function mudarPacote(pacote: string, lista: Array<{ id: string; nome: string }>) {
+    if (pacote !== formRef.current.pacote) setHorarioAConferir(true);
+    aplicarForm(trocarPacote(formRef.current, pacote, lista, opcoesLigadas));
+  }
+
+  /** Orçamento com opções: mudar a lista (acrescentar, retirar) reconfere o horário com o pacote que ficou aberto. */
+  function mudarOpcoes(novo: Formulario) {
+    setHorarioAConferir(true);
     aplicarForm(novo);
+    focar.current = novo.opcoes.length ? 'opcao' : 'pacote';
+  }
+
+  function acrescentarOpcao(lista: Array<{ id: string; nome: string }>) {
+    const novo = adicionarOpcao(formRef.current, lista);
+    mudarOpcoes(novo);
+    setAvisoOpcoes(`Opção ${LETRAS[novo.aberta]} adicionada. O orçamento tem ${novo.opcoes.length} opções.`);
+  }
+
+  function retirarAberta() {
+    const letra = LETRAS[formRef.current.aberta];
+    const novo = retirarOpcao(formRef.current);
+    mudarOpcoes(novo);
+    setAvisoOpcoes(`Opção ${letra} retirada. ${novo.opcoes.length ? `Agora está aberta a opção ${LETRAS[novo.aberta]}.` : 'A proposta voltou a ter um pacote só.'}`);
+  }
+
+  function recomendarAberta() {
+    mudar('recomendada', formRef.current.aberta);
+    focar.current = 'opcao';
+    setAvisoOpcoes(`Opção ${LETRAS[formRef.current.aberta]} marcada como recomendada.`);
+  }
+
+  function usarPrecoDaTabela() {
+    aplicarForm(comMudanca(formRef.current, { valorAuto: true, valor: '' }));
+    focar.current = 'valor';
+    setAvisoOpcoes(`${formRef.current.opcoes.length ? `Opção ${LETRAS[formRef.current.aberta]}: valor` : 'Valor'} de volta ao preço da tabela.`);
+  }
+
+  function lerPrecoDeNovo() {
+    const url = consultaDoPreco(formRef.current, formRef.current.pacote);
+    if (url) repetirPreco(url);
+    focar.current = 'valor';
+  }
+
+  /** Só troca a opção na tela: a prévia conferida continua valendo. */
+  function abrirAba(i: number) {
+    const novo = abrirOpcao(formRef.current, i);
+    formRef.current = novo;
+    setForm(novo);
+  }
+
+  /** Recusa que aponta uma opção (`detalhes.opcao`): a tela abre a opção com o problema. */
+  function abrirOpcaoDoErro(r: Extract<Resultado, { ok: false }>) {
+    const i = r.detalhes && typeof r.detalhes === 'object' ? (r.detalhes as { opcao?: unknown }).opcao : null;
+    if (typeof i === 'number' && formRef.current.opcoes[i]) abrirAba(i);
   }
 
   function montar() {
@@ -348,8 +483,17 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
         : 'Confira: aguarde os horários do pacote novo e confirme o horário.');
       return null;
     }
-    const r = entradaDoFormulario(formRef.current);
-    if ('faltando' in r) { setMensagem(`Confira: ${r.faltando.join(', ')}.`); return null; }
+    const atual = formRef.current;
+    if (partesDoFormulario(atual).some((o) => o.valorAuto && consultaDoPreco(atual, o.pacote) !== null && precoLido(atual, o.pacote) === undefined)) {
+      setMensagem('Aguarde o preço da tabela aparecer no campo de valor e tente de novo.');
+      return null;
+    }
+    const r = entradaDoFormulario(comPrecosDaTabela(atual, precoDe(atual)));
+    if ('faltando' in r) {
+      setMensagem(`Confira: ${r.faltando.join(', ')}.`);
+      if (r.opcao !== undefined) abrirAba(r.opcao);
+      return null;
+    }
     return r.entrada;
   }
 
@@ -407,13 +551,14 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
     // A resposta vale só para o formulário que a pediu; se algum campo mudou, é descartada.
     if (pedida !== revisaoForm.current) return;
     setCondicoesMudaram(null);
-    if (!r.ok) { setPrevia(null); setMensagem(r.mensagem); return; }
+    if (!r.ok) { setPrevia(null); setMensagem(r.mensagem); abrirOpcaoDoErro(r); return; }
     setPrevia(r.data as Previa);
   }
 
   function aoFalhar(r: Extract<Resultado, { ok: false }>) {
     if (CONFLITO.has(r.codigo)) { abrirConflito(); return; }
     setMensagem(r.mensagem);
+    abrirOpcaoDoErro(r);
   }
 
   async function salvarRascunho() {
@@ -489,7 +634,8 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       if (r.codigo === 'CONDICOES_MUDARAM') {
         if (nova && pedida === revisaoForm.current) {
           setPrevia(nova);
-          setCondicoesMudaram({ antes: conferida.conteudo });
+          setCondicoesMudaram({ antes: conferida });
+          abrirOpcaoDoErro(r);
           setMensagem('');
         } else {
           setPrevia(null);
@@ -627,6 +773,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   const link = linkUnico ? linkDaProposta(linkUnico.endereco ?? detalhe?.enderecoBuffet, linkUnico.segredo) : null;
   const quadroLink = linkUnico && <section className={styles.card} data-link-unico="" aria-live="polite">
     <h2>Link da proposta</h2>
+    {emOpcoes && <p>Um link só, com as {form.opcoes.length} opções.</p>}
     {link
       ? <>
         <p><input readOnly value={link} aria-label="Link da proposta" onFocus={(e) => e.currentTarget.select()} /></p>
@@ -657,7 +804,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
     <h2>Histórico de versões</h2>
     <div className={styles.review}>
       {detalhe.versoes.filter((v) => v.publicada).map((v) => <dl key={v.numero}>
-        <div><dt>Versão</dt><dd>{v.numero}</dd></div>
+        <div><dt>Versão</dt><dd>{v.numero}{v.opcao ? ` (opção ${v.opcao.nome})` : ''}</dd></div>
         <div><dt>Publicada por</dt><dd>{v.publicadoPor ?? 'Não informado'}</dd></div>
         <div><dt>Quando</dt><dd>{instanteCurto(v.publicadoEm)}</dd></div>
         <div><dt>Validade</dt><dd>{instanteCurto(v.validaAte)}</dd></div>
@@ -678,6 +825,8 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       {/* r2 (Astra r1 P2): a releitura falhou depois de sair ou aplicar: "Tentar de novo" relê sem reenviar nada. */}
       {falhaLeitura ? quadroFalhaLeitura : mensagem && <p className={styles.error} role="alert">{mensagem}</p>}
       {aviso && <p className={styles.pending} role="status">{aviso}</p>}
+      {detalhe.situacao === 'CONCLUIDA' && detalhe.conjunto && fraseDaEscolha(detalhe.conjunto, detalhe.vigente)}
+      {detalhe.conjunto && opcoesEnviadas(detalhe.conjunto)}
       {detalhe.situacao === 'CONCLUIDA' && quadroConcluida(detalhe, gestao,
         <button type="button" disabled={!detalhe.vigente || estado === null || aplicando || falhaLeitura} onClick={entrarRevisaoConcluida} data-entrar-revisao="">Revisar condições</button>)}
       {detalhe.situacao === 'CANCELADA' && <p className={styles.pending}>Esta proposta foi cancelada. Ela fica só para consulta.</p>}
@@ -700,15 +849,69 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   // r3 (Astra r2 P2): salão atribuído pela equipe na concluída: nome mostrado, seletor travado, troca pela Agenda.
   const salaoDaEquipe = modoConcluida && detalhe?.salaoEfetivo?.origem === 'EQUIPE' ? detalhe.salaoEfetivo : null;
   const podePublicar = previaValida(previa);
-  const rotuloPublicar = modoConcluida ? 'Aplicar a revisão ao pedido' : revisando ? 'Publicar revisão' : 'Publicar proposta';
-  const comparacao = conteudoPrevia ? comparacaoComTabela(conteudoPrevia.referenciaEstrutural, conteudoPrevia.convidados.reais,
-    conteudoPrevia.cobranca, conteudoPrevia.pacote.nome) : [];
-  return <main className={styles.page}>
+  const rotuloPublicar = modoConcluida ? 'Aplicar a revisão ao pedido' : `${revisando ? 'Publicar revisão' : emOpcoes ? 'Publicar' : 'Publicar proposta'}${emOpcoes ? ` com ${form.opcoes.length} opções` : ''}`;
+  // Com opções, a comparação é a da opção aberta.
+  const comparado = previa?.opcoes?.[form.aberta]?.conteudo ?? conteudoPrevia;
+  const comparacao = comparado ? comparacaoComTabela(comparado.referenciaEstrutural, comparado.convidados.reais, comparado.cobranca, comparado.pacote.nome) : [];
+  const parte = valorDaParte(form, precoDe(form)(form.pacote));
+  const precoAberto = precoLido(form, form.pacote);
+  const nomeDoPacote = (id: string) => pacotes.find((p) => p.id === id)?.nome ?? id;
+  const camposConvidados = <>
+    <label>Convidados reais
+      <input type="number" min={1} inputMode="numeric" value={form.convidados} onChange={(e) => mudar('convidados', e.target.value)} />
+    </label>
+    <label>Mínimo faturável (convidados cobrados no mínimo)
+      <input type="number" min={1} inputMode="numeric" value={form.minimoFaturavel} placeholder={form.convidados || ''} onChange={(e) => mudar('minimoFaturavel', e.target.value)} />
+    </label>
+  </>;
+  // Preço da tabela ao lado do valor: em uso, ou a um toque de voltar para ele.
+  const linhaDaTabela = opcoesLigadas && consultaDoPreco(form, form.pacote) !== null && <p className={opcoesCss.tabela} data-preco-tabela="" role="status">
+    {precoAberto === undefined ? 'Lendo o preço da tabela…'
+      : precoAberto === 'erro' ? <>Não foi possível ler o preço da tabela. Digite o valor ou <button type="button" data-repetir-preco="" onClick={lerPrecoDeNovo}>Tentar de novo</button></>
+        : precoAberto === null ? 'A tabela não tem preço para este pacote nesta data, horário e convidados. Digite o valor.'
+          : <>Preço da tabela nesta data: {brl(precoAberto.centavos)}{precoAberto.modo === 'POR_CONVIDADO' ? ' por convidado' : ' pelo pacote'}{' '}
+            {parte.cobranca === precoAberto.modo && centavosDe(parte.valor) === precoAberto.centavos ? '(em uso)'
+              : <button type="button" onClick={usarPrecoDaTabela}>Usar este preço</button>}</>}
+  </p>;
+  const blocoAdicionais = <>
+    {form.adicionais.length === 0 && <p className={styles.intro}>Nenhum adicional.</p>}
+    {form.adicionais.map((a, i) => <div key={a.codigo} className={styles.actions}>
+      <label>{a.nome}
+        <input type="number" min={1} inputMode="numeric" value={a.quantidade} aria-label={`Quantidade de ${a.nome}`}
+          onChange={(e) => mudar('adicionais', form.adicionais.map((x, k) => (k === i ? { ...x, quantidade: e.target.value } : x)))} />
+      </label>
+      <button type="button" onClick={() => mudar('adicionais', form.adicionais.filter((_, k) => k !== i))}>Retirar</button>
+    </div>)}
+    {opcoesAdicionais.length > 0 && <label>Incluir adicional
+      <select value="" onChange={(e) => {
+        const escolhido = opcoesAdicionais.find((a) => a.codigo === e.target.value);
+        if (escolhido?.codigo) mudar('adicionais', [...form.adicionais, { codigo: escolhido.codigo, nome: escolhido.nome, quantidade: '1' }]);
+      }}>
+        <option value="">Escolha um adicional</option>
+        {opcoesAdicionais.map((a) => <option key={a.codigo} value={a.codigo}>{a.nome} ({brl(Math.round(a.preco * 100))})</option>)}
+      </select>
+    </label>}
+    {!consultaAdicionais
+      ? <p className={styles.intro}>Escolha data, pacote e convidados para ver os adicionais.</p>
+      : adicionaisLidos === null
+        ? <p className={styles.intro}>Carregando os adicionais…</p>
+        : 'erro' in adicionaisLidos
+          ? <p className={styles.error} role="alert" data-adicionais-erro="">Não foi possível carregar os adicionais deste pacote. Os já incluídos continuam na proposta; tente de novo mudando um campo ou recarregando a página.</p>
+          : adicionaisLidos.valor.length === 0
+            ? <p className={styles.intro} data-adicionais-vazio="">Este pacote não tem adicionais oferecidos para esta data e estes convidados.</p>
+            : null}
+  </>;
+  const botaoPublicar = gestao
+    ? <button type="button" disabled={enviando !== null || bloqueado || falhaLeitura || !podePublicar} data-publicar="" onClick={() => void publicar()}>
+      {condicoesMudaram ? `Confirmar os valores novos: ${rotuloPublicar.charAt(0).toLowerCase()}${rotuloPublicar.slice(1)}` : rotuloPublicar}</button>
+    : <p className={styles.intro} data-publicacao-gestao="">A publicação é feita pela Gestão.</p>;
+  return <main className={opcoesLigadas ? `${styles.page} ${opcoesCss.tela}` : styles.page}>
     {voltar}
     <h1>{titulo}</h1>
     <p className={styles.intro}>
       {situacao ? `Situação: ${ROTULO_SITUACAO[situacao] ?? situacao}. ` : ''}
       Proposta com condições negociadas para uma cliente. O pacote pode ser qualquer um da empresa, mesmo fora da regra do dia.
+      {opcoesLigadas && !modoConcluida ? ` Você pode mandar um pacote só ou deixar a família escolher entre 2 ou ${MAXIMO_DE_OPCOES} opções.` : ''}
     </p>
     {modoConcluida && <section className={styles.card} data-revisar-condicoes="" role="note">
       <h2>Revisar condições</h2>
@@ -733,7 +936,8 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       <div>
         <fieldset className={styles.card} disabled={bloqueado}>
           <legend>Cliente e festa</legend>
-          <label>Nome de referência da cliente
+          {emOpcoes && <p className={styles.intro}>Vale para todas as opções.</p>}
+          <label className={opcoesCss.cheio}>Nome de referência da cliente
             <input value={form.nomeReferencia} maxLength={200} readOnly={modoConcluida} onChange={(e) => mudar('nomeReferencia', e.target.value)} />
           </label>
           {modoConcluida && opcoesUnidade.length < 2 && detalhe?.vigente?.conteudo.unidade && <p className={styles.intro} data-unidade-travada="">Unidade: {detalhe.vigente.conteudo.unidade.nome} (não muda)</p>}
@@ -747,9 +951,9 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
             <input type="date" value={form.data} onChange={(e) => { mudar('data', e.target.value); mudar('horario', ''); mudar('salaoId', ''); }} />
           </label>
           <label>Horário
-            <select value={horarioSumiu ? '' : form.horario} onChange={(e) => mudar('horario', e.target.value)} disabled={!form.data}>
+            <select value={horarioSumiu ? '' : horarioListado ?? form.horario} onChange={(e) => mudar('horario', e.target.value)} disabled={!form.data}>
               <option value="">{!form.data ? 'Escolha a data primeiro' : periodos === null ? 'Carregando os horários…' : 'Escolha o horário'}</option>
-              {form.horario && !horarioAConferir && !horarioNaLista && <option value={form.horario}>{horario.inicio}–{horario.fim}</option>}
+              {form.horario && !horarioAConferir && !horarioNaLista && <option value={form.horario}>{horario.inicio}{emOpcoes ? '' : `–${horario.fim}`}</option>}
               {(periodos ?? []).map((p) => <optgroup key={p.configuracaoId} label={p.nome}>
                 {p.horarios.map((h) => {
                   const causas = h.status === 'DISPONIVEL' ? null : causasDe(p.configuracaoId, h.inicio, h.fim);
@@ -762,8 +966,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
             </select>
           </label>
           {horarioSumiu && <p className={styles.pending} role="status" data-horario-sumiu="">
-            O horário escolhido não existe no pacote novo ({horario.inicio}–{horario.fim}). Escolha o horário de novo.
+            {emOpcoes
+              ? `O início escolhido (${horario.inicio}) não existe para o pacote da opção ${LETRAS[form.aberta]}. Escolha outro início ou outro pacote.`
+              : `O horário escolhido não existe no pacote novo (${horario.inicio}–${horario.fim}). Escolha o horário de novo.`}
           </p>}
+          {emOpcoes && <p className={styles.intro}>O início é o mesmo em todas as opções. O término segue a duração do pacote de cada uma.</p>}
           {salaoDaEquipe && <>
             <label>Salão
               <select value={salaoDaEquipe.id} disabled data-salao-travado=""><option value={salaoDaEquipe.id}>{salaoDaEquipe.nome}</option></select>
@@ -776,66 +983,80 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
               {saloesDoDia.filter((s) => s.elegivel).map((s) => <option key={s.id} value={s.id}>{s.nome}{s.ocupacoes.length ? ' (tem festa neste dia)' : ''}</option>)}
             </select>
           </label>}
+          {opcoesLigadas && camposConvidados}
         </fieldset>
 
         <fieldset className={styles.card} disabled={bloqueado}>
-          <legend>Pacote e valores</legend>
-          <label>Pacote
-            <select value={form.pacote} onChange={(e) => { mudar('pacote', e.target.value); mudar('adicionais', []); }}>
-              <option value="">Escolha o pacote</option>
-              {form.pacote && !pacotes.some((p) => p.id === form.pacote) && <option value={form.pacote}>{form.pacote}</option>}
-              {pacotes.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
-            </select>
-          </label>
-          <label>Convidados reais
-            <input type="number" min={1} inputMode="numeric" value={form.convidados} onChange={(e) => mudar('convidados', e.target.value)} />
-          </label>
-          <label>Mínimo faturável (convidados cobrados no mínimo)
-            <input type="number" min={1} inputMode="numeric" value={form.minimoFaturavel} placeholder={form.convidados || ''} onChange={(e) => mudar('minimoFaturavel', e.target.value)} />
-          </label>
-          <label>Cobrança
-            <select value={form.cobranca} onChange={(e) => mudar('cobranca', e.target.value as Formulario['cobranca'])}>
-              <option value="POR_CONVIDADO">Por convidado</option>
-              <option value="VALOR_FECHADO">Valor fechado do pacote</option>
-            </select>
-          </label>
-          <label>{form.cobranca === 'VALOR_FECHADO' ? 'Valor fechado (R$)' : 'Valor por convidado (R$)'}
-            <input inputMode="decimal" value={form.valor} placeholder="0,00" onChange={(e) => mudar('valor', e.target.value)} />
-          </label>
-        </fieldset>
-
-        <fieldset className={styles.card} disabled={bloqueado}>
-          <legend>Adicionais</legend>
-          {form.adicionais.length === 0 && <p className={styles.intro}>Nenhum adicional.</p>}
-          {form.adicionais.map((a, i) => <div key={a.codigo} className={styles.actions}>
-            <label>{a.nome}
-              <input type="number" min={1} inputMode="numeric" value={a.quantidade} aria-label={`Quantidade de ${a.nome}`}
-                onChange={(e) => mudar('adicionais', form.adicionais.map((x, k) => (k === i ? { ...x, quantidade: e.target.value } : x)))} />
+          <legend>{emOpcoes ? 'Opções da proposta' : 'Pacote e valores'}</legend>
+          {emOpcoes && <>
+            <p className={styles.intro}>Toque numa opção para editar. A família vê as opções lado a lado e escolhe uma.</p>
+            <div className={opcoesCss.opcoes} role="group" aria-label="Opções da proposta">
+              {form.opcoes.map((o, i) => {
+                const total = previa?.opcoes?.[i]?.conteudo.composicao.valorContratoCentavos;
+                const daOpcao = valorDaParte(o, precoDe(form)(o.pacote));
+                const centavos = centavosDe(daOpcao.valor);
+                return <button key={i} type="button" className={opcoesCss.aba} aria-pressed={i === form.aberta} data-opcao={i} onClick={() => abrirAba(i)}>
+                  <small>Opção {LETRAS[i]}</small>
+                  <strong>{o.nome.trim() || 'Sem nome'}</strong>
+                  <span className={opcoesCss.valor}>{total != null ? brl(total) : centavos == null ? 'Sem valor' : `${brl(centavos)} ${daOpcao.cobranca === 'VALOR_FECHADO' ? 'no pacote' : 'por convidado'}`}</span>
+                  {i === form.recomendada && <span className={opcoesCss.selo}>Recomendada</span>}
+                </button>;
+              })}
+              {opcoesLigadas && form.opcoes.length < MAXIMO_DE_OPCOES && <button type="button" className={`${opcoesCss.aba} ${opcoesCss.nova}`} data-adicionar-opcao=""
+                disabled={agenda === null} onClick={() => acrescentarOpcao(pacotes)}>+ Adicionar opção</button>}
+            </div>
+          </>}
+          <div className={emOpcoes ? `${opcoesCss.dentro} ${opcoesCss.campos}` : opcoesCss.campos}>
+            {emOpcoes && <>
+              <h3 ref={tituloOpcaoRef} tabIndex={-1}>Opção {LETRAS[form.aberta]}</h3>
+              <label>Nome que a família vê
+                <input value={form.opcoes[form.aberta].nome} maxLength={LIMITE_NOME_OPCAO} data-nome-opcao=""
+                  onChange={(e) => aplicarForm({ ...formRef.current, opcoes: formRef.current.opcoes.map((o, i) => (i === formRef.current.aberta ? { ...o, nome: e.target.value } : o)) })} />
+              </label>
+            </>}
+            <label>Pacote
+              <select ref={pacoteRef} value={form.pacote} onChange={(e) => mudarPacote(e.target.value, pacotes)}>
+                <option value="">Escolha o pacote</option>
+                {form.pacote && !pacotes.some((p) => p.id === form.pacote) && <option value={form.pacote}>{nomeDoPacote(form.pacote)}</option>}
+                {pacotes.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+              </select>
             </label>
-            <button type="button" onClick={() => mudar('adicionais', form.adicionais.filter((_, k) => k !== i))}>Retirar</button>
-          </div>)}
-          {opcoesAdicionais.length > 0 && <label>Incluir adicional
-            <select value="" onChange={(e) => {
-              const escolhido = opcoesAdicionais.find((a) => a.codigo === e.target.value);
-              if (escolhido?.codigo) mudar('adicionais', [...form.adicionais, { codigo: escolhido.codigo, nome: escolhido.nome, quantidade: '1' }]);
-            }}>
-              <option value="">Escolha um adicional</option>
-              {opcoesAdicionais.map((a) => <option key={a.codigo} value={a.codigo}>{a.nome} ({brl(Math.round(a.preco * 100))})</option>)}
-            </select>
-          </label>}
-          {!consultaAdicionais
-            ? <p className={styles.intro}>Escolha data, pacote e convidados para ver os adicionais.</p>
-            : adicionaisLidos === null
-              ? <p className={styles.intro}>Carregando os adicionais…</p>
-              : 'erro' in adicionaisLidos
-                ? <p className={styles.error} role="alert" data-adicionais-erro="">Não foi possível carregar os adicionais deste pacote. Os já incluídos continuam na proposta; tente de novo mudando um campo ou recarregando a página.</p>
-                : adicionaisLidos.valor.length === 0
-                  ? <p className={styles.intro} data-adicionais-vazio="">Este pacote não tem adicionais oferecidos para esta data e estes convidados.</p>
-                  : null}
+            {!opcoesLigadas && camposConvidados}
+            <label>Cobrança
+              <select value={parte.cobranca} onChange={(e) => {
+                const cobranca = e.target.value as Formulario['cobranca'];
+                // O valor da tabela é de uma cobrança só: trocar a cobrança pede o valor da outra.
+                aplicarForm(comMudanca(formRef.current, formRef.current.valorAuto ? { cobranca, valor: '', valorAuto: false } : { cobranca }));
+              }}>
+                <option value="POR_CONVIDADO">Por convidado</option>
+                <option value="VALOR_FECHADO">Valor fechado do pacote</option>
+              </select>
+            </label>
+            <label>{parte.cobranca === 'VALOR_FECHADO' ? 'Valor fechado (R$)' : 'Valor por convidado (R$)'}
+              <input ref={valorRef} inputMode="decimal" value={parte.valor} placeholder="0,00"
+                onChange={(e) => aplicarForm(comMudanca(formRef.current, { cobranca: parte.cobranca, valor: e.target.value, valorAuto: false }))} />
+            </label>
+            {linhaDaTabela}
+            {emOpcoes && <><h3>Adicionais desta opção</h3>{blocoAdicionais}</>}
+          </div>
+          {emOpcoes && <div className={styles.actions}>
+            {form.aberta !== form.recomendada && <button type="button" data-recomendar="" onClick={recomendarAberta}>Marcar como recomendada</button>}
+            <button type="button" data-retirar-opcao="" onClick={retirarAberta}>Retirar esta opção</button>
+          </div>}
+          {!emOpcoes && opcoesLigadas && !modoConcluida && <div className={styles.actions}>
+            <button type="button" data-oferecer-opcoes="" disabled={agenda === null} onClick={() => acrescentarOpcao(pacotes)}>Oferecer 2 ou {MAXIMO_DE_OPCOES} opções</button>
+          </div>}
+          {opcoesLigadas && <p className={opcoesCss.soLeitor} role="status" data-aviso-opcoes="">{avisoOpcoes}</p>}
         </fieldset>
+
+        {!emOpcoes && <fieldset className={styles.card} disabled={bloqueado}>
+          <legend>Adicionais</legend>
+          {blocoAdicionais}
+        </fieldset>}
 
         <fieldset className={styles.card} disabled={bloqueado}>
           <legend>Pagamento e validade</legend>
+          {emOpcoes && <p className={styles.intro}>Vale para todas as opções.</p>}
           <label>Forma de pagamento
             <select value={form.formaPagamento} onChange={(e) => mudar('formaPagamento', e.target.value as Formulario['formaPagamento'])}>
               {FORMAS.map((f) => <option key={f.valor} value={f.valor}>{f.rotulo}</option>)}
@@ -850,18 +1071,16 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
           <label>Validade da proposta (horário de Brasília)
             <input type="datetime-local" value={form.validaAte} onChange={(e) => mudar('validaAte', e.target.value)} />
           </label>
-          <label>Motivo interno da exceção (só a equipe vê)
+          <label className={opcoesCss.cheio}>Motivo interno da exceção (só a equipe vê)
             <textarea value={form.motivoInterno} maxLength={2000} onChange={(e) => mudar('motivoInterno', e.target.value)} />
           </label>
         </fieldset>
 
         <div className={styles.actions}>
+          {opcoesLigadas && botaoPublicar}
           <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void verPrevia()}>Ver prévia</button>
           {!modoConcluida && <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void salvarRascunho()}>Salvar rascunho</button>}
-          {gestao
-            ? <button type="button" disabled={enviando !== null || bloqueado || falhaLeitura || !podePublicar} data-publicar="" onClick={() => void publicar()}>
-              {condicoesMudaram ? `Confirmar os valores novos: ${rotuloPublicar.charAt(0).toLowerCase()}${rotuloPublicar.slice(1)}` : rotuloPublicar}</button>
-            : <p className={styles.intro} data-publicacao-gestao="">A publicação é feita pela Gestão.</p>}
+          {!opcoesLigadas && botaoPublicar}
           {gestao && situacao === 'EMITIDA' && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void novoLink(e.currentTarget)}>Gerar novo link</button>}
           {propostaId && (situacao === 'RASCUNHO' || (publicada && gestao)) && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void cancelar(e.currentTarget)}>Cancelar proposta</button>}
         </div>
@@ -872,7 +1091,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
           <h2>As condições mudaram desde a prévia</h2>
           <p>Nada foi gravado. Confira os valores novos abaixo e na prévia ao lado; para seguir, confirme de novo.</p>
           {(() => {
-            const linhas = diferencaDasCondicoes(condicoesMudaram.antes, conteudoPrevia);
+            const linhas = previa ? mudancasDaPrevia(condicoesMudaram.antes, previa) : [];
             return linhas.length ? <ul>{linhas.map((l) => <li key={l}>{l}</li>)}</ul> : <p>Valor do contrato agora: {brl(conteudoPrevia.composicao.valorContratoCentavos)}.</p>;
           })()}
         </section>}
@@ -883,13 +1102,47 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
         <h2>Prévia</h2>
         {!previa && <p>Use &quot;Ver prévia&quot; para conferir o valor antes de salvar ou publicar.</p>}
         {previa?.horario.situacao === 'OCUPADO' && <p className={styles.pending} role="status">Horário ocupado: {previa.horario.mensagem ?? 'escolha outro horário.'}</p>}
-        {conteudoPrevia && composicao(conteudoPrevia)}
+        {previa?.opcoes?.length ? <>
+          {previa.opcoes.map((o, i) => <section key={i} className={opcoesCss.bloco} data-previa-opcao={i}>
+            <h3><span>{LETRAS[i]}. {o.nome}</span><span>{brl(o.conteudo.composicao.valorContratoCentavos)}</span></h3>
+            <p>{contaDaOpcao(o.conteudo)}</p>
+            {o.recomendada && <span className={opcoesCss.selo}>Recomendada</span>}
+          </section>)}
+          <p className={styles.pending}>Só a opção escolhida vira pedido. As outras ficam no histórico.</p>
+        </> : conteudoPrevia && composicao(conteudoPrevia)}
         {previa?.avisoPrazoPix && <p className={styles.pending} role="status" data-aviso-prazo="">{previa.avisoPrazoPix}</p>}
         {modoConcluida && conteudoPrevia && detalhe?.vigente && diferenca(detalhe.vigente.conteudo, conteudoPrevia)}
-        {comparacao.length > 0 && <><hr /><h2>Comparação com a tabela</h2>{comparacao.map((f) => <p key={f}>{f}</p>)}</>}
+        {comparacao.length > 0 && <><hr /><h2>Comparação com a tabela{emOpcoes ? ` (opção ${LETRAS[form.aberta]})` : ''}</h2>{comparacao.map((f) => <p key={f}>{f}</p>)}</>}
       </aside>
     </div>
   </main>;
+}
+
+type Conjunto = NonNullable<Detalhe['conjunto']>;
+
+/** 186: na concluída, o que a família escolheu (o pedido foi criado só com ela) e, se o buffet revisou depois, o valor atual. */
+function fraseDaEscolha(conjunto: Conjunto, vigente: Detalhe['vigente']) {
+  const i = conjunto.opcoes.findIndex((o) => o.versaoId === conjunto.escolhidaId);
+  if (i < 0) return null;
+  const o = conjunto.opcoes[i];
+  return <p className={opcoesCss.escolha} data-escolha="">A família escolheu <strong>a opção {LETRAS[i]}, {o.nome}</strong>, por <strong>{brl(o.conteudo.composicao.valorContratoCentavos)}</strong>. O pedido foi criado só com ela.
+    {vigente && vigente.id !== o.versaoId && <> As condições foram revisadas depois; valor atual: <strong>{brl(vigente.conteudo.composicao.valorContratoCentavos)}</strong>.</>}</p>;
+}
+
+/** 186: todas as opções enviadas no link; depois da escolha, qual foi e quais não foram. */
+function opcoesEnviadas(conjunto: Conjunto) {
+  return <section className={styles.card} data-opcoes-enviadas="">
+    <h2>Opções enviadas</h2>
+    <ul className={opcoesCss.linhas}>
+      {conjunto.opcoes.map((o, i) => <li key={o.versaoId}>
+        <span>{LETRAS[i]}. {o.nome}{' '}
+          {conjunto.escolhidaId !== null && (o.versaoId === conjunto.escolhidaId
+            ? <span className={opcoesCss.selo}>Escolhida</span> : <small>Não escolhida</small>)}
+        </span>
+        <span>{brl(o.conteudo.composicao.valorContratoCentavos)}</span>
+      </li>)}
+    </ul>
+  </section>;
 }
 
 /** Etapa 5: diferença entre as condições em vigor e a prévia ("antes → depois"). */
@@ -919,6 +1172,12 @@ function quadroConcluida(d: Detalhe, gestao: boolean, botaoRevisar: ReactNode) {
       : <p className={styles.intro} data-revisao-gestao="">A revisão das condições é feita pela Gestão.</p>)}
     {caminho && <div className={styles.actions}><a className={styles.caminhoBotao} href={caminho.href} data-caminho-pedido="">{caminho.titulo}</a></div>}
   </section>;
+}
+
+/** 186: a conta da opção numa linha: pacote + adicionais − desconto da forma de pagamento. */
+function contaDaOpcao(c: ConteudoCongelado) {
+  const k = c.composicao;
+  return `${brl(k.pacoteCentavos)} do pacote${c.cobranca.modo === 'POR_CONVIDADO' ? ` (${k.faturados} convidados)` : ''}${k.adicionaisCentavos ? ` + ${brl(k.adicionaisCentavos)} de adicionais` : ''}${k.descontoCentavos ? ` − ${brl(k.descontoCentavos)} de desconto (${k.descontoPercentual}%)` : ''}`;
 }
 
 function composicao(c: ConteudoCongelado) {
