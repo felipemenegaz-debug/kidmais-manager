@@ -94,7 +94,7 @@ export function atualizarCadastroNoEnvio(identidade: IdentidadeDaConclusao, cada
 export type EntradaCorpo = {
   token: string; versaoId: string; conteudoHash: string; chave: string;
   documento: string; pj: boolean; identidade: IdentidadeDaConclusao; cadastro: Cadastro;
-  aniversarianteId: string; aniversarianteNome: string; idade: string; tema: string; observacoes: string;
+  aniversarianteId: string; aniversarianteNome: string; idade: string; /** ISO; só quando a pessoa informou a data aqui. */ nascimento?: string | null; tema: string; observacoes: string;
   buffet: { modo: "DEPOIS" } | { modo: "AGORA"; escolhas: string[] };
 };
 
@@ -127,6 +127,7 @@ export function corpoDaConclusao(e: EntradaCorpo) {
       aniversarianteIdExistente: e.aniversarianteId || null,
       nome: e.aniversarianteId ? "" : e.aniversarianteNome.trim(),
       idade: e.idade.trim() === "" ? null : Number(e.idade),
+      ...(e.nascimento ? { dataNascimento: e.nascimento } : {}),
     },
     temaFesta: e.tema.trim() || null,
     observacoesCliente: e.observacoes.trim() || null,

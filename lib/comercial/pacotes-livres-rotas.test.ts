@@ -182,6 +182,21 @@ const FECHAMENTO = {
   logradouro: "Rua Sintética", numero: "1", bairro: "Centro", cidade: "Brasília", uf: "DF", nomeAniversariante: "Aniversariante", idadeAniversariante: 6,
 };
 
+test("envio do fechamento: a data de nascimento é opcional, chega ao serviço em ISO e formato errado é recusado", async () => {
+  const a = ambiente();
+  const enviar = (extra: Record<string, unknown>) => a.envio.POST!(pedido("/api/fechamentos?empresa=buffet-a", { ...FECHAMENTO, pacote: LIVRE, ...extra }));
+  const nascimento = () => (a.envios.at(-1)!.aniversariante as { dataNascimento: string | null }).dataNascimento;
+  assert.equal((await enviar({})).status, 201);
+  assert.equal(nascimento(), null, "página antiga, sem o campo");
+  assert.equal((await enviar({ dataNascimentoAniversariante: null })).status, 201);
+  assert.equal(nascimento(), null);
+  assert.equal((await enviar({ dataNascimentoAniversariante: "2020-12-01", idadeAniversariante: "" })).status, 201);
+  assert.equal(nascimento(), "2020-12-01");
+  const antes = a.envios.length;
+  for (const ruim of ["01/12/2020", "2020-02-31", ""]) assert.equal((await enviar({ dataNascimentoAniversariante: ruim })).status, 400, ruim);
+  assert.equal(a.envios.length, antes);
+});
+
 test("envio do fechamento: /b grava com o pacote P_ da empresa; endereço atual grava o extra da dona (F2); recusas (400, 409) antes de qualquer operação", async () => {
   const a = ambiente();
   const ok = await a.envio.POST!(pedido("/api/fechamentos?empresa=buffet-a", { ...FECHAMENTO, pacote: LIVRE }));

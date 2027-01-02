@@ -121,6 +121,7 @@ export const concluirSchema = z.object({
     aniversarianteIdExistente: z.string().uuid().nullable().optional(),
     nome: z.string().trim().max(180),
     idade: z.number().int().min(0).max(120).nullable().optional(),
+    dataNascimento: z.string().date().nullable().optional(),
   }).strict(),
   temaFesta: opcional(200),
   responsavelAdicionalNome: opcional(180),
@@ -529,7 +530,8 @@ export async function concluirProposta(tx: DbExecutor, empresaId: string, raw: u
   const aniversariante = await resolverAniversariante(cliente, {
     aniversarianteIdExistente: entrada.aniversariante.aniversarianteIdExistente ?? null,
     nome: entrada.aniversariante.nome, temaPadrao: entrada.temaFesta ?? null,
-  }, tx);
+    dataNascimento: entrada.aniversariante.dataNascimento ?? null, idadeInformada: entrada.aniversariante.idade ?? null,
+  }, c.data, cadastro, tx);
   const responsavel = await resolverResponsavelAdicional(cliente, entrada.responsavelAdicionalNome, cadastro, tx);
 
   // 8.
@@ -578,7 +580,7 @@ export async function concluirProposta(tx: DbExecutor, empresaId: string, raw: u
     propostaId: p.id, empresaId, estabelecimentoId: p.estabelecimento_id,
     ...comerciais,
     clienteId: cliente.id, aniversarianteId: aniversariante.aniversariante.id, responsavelAdicionalId: responsavel?.id ?? null,
-    idadeAniversarianteEvento: entrada.aniversariante.idade ?? null, temaFesta: entrada.temaFesta ?? null,
+    idadeAniversarianteEvento: aniversariante.idade, temaFesta: entrada.temaFesta ?? null,
     observacoesCliente: entrada.observacoesCliente ?? null,
     buffetStatus: buffet.status,
     buffet: buffet.resolvidas?.campos ?? {},

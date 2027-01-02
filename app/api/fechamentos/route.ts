@@ -77,6 +77,7 @@ const fechamentoSchema = z.object({
   outroResponsavel: z.string().trim().max(180).optional(),
   nomeAniversariante: z.string().trim().min(1),
   idadeAniversariante: z.union([z.number().int().min(0).max(120), z.literal("")]),
+  dataNascimentoAniversariante: z.string().date().nullable().optional(),
   temaFesta: z.string().trim().max(200).optional(),
 
 
@@ -325,6 +326,7 @@ export const POST = rota("/api/fechamentos", async function POST(request: NextRe
         aniversarianteIdExistente: dados.data.aniversarianteIdExistente,
         nome: dados.data.nomeAniversariante,
         temaPadrao: dados.data.temaFesta,
+        dataNascimento: dados.data.dataNascimentoAniversariante ?? null,
       },
       ...requestMetadata(request),
       cpfSemRevelarCadastro: escopo.porCodigo,
