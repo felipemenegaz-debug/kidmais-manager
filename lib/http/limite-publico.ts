@@ -55,6 +55,8 @@ export const CONVITE_APP = {
 /** Protocolos do botão de WhatsApp do site (162), por hora: 20 por origem e site; sem origem, 200 por site. */
 const PROTOCOLO: Regra = { limite: 20, janelaMs: 3_600_000 };
 export const SEM_ORIGEM_FATOR = 10;
+/** Resposta da família ao buffet pelo link da visita. */
+const VISITA_RESPOSTA: Regra = { limite: 30, janelaMs: 3_600_000 };
 const MAXIMO_CHAVES = 20_000;
 /**
  * Entradas por entidade canônica: até o dobro da capacidade do registro de empresas (o registro troca de empresas ao
@@ -89,6 +91,7 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
   const protocolos = new Map<string, Balde>();
   const cadastros = new Map<string, Balde>();
   const convites = new Map<string, Balde>();
+  const visitas = new Map<string, Balde>();
   /** Recusa uma chave NOVA quando o mapa está cheio mesmo depois de tirar os vencidos (fail-closed sob ataque). */
   function semEspaco<T>(mapa: Map<string, T>, maximo: number, venceu: (v: T) => boolean) {
     if (mapa.size < maximo) return false;
@@ -152,6 +155,19 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       };
       return (origem ? contarCadastro(`ip:${origem}`, REGRAS.PEDIDO) : null) ?? contarCadastro(`empresa:${empresaId}`, PEDIDO_POR_EMPRESA);
     },
+    /**
+     * Visita ao buffet pela família, em mapa próprio (não gasta a cota de pedidos de festa). PEDIDO: 10 por hora por origem e 60 por hora
+     * por buffet. RESPOSTA (aceitar, trocar, cancelar, com o link): 30 por hora por origem; sem origem, 300 por hora por buffet. `empresa` é chave canônica.
+     */
+    visita(ip: string | null, grupo: "PEDIDO" | "RESPOSTA", empresa: string | null): number | null {
+      const t = agora(), origem = redeDaOrigem(ip), casa = `${grupo}:${empresa ?? "*"}`;
+      const contarVisita = (chave: string, regra: Regra) => {
+        if (!visitas.has(chave) && semEspaco(visitas, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(regra.janelaMs / 1000);
+        return contar(visitas, chave, regra, t);
+      };
+      if (grupo === "PEDIDO") return (origem ? contarVisita(`PEDIDO:ip:${origem}`, REGRAS.PEDIDO) : null) ?? contarVisita(casa, PEDIDO_POR_EMPRESA);
+      return origem ? contarVisita(`RESPOSTA:ip:${origem}`, VISITA_RESPOSTA) : contarVisita(casa, { ...VISITA_RESPOSTA, limite: VISITA_RESPOSTA.limite * SEM_ORIGEM_FATOR });
+    },
     /** Consulta do código de cadastro sem origem confiável: teto por buffet, e um só para todos os códigos que não valem. */
     consultaDeEquipe(empresaId: string | null): number | null {
       const t = agora(), chave = `consulta:${empresaId ?? "desconhecido"}`;
@@ -182,7 +198,7 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       if (daOrigem !== null) return daOrigem;
       return chaveSessao ? contar(convites, chaveSessao, CONVITE_APP.porSessao, t) : null;
     },
-    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size + convites.size,
+    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size + convites.size + visitas.size,
   };
 }
 
@@ -237,6 +253,12 @@ export async function limitarConsultaSemOrigem(request: { headers: { get(nome: s
 /** Envio do pedido de cadastro do freelancer: por origem e por buffet (id obtido no servidor), sem gastar a cota de pedidos de festa do mesmo buffet. */
 export function limitarPedidoDeCadastro(request: { headers: { get(nome: string): string | null } }, empresaId: string) {
   const espera = limitador.cadastroDeEquipe(ipDaRequisicao(request), empresaId);
+  return espera === null ? null : respostaDoLimite(espera);
+}
+
+/** Pedido e resposta de visita pela família: por origem e por buffet do endereço (`?empresa=`), sem gastar a cota de pedidos de festa. */
+export async function limitarVisita(request: { headers: { get(nome: string): string | null }; url: string }, grupo: "PEDIDO" | "RESPOSTA", carregar: CarregarEmpresasAtivas = carregarEmpresasAtivas) {
+  const espera = limitador.visita(ipDaRequisicao(request), grupo, await chaveDaEmpresaPublica(new URL(request.url).searchParams.get("empresa") || null, carregar));
   return espera === null ? null : respostaDoLimite(espera);
 }
 

@@ -1,6 +1,9 @@
 import type { DbExecutor } from '../db/contracts.ts';
 import { chaveTravaTelefone } from '../marketing/contatos.ts';
 import { naoEncontrado } from '../marketing/erros.ts';
+import { unidadeDoPerfil } from '../convites/bloco-local.ts';
+import { nomePublicoDaEmpresa } from '../perfil/nome-publico.ts';
+import { paginaDaVisita } from './endereco.ts';
 import { etapaDoEstado, type Alvo } from '../oportunidades/modelo.ts';
 import { CARTAO, exigirInstalada, festasPertoDe, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerParaContar, lerVisitas, real, unidades, type VisitaContada, type VisitaLida } from './leitura.ts';
 import { festaNoHorario, horariosLivres, janela, passou, type Agora, type Horario } from './regras.ts';
@@ -35,8 +38,9 @@ export async function listarVisitas(tx: DbExecutor, empresaId: string, podeEdita
   const lidas = (await lerVisitas(tx, empresaId, `NOT ${EM_ABERTO} AND v.data >= $2::date-60 ORDER BY v.data DESC,v.inicio DESC,v.id DESC LIMIT 500`, [agora.data]))
     .concat(await lerVisitas(tx, empresaId, EM_ABERTO)).sort((x, y) => `${x.data} ${x.inicio} ${x.id}` < `${y.data} ${y.inicio} ${y.id}` ? -1 : 1);
   const itens = await avaliar(tx, empresaId, agora, lidas, podeEditar, gestao);
-  const buffet = (await tx.query<{ nome: string }>('SELECT nome FROM empresas WHERE id=$1::uuid', [empresaId])).rows[0]?.nome ?? '';
-  return { hoje: agora.data, buffet, unidades: await unidades(tx, empresaId), itens, precisam: itens.filter(i => i.precisa).length };
+  const buffet = await nomePublicoDaEmpresa(tx, empresaId, { propagarErroDeBanco: true }) ?? '';
+  const lista = await unidades(tx, empresaId);
+  return { hoje: agora.data, buffet, unidades: lista, pagina: await paginaDaVisita(tx, empresaId), endereco: lista.length === 1 ? (await unidadeDoPerfil(tx, empresaId))?.endereco ?? '' : '', itens, precisam: itens.filter(i => i.precisa).length };
 }
 
 /** Número do menu "Visitas ao buffet": o mesmo "Precisam de você" da lista. null = item oculto (sem a 189 ou falha de leitura); nunca derruba a sessão. */

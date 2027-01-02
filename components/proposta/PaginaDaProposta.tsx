@@ -9,7 +9,7 @@ import styles from "./PropostaCliente.module.css";
  * Moldura da página da proposta no visual da iA.Fest, igual à do fechamento público: fundo animado, topo com a logo do
  * buffet e a pausa única. Sem marca (empresa não lida), o topo fica neutro e a página abre do mesmo jeito.
  */
-export default function PaginaDaProposta({ marca, children }: { marca: MarcaDoTopo | null; children: ReactNode }) {
+export default function PaginaDaProposta({ marca, assinatura = "Proposta", children }: { marca: MarcaDoTopo | null; assinatura?: string; children: ReactNode }) {
   return (
     <main className={`${styles.pagina} ${fonteTexto.variable} ${fonteTitulo.variable}`} data-site-venda>
       <FundoFesta />
@@ -21,7 +21,7 @@ export default function PaginaDaProposta({ marca, children }: { marca: MarcaDoTo
             {marca?.logo ? <img className={styles.logo} src={marca.logo} alt="" /> : null}
             <div className={styles.nomes}>
               {marca ? <strong className={styles.nomeBuffet}>{marca.nome}</strong> : null}
-              <span className={styles.assinatura}>Proposta · iA.Fest</span>
+              <span className={styles.assinatura}>{assinatura} · iA.Fest</span>
             </div>
           </div>
           <PausaGlobal classe={styles.pausa} classeTexto={styles.pausaTexto} />

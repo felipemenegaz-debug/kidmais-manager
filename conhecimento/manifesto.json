@@ -533,6 +533,19 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "703fb1f475356bfd04a2b2a9bfabb7bfb0dc1a72e2ebb1fdc12286382d74dc82"
+    },
+    {
+      "arquivo": "visitas-ao-buffet.md",
+      "id": "visitas-ao-buffet",
+      "titulo": "Visitas ao buffet",
+      "versao": 1,
+      "vigenteDesde": "2026-12-31",
+      "vigenteAte": null,
+      "situacao": "PENDENTE_APROVACAO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "7dcf505aa9384b4ccf902806b50edfb085f2d037ec8cea8d58f590f11c801c74"
     }
   ]
 }

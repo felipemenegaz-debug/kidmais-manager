@@ -1,0 +1,88 @@
+/* Páginas da visita para a família, na moldura da proposta (PropostaCliente.module.css). Celular primeiro. */
+.abertura { margin: 6px 0 20px; max-width: 760px; }
+.abertura h1 { margin: 6px 0 10px; font-size: clamp(28px, 5vw, 44px); line-height: 1.08; text-wrap: balance; }
+.abertura p { margin: 0; color: var(--ia-auxiliar); }
+.abertura .olho { color: var(--ia-ceu); font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.carregando { padding: 24px 0; color: var(--ia-auxiliar); }
+.carregando:empty { padding: 0; margin: 0; }
+
+.dois { display: grid; gap: 14px; align-items: start; }
+.uma { max-width: 620px; margin: 0 auto; display: grid; gap: 14px; }
+.cartao {
+  min-width: 0; padding: 20px 16px; border: 1px solid var(--ia-borda); border-radius: 24px; background: linear-gradient(135deg, #142444ee, #091329f5);
+  box-shadow: 0 14px 40px #0004; scroll-margin: 12px;
+}
+.cartao h1 { margin: 12px 0 8px; font-size: 28px; line-height: 1.12; text-wrap: balance; }
+.cartao h1:focus { outline: none; }
+.cartao h2 { margin: 0; font-size: 21px; line-height: 1.2; }
+.cartao h2::first-letter, .mes strong::first-letter { text-transform: uppercase; }
+.cartao p { margin: 6px 0 0; color: var(--ia-auxiliar); overflow-wrap: anywhere; }
+.cartao > :is(.primario, .secundario) { margin-top: 16px; }
+
+.passo { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 16px; }
+.passo > span { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; background: var(--ia-lilas); color: var(--ia-tinta); font-weight: 700; }
+.passo p { margin: 3px 0 0; font-size: 14px; }
+
+.unidades, .horas { display: flex; flex-wrap: wrap; gap: 8px; }
+.unidades { margin-bottom: 14px; }
+.unidades button, .horas button, .mes button, .dias button {
+  min-width: 44px; min-height: 44px; border: 1px solid var(--ia-borda); border-radius: 14px; background: var(--ia-elevado); color: var(--ia-texto); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.unidades button, .horas button { padding: 8px 16px; }
+.mes { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.semana, .dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.semana { margin-bottom: 4px; color: var(--ia-secundario); font-size: 12px; }
+.dias button { position: relative; min-width: 0; padding: 0; border-radius: 12px; }
+.dias button:disabled { border-color: transparent; background: none; color: var(--ia-secundario); font-weight: 400; cursor: default; }
+.dias .livre { border-color: var(--ia-menta); color: var(--ia-menta); }
+.dias i { position: absolute; right: 4px; bottom: 1px; font-size: 10px; font-style: normal; }
+:is(.mes, .horas) button:disabled { opacity: .45; cursor: default; }
+:is(.unidades, .horas, .dias, .mes) button:enabled:hover { border-color: var(--ia-lilas); }
+:is(.unidades, .horas, .dias) button[aria-pressed=true] { border-color: var(--ia-lilas); background: var(--ia-lilas); color: var(--ia-tinta); }
+
+.form { display: grid; gap: 14px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--ia-linha); }
+.form .passo { margin: 0; align-items: center; }
+.form label { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 500; }
+.form :is(input, select) {
+  width: 100%; min-width: 0; min-height: 50px; padding: 12px 14px; border: 1px solid var(--ia-borda); border-radius: 13px; background: var(--ia-elevado); color: var(--ia-texto); font: inherit; font-size: 16px;
+}
+.form .linha { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; font-weight: 400; cursor: pointer; }
+.form .linha input { flex: none; width: 20px; min-height: 0; height: 20px; margin: 0; accent-color: var(--ia-lilas); }
+.par { display: grid; gap: 14px; }
+.armadilha { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+
+.primario, .secundario {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 50px; padding: 12px 18px; border: 1px solid var(--ia-lilas); border-radius: 13px;
+  font: inherit; font-size: 16px; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer;
+}
+.primario { background: var(--ia-lilas); color: var(--ia-tinta); }
+.secundario { border-color: var(--ia-borda); background: var(--ia-elevado); color: var(--ia-texto); }
+:is(.primario, .secundario):not(:disabled):hover { border-color: var(--ia-menta); box-shadow: 0 0 0 1px var(--ia-menta); }
+:is(.primario, .secundario):disabled { opacity: .55; cursor: not-allowed; }
+:is(.primario, .secundario):focus-visible { outline: 3px solid var(--ia-menta); outline-offset: 3px; }
+.pilha { display: grid; gap: 10px; margin-top: 18px; }
+.voltar { min-height: 44px; margin-top: 14px; padding: 8px 14px; border: 0; background: none; color: var(--ia-ceu); font: inherit; font-weight: 600; cursor: pointer; }
+
+.selo { display: inline-block; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--ia-borda); background: var(--ia-elevado); font-size: 13px; font-weight: 600; }
+.bom { border-color: var(--ia-menta); color: var(--ia-menta); }
+.neutro { border-color: var(--ia-ceu); color: var(--ia-ceu); }
+.ruim { border-color: var(--ia-ambar); color: var(--ia-ambar); }
+.lista { margin: 16px 0 0; }
+.lista > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--ia-linha); }
+.lista dt { color: var(--ia-secundario); }
+.lista dd { margin: 0; min-width: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+.lista dd::first-letter { text-transform: uppercase; }
+.cartao .recado { display: grid; gap: 2px; margin-top: 14px; padding: 12px 14px; border-left: 3px solid var(--ia-lilas); border-radius: 0 12px 12px 0; background: var(--ia-elevado); color: var(--ia-texto); white-space: pre-line; }
+.miudo { margin: 0; font-size: 14px; color: var(--ia-auxiliar); white-space: pre-line; }
+.cartao .miudo { margin-top: 14px; }
+.form .miudo { margin: 0; }
+.cartao .feito { color: var(--ia-menta); font-weight: 600; }
+.erro, .cartao .erro { margin: 14px 0; padding: 12px 14px; border: 1px solid #985969; border-radius: 14px; background: #3a232f; color: var(--ia-rosa); }
+.form .erro { margin: 0; }
+.janela { width: min(420px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--ia-borda); border-radius: 22px; background: var(--ia-painel); color: var(--ia-texto); }
+.janela::backdrop { background: #030816cc; }
+.janela h2 { margin: 0 0 8px; font-size: 22px; }
+.janela p { margin: 0; color: var(--ia-auxiliar); }
+
+@media (min-width: 620px) { .par { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cartao { padding: 26px; } }
+@media (min-width: 860px) { .dois { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }

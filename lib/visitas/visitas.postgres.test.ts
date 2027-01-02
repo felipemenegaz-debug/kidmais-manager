@@ -158,7 +158,7 @@ test("prazo: 48 horas ou 3 horas antes; vencido libera a vaga, não aprova e ace
   assert.ok(Math.abs(Number(horas) - 48) < 0.1, String(horas));
   await a.query("UPDATE visitas SET vence_em=clock_timestamp()-interval '1 minute' WHERE id=$1", [visitaId]);
   assert.equal(await livre(e, mais(6), "10:00"), true);
-  assert.equal((await publico(tx => v.consultarPedido(tx, token))).situacao, "NAO_MARCADA");
+  assert.equal((await publico(tx => v.consultarPedido(tx, e, token))).situacao, "NAO_MARCADA");
   assert.equal((await naFila(e, visitaId)).semResposta, true);
   await recusa(painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "aprovar", id: visitaId, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null })), "VISITA_VENCIDA");
   const outra = await publico(tx => v.pedirVisita(tx, e, familia({ data: mais(6) })));
@@ -173,8 +173,9 @@ test("segundo pedido do mesmo telefone: segura a vaga como qualquer outro, a res
   const { e } = await montar(), telefone = fone();
   const r1 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone }))), r2 = await publico(tx => v.pedirVisita(tx, e, familia({ telefone, data: mais(5) })));
   assert.deepEqual(Object.keys(r1), Object.keys(r2)); assert.equal(r2.repetido, false);
-  const [p1, p2] = [await publico(tx => v.consultarPedido(tx, r1.token)), await publico(tx => v.consultarPedido(tx, r2.token))];
-  assert.deepEqual({ ...p1, data: "" }, { ...p2, data: "" }, "a página da família não muda");
+  const [p1, p2] = [await publico(tx => v.consultarPedido(tx, e, r1.token)), await publico(tx => v.consultarPedido(tx, e, r2.token))];
+  // O dia e o identificador do calendário são de cada pedido; o resto é igual.
+  assert.notEqual(p1.evento, p2.evento); assert.deepEqual({ ...p1, data: "", evento: "" }, { ...p2, data: "", evento: "" }, "a página da família não muda");
   assert.equal(await livre(e, mais(5), "10:00"), false, "a grade não conta que o telefone já tinha visita");
   assert.equal((await naFila(e, r2.visitaId)).jaTemVisita, true); assert.equal((await naFila(e, r1.visitaId)).jaTemVisita, true);
   assert.equal((await a.query("SELECT count(DISTINCT contato_id)::int AS n FROM visitas WHERE empresa_id=$1", [e])).rows[0].n, 1, "mesmo cartão");
@@ -196,7 +197,7 @@ test("a equipe confirma ou oferece um horário por família; os outros pedidos s
   };
   // Horário oferecido e ainda sem resposta; depois, aceito e confirmado.
   await comando({ acao: "sugerir", id: r1.visitaId, revisao: 1, data: mais(4), inicio: "09:00", combinado: false, ...funilDe }); await segundo();
-  await publico(tx => v.comandarPelaFamilia(tx, r1.token, { acao: "aceitar", revisao: 2 })); await segundo();
+  await publico(tx => v.comandarPelaFamilia(tx, e, r1.token, { acao: "aceitar", revisao: 2 })); await segundo();
   assert.equal(await livre(e, mais(5), "10:00"), false, "o segundo pedido continua segurando a vaga dele");
   assert.equal((await naFila(e, r2.visitaId)).jaTemVisita, true);
   await comando({ acao: "cancelar", id: r1.visitaId, revisao: 3 });
@@ -228,7 +229,7 @@ test("aceitar pelo link não troca ação combinada depois nem esconde falha do 
   const comando = (c: Record<string, unknown>) => painel(e, tx => v.comandarVisita(tx, dona.g, c));
   const ligar = (k: string) => painel(e, tx => funil.executarOportunidade(tx, e, dona.usuario, { acao: "agendar", alvo: { tipo: "CONTATO", id: k }, esperada: null, proxima: { tipo: "Ligar", data: mais(1), responsavelId: dona.usuario } } as never, true)) as Promise<{ id: string }>;
   const sugerir = (id: string, inicio: string, m: Record<string, unknown> = {}) => comando({ acao: "sugerir", id, revisao: 1, data: mais(4), inicio, combinado: false, recebidaPor: dona.usuario, acaoEsperada: null, ...m });
-  const aceitar = (token: string) => publico(tx => v.comandarPelaFamilia(tx, token, { acao: "aceitar", revisao: 2 }));
+  const aceitar = (token: string) => publico(tx => v.comandarPelaFamilia(tx, e, token, { acao: "aceitar", revisao: 2 }));
   const tipos = async (k: string) => (await abertas(e)).filter(x => x.k === k).map(x => x.tipo);
 
   const x = await publico(tx => v.pedirVisita(tx, e, familia())), kx = (await linha(x.visitaId)).contato_id;
@@ -265,25 +266,24 @@ test("horários desligados, mesmo horário, link da família, fila cheia, perda 
   const { e, dona } = await montar({ vagas: 2 }), outra = await montar(), comando = (c: Record<string, unknown>) => painel(e, tx => v.comandarVisita(tx, dona.g, c)), funilDe = { recebidaPor: dona.usuario, acaoEsperada: null };
   const { visitaId, token } = await publico(tx => v.pedirVisita(tx, e, familia()));
   const aprovada = await publico(tx => v.pedirVisita(tx, e, familia({ data: mais(4) }))); await comando({ acao: "aprovar", id: aprovada.visitaId, revisao: 1, ...funilDe });
-  await recusa(publico(tx => v.comandarPelaFamilia(tx, aprovada.token, { acao: "trocar", revisao: 2, data: mais(4), inicio: "10:00" })), "MESMO_HORARIO");
+  await recusa(publico(tx => v.comandarPelaFamilia(tx, e, aprovada.token, { acao: "trocar", revisao: 2, data: mais(4), inicio: "10:00" })), "MESMO_HORARIO");
   // Repetir o próprio horário não renova o prazo do pedido, e a grade de troca não o oferece.
-  const antes = await linha(visitaId); await recusa(publico(tx => v.comandarPelaFamilia(tx, token, { acao: "trocar", revisao: 1, data: mais(3), inicio: "10:00" })), "MESMO_HORARIO");
+  const antes = await linha(visitaId); await recusa(publico(tx => v.comandarPelaFamilia(tx, e, token, { acao: "trocar", revisao: 1, data: mais(3), inicio: "10:00" })), "MESMO_HORARIO");
   assert.deepEqual(await linha(visitaId), antes);
-  for (const [tk, dia] of [[token, mais(3)], [aprovada.token, mais(4)]]) { const { horarios: opcoes } = await publico(tx => v.horariosParaTrocar(tx, tk)); assert.ok(opcoes.length > 0 && !opcoes.some(h => h.data === dia && h.inicio === "10:00")); }
+  for (const [tk, dia] of [[token, mais(3)], [aprovada.token, mais(4)]]) { const { horarios: opcoes } = await publico(tx => v.horariosParaTrocar(tx, e, tk)); assert.ok(opcoes.length > 0 && !opcoes.some(h => h.data === dia && h.inicio === "10:00")); }
   // O horário que o buffet ofereceu: a família aceita, não pede de novo. Vale no pedido e na visita confirmada.
   for (const confirmada of [false, true]) {
     const o = await publico(tx => v.pedirVisita(tx, e, familia({ data: mais(9) }))); let revisao = 1, acaoEsperada: string | null = null;
     if (confirmada) { await comando({ acao: "aprovar", id: o.visitaId, revisao, ...funilDe }); revisao = 2; acaoEsperada = (await linha(o.visitaId)).acao_id; }
     await comando({ acao: "sugerir", id: o.visitaId, revisao, data: mais(10), inicio: "11:00", combinado: false, recebidaPor: dona.usuario, acaoEsperada });
     const oferecida = await linha(o.visitaId);
-    await recusa(publico(tx => v.comandarPelaFamilia(tx, o.token, { acao: "trocar", revisao: revisao + 1, data: mais(10), inicio: "11:00" })), "MESMO_HORARIO");
+    await recusa(publico(tx => v.comandarPelaFamilia(tx, e, o.token, { acao: "trocar", revisao: revisao + 1, data: mais(10), inicio: "11:00" })), "MESMO_HORARIO");
     assert.deepEqual(await linha(o.visitaId), oferecida, "vencimento e revisão não mudam");
-    assert.ok(!(await publico(tx => v.horariosParaTrocar(tx, o.token))).horarios.some(h => h.data === mais(10) && h.inicio === "11:00"));
-    assert.equal((await publico(tx => v.comandarPelaFamilia(tx, o.token, { acao: "aceitar", revisao: revisao + 1 }))).situacao, "CONFIRMADA");
+    assert.ok(!(await publico(tx => v.horariosParaTrocar(tx, e, o.token))).horarios.some(h => h.data === mais(10) && h.inicio === "11:00"));
+    assert.equal((await publico(tx => v.comandarPelaFamilia(tx, e, o.token, { acao: "aceitar", revisao: revisao + 1 }))).situacao, "CONFIRMADA");
   }
-  for (let i = 0; i < 22; i++) await comando({ acao: "link", id: visitaId });
-  assert.equal((await publico(tx => v.consultarPedido(tx, token))).situacao, "AGUARDANDO", "o link do pedido não cai");
-  assert.equal((await a.query("SELECT count(*)::int AS n FROM visita_links WHERE visita_id=$1", [visitaId])).rows[0].n, 21);
+  const enviados: string[] = []; for (let i = 0; i < 22; i++) enviados.push((await comando({ acao: "link", id: visitaId }) as { token: string }).token);
+  for (const [qual, tk] of [["do pedido", token], ["da primeira mensagem", enviados[0]], ["da última mensagem", enviados[21]]]) assert.equal((await publico(tx => v.consultarPedido(tx, e, tk))).situacao, "AGUARDANDO", `o link ${qual} não cai`);
   // Ação do funil de outra empresa: o banco recusa.
   const k = (await a.query("INSERT INTO marketing_contatos(empresa_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente) VALUES($1,'TELEFONE','Outra VI',$2,$3,'SEM_CLIENTE') RETURNING id::text", [outra.e, fone(), randomUUID()])).rows[0].id;
   const alheia = await painel(outra.e, tx => funil.executarOportunidade(tx, outra.e, outra.dona.usuario, { acao: "agendar", alvo: { tipo: "CONTATO", id: k }, esperada: null, proxima: { tipo: "Ligar", data: mais(1), responsavelId: outra.dona.usuario } } as never, true)) as { id: string };
@@ -388,7 +388,7 @@ test("família troca, aceita e cancela pelo link; o horário antigo vale até o 
   const p = pular(); if (p) { t.skip(p); return; }
   const { e, dona } = await montar();
   const { visitaId, token } = await publico(tx => v.pedirVisita(tx, e, familia()));
-  const ver = () => publico(tx => v.consultarPedido(tx, token)), pela = (c: Record<string, unknown>) => publico(tx => v.comandarPelaFamilia(tx, token, c));
+  const ver = () => publico(tx => v.consultarPedido(tx, e, token)), pela = (c: Record<string, unknown>) => publico(tx => v.comandarPelaFamilia(tx, e, token, c));
   const antes = await linha(visitaId); await ver(); await ver(); assert.deepEqual(await linha(visitaId), antes, "abrir o link não muda nada");
   // Buffet sugere: o horário antigo do pedido fica livre, o sugerido fica preso, e a família aceita.
   await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "sugerir", id: visitaId, revisao: 1, data: mais(4), inicio: "09:00", combinado: false, recado: "Nesse dia temos degustação.", recebidaPor: dona.usuario, acaoEsperada: null }));
@@ -412,8 +412,8 @@ test("família troca, aceita e cancela pelo link; o horário antigo vale até o 
   await recusa(pela({ acao: "trocar", revisao: pg.revisao, data: mais(5), inicio: "11:00" }), "VISITA_MUDOU");
   // Link: token errado e velho respondem o mesmo; o painel emite outro sem derrubar o primeiro.
   const novo = await painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "link", id: visitaId }));
-  assert.equal((await publico(tx => v.consultarPedido(tx, novo.token!))).situacao, "CANCELADA"); await ver();
-  await recusa(publico(tx => v.consultarPedido(tx, "x".repeat(43))), "VISITA_LINK_INVALIDO");
+  assert.equal((await publico(tx => v.consultarPedido(tx, e, novo.token!))).situacao, "CANCELADA"); await ver();
+  await recusa(publico(tx => v.consultarPedido(tx, e, "x".repeat(43))), "VISITA_LINK_INVALIDO");
   await a.query("UPDATE visitas SET data=$2::date WHERE id=$1", [visitaId, mais(-31)]); await recusa(ver(), "VISITA_LINK_INVALIDO");
 });
 
@@ -435,13 +435,92 @@ test("horários: só a Gestão muda, revisão conferida, dia fechado, bloqueio d
   await recusa(publico(tx => v.horariosParaFamilia(tx, e, { unidadeId: null, tipo: "VISITA" })), "VISITA_INDISPONIVEL");
   const tela = await painel(e, tx => v.consultarHorarios(tx, e));
   assert.deepEqual(tela.lista.map(l => [l.tipo, l.configuracao.ativa]), [["VISITA", false], ["DEGUSTACAO", true]]);
-  // Recado: um por tipo, guardado como texto, apagado com vazio; a família ainda não recebe (fatia 3) e o banco segura o limite.
+  // Recado: um por tipo, guardado como texto, apagado com vazio; a família só vê no pedido e o banco segura o limite.
   const com = await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 2, recado: " Há vaga na rua lateral.\r\n<b>Toque</b> a campainha 🎂. " })));
   assert.equal(com.recado, "Há vaga na rua lateral.\n<b>Toque</b> a campainha 🎂.");
   assert.deepEqual((await painel(e, tx => v.consultarHorarios(tx, e))).lista.map(l => l.configuracao.recado), [com.recado, null]);
-  assert.deepEqual(Object.keys(await publico(tx => v.horariosParaFamilia(tx, e, { unidadeId: null, tipo: "VISITA" }))).sort(), ["duracaoMin", "horarios"]);
+  assert.deepEqual(Object.keys(await publico(tx => v.horariosParaFamilia(tx, e, { unidadeId: null, tipo: "VISITA" }))).sort(), ["duracaoMin", "hoje", "horarios"]);
   for (const ruim of ["", " x", "a".repeat(201)]) await assert.rejects(painel(e, tx => tx.query("UPDATE visita_configuracoes SET recado=$2 WHERE empresa_id=$1::uuid", [e, ruim])), /kidmais189_config_recado/);
   assert.equal((await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ revisao: 3, recado: "  " })))).recado, null);
+});
+
+test("página da família: buffet, endereço, recado dos horários e link preso ao buffet do endereço", { timeout: 180_000 }, async t => {
+  const p = pular(); if (p) { t.skip(p); return; }
+  const { e, dona } = await montar({ recado: "Entrada pela lateral." }), outro = await montar();
+  const { visitaId, token } = await publico(tx => v.pedirVisita(tx, e, familia())), ver = () => publico(tx => v.consultarPedido(tx, e, token));
+  let pg = await ver(); assert.deepEqual([pg.buffet, pg.recadoDosHorarios, pg.recado, pg.semResposta, pg.jaPassou], ["Buffet sintético VI", "Entrada pela lateral.", null, false, false]);
+  assert.ok(!/Sintética|1198/.test(JSON.stringify(pg)), "nada da família na página");
+  await recusa(publico(tx => v.consultarPedido(tx, outro.e, token)), "VISITA_LINK_INVALIDO");
+  await recusa(publico(tx => v.horariosParaTrocar(tx, outro.e, token)), "VISITA_LINK_INVALIDO");
+  await recusa(publico(tx => v.comandarPelaFamilia(tx, outro.e, token, { acao: "cancelar", revisao: 1 })), "VISITA_LINK_INVALIDO");
+  await a.query("UPDATE visitas SET vence_em=clock_timestamp()-interval '1 minute' WHERE id=$1", [visitaId]);
+  pg = await ver(); assert.deepEqual([pg.situacao, pg.semResposta, pg.recadoDosHorarios], ["NAO_MARCADA", true, null]);
+  assert.deepEqual((await publico(tx => v.unidadesParaFamilia(tx, e, { tipo: "VISITA" }))).length, 1);
+  assert.deepEqual(await publico(tx => v.unidadesParaFamilia(tx, e, { tipo: "DEGUSTACAO", codigo: "x".repeat(22) })), []);
+  const deg = await painel(e, tx => v.salvarHorarios(tx, dona.g, horarios({ tipo: "DEGUSTACAO" }))), convite = (codigo?: string) => publico(tx => v.unidadesParaFamilia(tx, e, { tipo: "DEGUSTACAO", codigo }));
+  assert.deepEqual([(await convite()).length, (await convite("x".repeat(22))).length, (await convite(deg.codigoConvite!)).length], [0, 0, 1]);
+});
+
+test("caixa de mensagens: só vira autorização quando a visita entra no funil do cliente, e uma vez só", { timeout: 180_000 }, async t => {
+  const p = pular(); if (p) { t.skip(p); return; }
+  const { e, dona } = await montar(), autorizacoes = async () => (await a.query("SELECT estado,origem FROM marketing_contato_autorizacoes WHERE empresa_id=$1", [e])).rows;
+  const aprovar = (id: string) => painel(e, tx => v.comandarVisita(tx, dona.g, { acao: "aprovar", id, revisao: 1, recebidaPor: dona.usuario, acaoEsperada: null }));
+  const sem = await publico(tx => v.pedirVisita(tx, e, familia({ data: mais(4) }))); await aprovar(sem.visitaId); assert.deepEqual(await autorizacoes(), [], "caixa desmarcada não autoriza");
+  const com = await publico(tx => v.pedirVisita(tx, e, familia({ autorizaWhatsapp: true }))); assert.equal((await linha(com.visitaId)).autoriza_whatsapp, true); assert.deepEqual(await autorizacoes(), [], "o pedido sozinho não autoriza");
+  await aprovar(com.visitaId); const r = await autorizacoes(); assert.equal(r.length, 1); assert.equal(r[0].origem, "FORMULARIO_SITE");
+  assert.equal((await linha(com.visitaId)).autoriza_whatsapp, false, "usada uma vez");
+  await assert.rejects(publico(tx => v.pedirVisita(tx, e, familia({ autorizaWhatsapp: false, data: mais(6) }))), /autorizaWhatsapp/);
+  // O contato virou negociação entre o pedido e a aprovação: vale a autorização do fechamento, não a caixa da visita.
+  const telefone = fone(), virou = await publico(tx => v.pedirVisita(tx, e, familia({ telefone, autorizaWhatsapp: true, data: mais(7) })));
+  await painel(e, async tx => { await tx.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('kidmais:agenda-config:' || $1::text, 0))", [e]);
+    const base = await comercial(a, e), cli = await cliente(a, e, "Cliente da conversão VI", telefone), f = await fechamento(a, e, base, cli, { data: mais(80) });
+    await tx.query("UPDATE marketing_contatos SET cliente_id=$2::uuid,fechamento_id=$3::uuid,vinculo_cliente='EXISTENTE_CONTATO',status='CONVERTIDO' WHERE id=(SELECT contato_id FROM visitas WHERE id=$1::uuid)", [virou.visitaId, cli, f]); });
+  await aprovar(virou.visitaId); assert.equal((await linha(virou.visitaId)).situacao, "CONFIRMADA"); assert.equal((await autorizacoes()).length, 1, "cartão em negociação não autoriza");
+});
+
+test("rotas da família: chave, código do endereço, armadilha, aviso só do que é novo e o link fora da URL", { timeout: 180_000 }, async t => {
+  const p = pular(); if (p) { t.skip(p); return; }
+  const { e, dona } = await montar(), codigo = (await a.query("SELECT codigo FROM empresas WHERE id=$1", [e])).rows[0].codigo, avisos: string[] = [];
+  const leitura = porTransacao(a), extras = { "db/postgres": { db: () => ({ query: (q: string, x?: unknown[]) => a.query(q, x) }), withTransaction: leitura, withTransacaoLeitura: leitura } };
+  const h = carregarComBanco("lib/visitas/http-publico.ts", a, () => sessao, extras) as unknown as typeof import("./http-publico.ts");
+  const pedir = (corpo: unknown, de = codigo) => new Request(`http://x/api/publico/visitas/x?empresa=${de}`, { method: "POST", body: JSON.stringify(corpo) }) as never, avisar = (x: string, m: string) => { avisos.push(`${x}:${m}`); };
+  const ler = async (r: Promise<Response>) => { const x = await r; assert.equal(x.headers.get("cache-control"), "no-store"); return { status: x.status, ...await x.json() }; };
+  const antes = process.env.VISITAS_ENABLED, ambiente = process.env.KIDMAIS_DEPLOY_ENV;
+  try {
+    delete process.env.VISITAS_ENABLED; for (const f of [h.responderHorarios, h.responderPedir, h.responderPedido, h.responderComando]) assert.equal((await ler(f(pedir({}), avisar))).status, 404);
+    process.env.VISITAS_ENABLED = "true";
+    const livres = await ler(h.responderHorarios(pedir({ tipo: "VISITA" }))); assert.equal(livres.status, 200, JSON.stringify(livres)); assert.ok(livres.data.horarios.length > 0);
+    assert.deepEqual((await ler(h.responderHorarios(pedir({ tipo: "DEGUSTACAO" })))).data.horarios, []);
+    assert.equal((await ler(h.responderHorarios(pedir({ tipo: "VISITA" }, "nao-existe-vi")))).codigo, "VISITA_INDISPONIVEL");
+    const robo = await ler(h.responderPedir(pedir({ ...familia(), website: "http://spam" }), avisar)); assert.match(robo.data.token, /^[\w-]{43}$/); assert.equal((await a.query("SELECT count(*)::int AS n FROM visitas WHERE empresa_id=$1", [e])).rows[0].n, 0);
+    assert.match((await ler(h.responderPedir(pedir({ ...familia(), website: `http://spam/${"x".repeat(300)}` }), avisar))).data.token, /^[\w-]{43}$/, "texto longo na armadilha também responde igual");
+    // Corpo sem Content-Length: para de receber ao passar do limite, sem ler o resto.
+    let lidos = 0; const longo = new ReadableStream({ pull(c) { lidos++; c.enqueue(new Uint8Array(1_000)); if (lidos === 500) c.close(); } });
+    const grande = await ler(h.responderPedir(new Request(`http://x/api/publico/visitas/x?empresa=${codigo}`, { method: "POST", body: longo, duplex: "half" } as never) as never, avisar)); assert.equal(grande.status, 413); assert.ok(lidos < 10, `leu ${lidos} partes`);
+    assert.equal((await ler(h.responderHorarios(new Request(`http://x/api/publico/visitas/x?empresa=${codigo}`, { method: "POST", body: `\uFEFF${JSON.stringify({ tipo: "VISITA" })}` }) as never))).status, 200, "BOM no começo do corpo");
+    assert.equal((await ler(h.responderPedir(pedir(familia({ telefone: "123" })), avisar))).erro, "Informe o WhatsApp com DDD."); assert.deepEqual(avisos, []);
+    const corpo = { ...familia(), website: "" }, novo = await ler(h.responderPedir(pedir(corpo), avisar)); assert.deepEqual(Object.keys(novo.data), ["token"]);
+    assert.equal((await ler(h.responderPedir(pedir(corpo), avisar))).data.token, novo.data.token); assert.deepEqual(avisos, [`${e}:PEDIDO`], "repetir não avisa de novo");
+    const token = novo.data.token, visto = await ler(h.responderPedido(pedir({ token }))); assert.equal(visto.data.pedido.situacao, "AGUARDANDO"); assert.match(visto.data.pedido.evento, /^visita-[0-9a-f]{32}$/); assert.ok((await ler(h.responderPedido(pedir({ token, horarios: true })))).data.horarios.horarios.length > 0);
+    const troca = await ler(h.responderComando(pedir({ token, acao: "trocar", revisao: 1, data: mais(5), inicio: "09:00" }), avisar)); assert.equal(troca.data.pedido.data, mais(5)); assert.equal(troca.data.pedido.evento, visto.data.pedido.evento, "mudar o horário não muda o evento");
+    const fim = await ler(h.responderComando(pedir({ token, acao: "cancelar", revisao: 2 }), avisar)); assert.equal(fim.data.pedido.situacao, "CANCELADA"); assert.deepEqual(avisos, [`${e}:PEDIDO`, `${e}:TROCA`]);
+    assert.equal((await ler(h.responderPedido(pedir({ token: "x".repeat(43) })))).codigo, "VISITA_LINK_INVALIDO");
+    // Aviso: gestão e quem pode responder; quem só vê e quem saiu não recebem; nada da família no texto.
+    const av = carregarComBanco("lib/visitas/aviso-equipe.ts", a, () => sessao, extras) as unknown as typeof import("./aviso-equipe.ts"), equipe = await pessoa(e, "ADMINISTRATIVO", "MARKETING_CAMPANHAS_EDITAR"), leitor = await pessoa(e, "ADMINISTRATIVO", "MARKETING_VISUALIZAR"), saiu = await pessoa(e, "ADMINISTRATIVO", "MARKETING_CAMPANHAS_EDITAR");
+    await a.query("UPDATE usuarios_administrativos SET ativo=false WHERE id=$1", [saiu.usuario]);
+    const mail = async (u: string) => (await a.query("SELECT email FROM usuarios_administrativos WHERE id=$1", [u])).rows[0].email, leitorEmail = await mail(leitor.usuario), enviados: Array<{ para: string; texto: string; html: string; assunto: string; idempotencia?: string }> = [];
+    const portas = { ler: leitura as never, configurado: () => true, origem: () => "https://painel.test", agora: () => 0, enviar: async (m: (typeof enviados)[number]) => { enviados.push(m); if (enviados.length === 1) throw new Error("fora"); return { provedor: "arquivo" as const, idExterno: null }; } };
+    assert.equal(await av.avisarEquipeDaVisita(e, "PEDIDO", portas), 1, "uma falha não impede o outro");
+    assert.deepEqual(enviados.map(m => m.para).sort(), [await mail(dona.usuario), await mail(equipe.usuario)].sort()); assert.ok(!enviados.some(m => m.para === leitorEmail));
+    for (const m of enviados) { assert.ok(m.texto.includes("https://painel.test/admin/visitas") && !/Sintética|1198|#/.test(m.texto), m.texto); assert.match(m.idempotencia!, /^[\w:/-]{1,200}$/); }
+    assert.equal(await av.avisarEquipeDaVisita(e, "PEDIDO", { ...portas, configurado: () => false }), 0); assert.equal(enviados.length, 2);
+    // Lista de avisos do Atendimento: vale só para quem pode responder; só com um leitor, volta à Gestão e aos editores.
+    const equipeEmail = await mail(equipe.usuario); process.env.KIDMAIS_DEPLOY_ENV = "staging";
+    for (const [emails, esperado] of [[[leitorEmail], [await mail(dona.usuario), equipeEmail]], [[leitorEmail, equipeEmail], [equipeEmail]]]) {
+      await a.query("INSERT INTO whatsapp_atendimento_config(empresa_id,ambiente,configuracao) VALUES($1,$2,$3::jsonb) ON CONFLICT (empresa_id,ambiente) DO UPDATE SET configuracao=excluded.configuracao", [e, "staging", JSON.stringify({ ativo: false, nome: "Buffet sintético VI", perguntas: [], avisoEquipe: { emails } })]);
+      assert.deepEqual((await leitura(tx => av.destinatariosDaVisita(tx, e))).sort(), [...esperado].sort());
+    }
+  } finally { if (ambiente === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = ambiente; if (antes === undefined) delete process.env.VISITAS_ENABLED; else process.env.VISITAS_ENABLED = antes; }
 });
 
 test("exclusão a pedido do titular limpa o recado, os dados da festa e os links da visita", { timeout: 180_000 }, async t => {
@@ -457,7 +536,7 @@ test("exclusão a pedido do titular limpa o recado, os dados da festa e os links
   const walle = carregarComBanco("lib/whatsapp/atendimento/walle/oportunidade.ts", a, () => sessao, {}, cache) as unknown as typeof import("../whatsapp/atendimento/walle/oportunidade.ts");
   await publico(tx => walle.anonimizarOportunidadesDaConversa(tx, e, "staging", conversa, "55" + telefone));
   const l = await linha(visitaId); assert.deepEqual([l.recado, l.festa_data, l.festa_convidados], [null, null, null]);
-  await recusa(publico(tx => v.consultarPedido(tx, token)), "VISITA_LINK_INVALIDO");
+  await recusa(publico(tx => v.consultarPedido(tx, e, token)), "VISITA_LINK_INVALIDO");
   const item = await naFila(e, visitaId); assert.ok(!JSON.stringify(item).includes("Sintética") && !JSON.stringify(item).includes(telefone));
 });
 

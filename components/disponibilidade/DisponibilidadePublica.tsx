@@ -126,7 +126,7 @@ class AgendaPublicaIndisponivel extends Error {
   }
 }
 
-export default function DisponibilidadePublica({ empresa = null, base }: { empresa?: string | null; base?: string | null } = {}) {
+export default function DisponibilidadePublica({ empresa = null, base, visita = null }: { empresa?: string | null; base?: string | null; visita?: string | null } = {}) {
   const marca = useMarcaPublica();
   const embutida = usePaginaEmbutida();
   const router = useRouter();
@@ -333,6 +333,12 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
           <h1>Escolha a data, o pacote e o horário da sua festa.</h1>
           <p>Diga quantos convidados e escolha a data. Os pacotes aparecem com preço e horários.</p>
         </section>
+
+        {/* Visita ao buffet (189): só quando o servidor diz que há unidade recebendo pedidos. Na página embutida, abre em aba própria. */}
+        {visita && <section className={`${styles.guestCard} ${styles.visitCard}`} aria-labelledby="visita-titulo">
+          <div><h2 id="visita-titulo">Quer conhecer o espaço antes?</h2><p>Escolha um dia e um horário para visitar o buffet.</p></div>
+          <a href={visita} {...(embutida ? { target: "_blank", rel: "noopener noreferrer" } : {})}>Marcar uma visita</a>
+        </section>}
 
         <section className={styles.guestCard} aria-labelledby="convidados-titulo">
           {convidados ? (

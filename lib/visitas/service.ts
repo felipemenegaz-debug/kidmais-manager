@@ -9,7 +9,11 @@ import { exigirContatoEditavel } from '../marketing/conversao.ts';
 import { conflito, naoEncontrado } from '../marketing/erros.ts';
 import { acaoAberta, executarOportunidade, exigirResponsavel } from '../oportunidades/service.ts';
 import type { Alvo } from '../oportunidades/modelo.ts';
+import { registrarAutorizacaoDoFormulario } from '../marketing/automacoes/preferencias.ts';
+import { unidadeDoPerfil } from '../convites/bloco-local.ts';
+import { nomePublicoDaEmpresa } from '../perfil/nome-publico.ts';
 import { comandoFamiliaSchema, comandoVisitaSchema, conferirTelefoneSchema, MOTIVO_FALTOU, pedidoFamiliaSchema, salvarHorariosSchema, type ComandoVisita } from './esquemas.ts';
+import { paginaDaVisita } from './endereco.ts';
 import { cartaoDoTelefone, exigirInstalada, lerAgora, lerConfiguracao, lerConfiguracoes, lerOcupacao, lerVisitas, real, recusar, telefoneReservado, unidades, type ConfiguracaoLida, type VisitaLida } from './leitura.ts';
 import { noFunil, podeFazer, proximaDoAlvo } from './painel.ts';
 import { DIAS_LINK_ABERTO, horariosLivres, impedimento, janela, PADRAO, passou, prazoDeResposta, type Agora, type Horario, type TipoVisita } from './regras.ts';
@@ -85,7 +89,7 @@ export async function consultarHorarios(tx: DbExecutor, empresaId: string) {
     const livres = c?.ativa ? horariosLivres(c, agora, await lerOcupacao(tx, empresaId, c, agora.data, janela(c, agora).ate), true) : [];
     lista.push({ unidade, tipo, configuracao: c ? publicar(c) : { ...PADRAO, unidadeId: unidade.id, tipo, ativa: false, codigoConvite: null, revisao: 0 }, livres });
   }
-  return { hoje: agora.data, lista };
+  return { hoje: agora.data, pagina: await paginaDaVisita(tx, empresaId), lista };
 }
 
 export async function salvarHorarios(tx: DbExecutor, g: Gestor, entrada: unknown) {
@@ -122,19 +126,26 @@ async function configuracaoPublica(tx: DbExecutor, empresaId: string, p: { unida
   return vale ? c : recusar('VISITA_INDISPONIVEL', 'As visitas não estão disponíveis.', 404);
 }
 
+/** As unidades que recebem este tipo agora. Convite de degustação: só a unidade dele. Vazio = nada a oferecer, sem dizer por quê. */
+export async function unidadesParaFamilia(tx: DbExecutor, empresaId: string, p: { tipo: TipoVisita; codigo?: string }) {
+  await exigirInstalada(tx);
+  const ligadas = (await lerConfiguracoes(tx, empresaId)).filter(c => c.ativa && c.tipo === p.tipo && (p.tipo === 'VISITA' || c.codigoConvite === p.codigo));
+  if (!ligadas.length || !(await recursoIncluido(tx, empresaId, 'MARKETING'))) return [];
+  return (await unidades(tx, empresaId)).filter(u => ligadas.some(c => c.unidadeId === u.id));
+}
 export async function horariosParaFamilia(tx: DbExecutor, empresaId: string, p: { unidadeId: string | null; tipo: TipoVisita; codigo?: string }) {
   await exigirInstalada(tx);
   const c = await configuracaoPublica(tx, empresaId, p), agora = await lerAgora(tx), { de, ate } = janela(c, agora);
-  return { duracaoMin: c.duracaoMin, horarios: horariosLivres(c, agora, await lerOcupacao(tx, empresaId, c, de, ate)) };
+  return { hoje: agora.data, duracaoMin: c.duracaoMin, horarios: horariosLivres(c, agora, await lerOcupacao(tx, empresaId, c, de, ate)) };
 }
 
 type NovaVisita = { empresaId: string; unidadeId: string | null; tipo: TipoVisita; origem: 'SITE' | 'CONVITE' | 'WALLE' | 'EQUIPE'; cartao: { contatoId: string } | { fechamentoId: string }; h: Horario; pessoas: number;
-  festaData?: string; festaConvidados?: number; venceEm: Date | null; chave: string; pedidoHash: string; usuarioId: string | null };
+  festaData?: string; festaConvidados?: number; autorizaWhatsapp?: boolean; venceEm: Date | null; chave: string; pedidoHash: string; usuarioId: string | null };
 async function inserirVisita(tx: DbExecutor, n: NovaVisita) {
-  return (await tx.query<{ id: string }>(`INSERT INTO visitas(empresa_id,estabelecimento_id,tipo,contato_id,fechamento_id,origem,situacao,data,inicio,fim,pessoas,festa_data,festa_convidados,vence_em,chave_hash,pedido_hash,criada_por,atualizada_por)
-      VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8::date,$9::time,$10::time,$11,$12::date,$13,$14::timestamptz,$15,$16,$17::uuid,$17::uuid) RETURNING id::text AS id`,
+  return (await tx.query<{ id: string }>(`INSERT INTO visitas(empresa_id,estabelecimento_id,tipo,contato_id,fechamento_id,origem,situacao,data,inicio,fim,pessoas,festa_data,festa_convidados,vence_em,chave_hash,pedido_hash,criada_por,atualizada_por,autoriza_whatsapp)
+      VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8::date,$9::time,$10::time,$11,$12::date,$13,$14::timestamptz,$15,$16,$17::uuid,$17::uuid,$18) RETURNING id::text AS id`,
     [n.empresaId, n.unidadeId, n.tipo, 'contatoId' in n.cartao ? n.cartao.contatoId : null, 'fechamentoId' in n.cartao ? n.cartao.fechamentoId : null, n.origem, n.venceEm ? 'PEDIDA' : 'CONFIRMADA', n.h.data, n.h.inicio, n.h.fim, n.pessoas,
-      n.festaData ?? null, n.festaConvidados ?? null, n.venceEm?.toISOString() ?? null, sha(n.chave), n.pedidoHash, n.usuarioId])).rows[0].id;
+      n.festaData ?? null, n.festaConvidados ?? null, n.venceEm?.toISOString() ?? null, sha(n.chave), n.pedidoHash, n.usuarioId, n.autorizaWhatsapp === true])).rows[0].id;
 }
 
 /** Contato novo no funil, sem criar cliente: pedido falso não vira cadastro. */
@@ -167,7 +178,7 @@ export async function pedirVisita(tx: DbExecutor, empresaId: string, entrada: un
   if (p.festaData && p.festaData < agora.data) recusar('DATA_INVALIDA', 'A data da festa já passou.', 400);
   const cartao = await cartaoDoTelefone(tx, empresaId, p.telefone) ?? await criarContato(tx, empresaId, p.unidadeId, 'FORMULARIO_SITE', p);
   const origem = p.tipo === 'DEGUSTACAO' ? 'CONVITE' as const : 'SITE' as const;
-  const visitaId = await inserirVisita(tx, { empresaId, unidadeId: p.unidadeId, tipo: p.tipo, origem, cartao, h, pessoas: p.pessoas, festaData: p.festaData, festaConvidados: p.festaConvidados,
+  const visitaId = await inserirVisita(tx, { empresaId, unidadeId: p.unidadeId, tipo: p.tipo, origem, cartao, h, pessoas: p.pessoas, festaData: p.festaData, festaConvidados: p.festaConvidados, autorizaWhatsapp: p.autorizaWhatsapp,
     venceEm: prazoDeResposta(agora, h), chave: p.chave, pedidoHash: hash, usuarioId: null });
   await gravarLink(tx, empresaId, visitaId, token);
   await auditar(tx, 'VISITA_PEDIDA', visitaId, null, { empresaId, ...h, tipo: p.tipo, origem });
@@ -176,51 +187,59 @@ export async function pedirVisita(tx: DbExecutor, empresaId: string, entrada: un
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const linkInvalido = () => recusar('VISITA_LINK_INVALIDO', 'Este link não está mais disponível. Fale com o buffet.', 404);
-async function empresaDoLink(tx: DbExecutor, token: string) {
+async function empresaDoLink(tx: DbExecutor, empresaId: string, token: string) {
   await exigirInstalada(tx);
   // Titular que pediu a exclusão (132): o link não abre mais.
   const com132 = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') IS NOT NULL AS ok")).rows[0]?.ok;
   const r = TOKEN.test(token) ? (await tx.query<{ e: string; v: string }>(`SELECT l.empresa_id::text AS e,l.visita_id::text AS v FROM visita_links l JOIN visitas v ON v.id=l.visita_id JOIN empresas em ON em.id=l.empresa_id
-      WHERE l.token_hash=$1 AND em.status='ATIVA' AND greatest(v.data,v.nova_data)+${DIAS_LINK_ABERTO} >= (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date
-        ${com132 ? 'AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades w WHERE w.contato_id=v.contato_id AND w.anonimizado_em IS NOT NULL)' : ''}`, [sha(token)])).rows[0] : undefined;
+      WHERE l.token_hash=$1 AND l.empresa_id=$2::uuid AND em.status='ATIVA' AND greatest(v.data,v.nova_data)+${DIAS_LINK_ABERTO} >= (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date
+        ${com132 ? 'AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades w WHERE w.contato_id=v.contato_id AND w.anonimizado_em IS NOT NULL)' : ''}`, [sha(token), empresaId])).rows[0] : undefined;
   return r ?? linkInvalido();
 }
 
 /** O que a página da família mostra. O recado e a sugestão são do buffet; nada identifica a família. */
-function paraFamilia(v: VisitaLida, agora: Agora, buffet: string, unidade: string) {
+function paraFamilia(v: VisitaLida, agora: Agora, onde: { buffet: string; unidade: string; endereco: string; recadoDosHorarios: string | null }) {
   const situacao = real(v, agora), nova = situacao === 'OUTRO_HORARIO' || situacao === 'TROCA_PEDIDA';
-  return { buffet, unidade, tipo: v.tipo, situacao, data: v.data, inicio: v.inicio, fim: v.fim, pessoas: v.pessoas, novoHorario: nova ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : null,
+  return { ...onde, /** Identifica a visita no calendário da família, sem mostrar o id nem abrir o pedido. */ evento: `visita-${sha(`visita-evento:${v.id}`).slice(0, 32)}`, recadoDosHorarios: DE_PE.includes(situacao) ? onde.recadoDosHorarios : null, tipo: v.tipo, situacao, data: v.data, inicio: v.inicio, fim: v.fim, pessoas: v.pessoas, novoHorario: nova ? { data: v.novaData!, inicio: v.novaInicio!, fim: v.novaFim! } : null,
     /** Visita confirmada continua valendo no horário antigo até o novo ser aceito (regra 18). */
     valeOAtual: v.situacao === 'CONFIRMADA' && v.cartaoAberto, recado: v.recado, revisao: v.revisao,
-    pode: { aceitar: situacao === 'OUTRO_HORARIO', trocar: podeTrocar(v, agora), cancelar: ['AGUARDANDO', 'OUTRO_HORARIO', 'CONFIRMADA', 'TROCA_PEDIDA'].includes(situacao) && !passou(agora, v) } };
+    /** O prazo acabou sem resposta do buffet (e não por a família deixar passar o horário oferecido, nem por o cartão sair do funil). */
+    semResposta: situacao === 'NAO_MARCADA' && v.cartaoAberto && v.novaPor !== 'BUFFET', jaPassou: passou(agora, v),
+    pode: { aceitar: situacao === 'OUTRO_HORARIO', trocar: podeTrocar(v, agora), cancelar: podeCancelar(v, agora) } };
 }
+const DE_PE: string[] = ['AGUARDANDO', 'OUTRO_HORARIO', 'CONFIRMADA', 'TROCA_PEDIDA'];
+const podeCancelar = (v: VisitaLida, agora: Agora) => DE_PE.includes(real(v, agora)) && !passou(agora, v);
 const podeTrocar = (v: VisitaLida, agora: Agora) => v.cartaoAberto && (v.situacao === 'PEDIDA' || (v.situacao === 'CONFIRMADA' && !passou(agora, v)));
 async function paginaDaFamilia(tx: DbExecutor, empresaId: string, visitaId: string) {
   const [v] = await lerVisitas(tx, empresaId, 'v.id=$2::uuid', [visitaId]);
-  const buffet = (await tx.query<{ nome: string }>('SELECT nome FROM empresas WHERE id=$1::uuid', [empresaId])).rows[0].nome;
-  return paraFamilia(v, await lerAgora(tx), buffet, (await unidades(tx, empresaId)).find(u => u.id === v.unidadeId)?.nome ?? '');
+  const lista = await unidades(tx, empresaId);
+  return paraFamilia(v, await lerAgora(tx), {
+    buffet: await nomePublicoDaEmpresa(tx, empresaId, { propagarErroDeBanco: true }) ?? '', unidade: lista.find(u => u.id === v.unidadeId)?.nome ?? '',
+    // O cadastro tem o endereço de uma unidade só: com mais de uma, não dá para saber de qual é.
+    endereco: lista.length === 1 ? (await unidadeDoPerfil(tx, empresaId))?.endereco ?? '' : '',
+    recadoDosHorarios: (await lerConfiguracao(tx, empresaId, v.unidadeId, v.tipo))?.recado ?? null });
 }
 
 /** Só lê: abrir o link não muda nada. */
-export async function consultarPedido(tx: DbExecutor, token: string) {
-  const { e, v } = await empresaDoLink(tx, token);
+export async function consultarPedido(tx: DbExecutor, empresaId: string, token: string) {
+  const { e, v } = await empresaDoLink(tx, empresaId, token);
   return paginaDaFamilia(tx, e, v);
 }
 /** Horários para a família trocar, sem contar a vaga que ela mesma segura. */
-export async function horariosParaTrocar(tx: DbExecutor, token: string) {
-  const { e, v: id } = await empresaDoLink(tx, token), [v] = await lerVisitas(tx, e, 'v.id=$2::uuid', [id]), agora = await lerAgora(tx);
+export async function horariosParaTrocar(tx: DbExecutor, empresaId: string, token: string) {
+  const { e, v: id } = await empresaDoLink(tx, empresaId, token), [v] = await lerVisitas(tx, e, 'v.id=$2::uuid', [id]), agora = await lerAgora(tx);
   const c = await lerConfiguracao(tx, e, v.unidadeId, v.tipo);
-  if (!c?.ativa || !podeTrocar(v, agora)) return { horarios: [] };
+  if (!c?.ativa || !podeTrocar(v, agora)) return { hoje: agora.data, duracaoMin: 0, horarios: [] };
   const { de, ate } = janela(c, agora);
-  return { horarios: horariosLivres(c, agora, await lerOcupacao(tx, e, c, de, ate, v.id)).filter(h => !mesmoDaFamilia(v, real(v, agora), h)) };
+  return { hoje: agora.data, duracaoMin: c.duracaoMin, horarios: horariosLivres(c, agora, await lerOcupacao(tx, e, c, de, ate, v.id)).filter(h => !mesmoDaFamilia(v, real(v, agora), h)) };
 }
 
-export async function comandarPelaFamilia(tx: DbExecutor, token: string, entrada: unknown) {
-  const i = comandoFamiliaSchema.parse(entrada), { e, v: id } = await empresaDoLink(tx, token);
+export async function comandarPelaFamilia(tx: DbExecutor, empresaId: string, token: string, entrada: unknown) {
+  const i = comandoFamiliaSchema.parse(entrada), { e, v: id } = await empresaDoLink(tx, empresaId, token);
   await travarConfiguracaoAgenda(tx, e, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
   const v = await travarVisita(tx, e, id, i.revisao), agora = await lerAgora(tx), situacao = real(v, agora);
   if (i.acao === 'cancelar') {
-    if (!paraFamilia(v, agora, '', '').pode.cancelar) recusar('VISITA_MUDOU', MSG_MUDOU);
+    if (!podeCancelar(v, agora)) recusar('VISITA_MUDOU', MSG_MUDOU);
     await gravar(tx, v, null, { situacao: 'CANCELADA', encerradaPor: 'FAMILIA', venceEm: null, avisoPendente: false, funilPendente: false, recado: null }, true);
     if (v.situacao === 'CONFIRMADA') await retomarContato(tx, v, v.recebidaPor, agora, 'A família cancelou a visita.');
   } else if (i.acao === 'trocar') {
@@ -292,6 +311,15 @@ async function agendarVisita(tx: DbExecutor, v: Pick<VisitaLida, 'id' | 'empresa
       observacao: `${v.tipo === 'VISITA' ? 'Visita' : 'Degustação'} marcada: ${dataBr(h.data)}, ${h.inicio}.` } }, true, undefined, { manterResponsavelDoAlvo: true }) as { id: string }).id;
   }
   await tx.query('UPDATE visitas SET acao_id=$3::uuid,funil_pendente=false WHERE empresa_id=$1::uuid AND id=$2::uuid', [v.empresaId, v.id, acaoId]);
+  await registrarAutorizacao(tx, v);
+}
+
+/** A caixa do pedido vale quando o cartão já tem cliente (na aprovação ou no aceite). Uma vez só: não refaz uma autorização que a equipe revogou. Cartão que virou negociação fica de fora: ela tem a própria autorização. */
+async function registrarAutorizacao(tx: DbExecutor, v: Pick<VisitaLida, 'id' | 'empresaId'>) {
+  const k = (await tx.query<{ contato: string; cliente: string; telefone: string }>(`UPDATE visitas v SET autoriza_whatsapp=false FROM marketing_contatos k
+      WHERE v.empresa_id=$1::uuid AND v.id=$2::uuid AND v.autoriza_whatsapp AND k.empresa_id=v.empresa_id AND k.id=v.contato_id AND k.fechamento_id IS NULL AND k.cliente_id IS NOT NULL AND k.telefone IS NOT NULL
+      RETURNING k.id::text AS contato,k.cliente_id::text AS cliente,k.telefone`, [v.empresaId, v.id])).rows[0];
+  if (k) await registrarAutorizacaoDoFormulario(tx, v.empresaId, k.cliente, k.contato, k.telefone);
 }
 
 type Proxima = { tipo: 'Ligar' | 'WhatsApp' | 'Enviar proposta'; data: string; observacao: string };
@@ -449,10 +477,9 @@ export async function comandarVisita(tx: DbExecutor, g: Gestor, entrada: unknown
       await gravar(tx, v, g.usuarioId, { funilPendente: false });
       break;
     case 'link':
-      // Cada mensagem leva um link novo; os anteriores continuam abrindo. Guarda os 20 últimos e o primeiro, que é o da família.
+      // Cada mensagem leva um link novo; todos os anteriores continuam abrindo, porque podem já ter sido enviados.
       token = randomBytes(32).toString('base64url');
       await gravarLink(tx, g.empresaId, v.id, token);
-      await tx.query('DELETE FROM visita_links WHERE visita_id=$1::uuid AND token_hash NOT IN ((SELECT token_hash FROM visita_links WHERE visita_id=$1::uuid ORDER BY criado_em DESC,token_hash LIMIT 20) UNION (SELECT token_hash FROM visita_links WHERE visita_id=$1::uuid ORDER BY criado_em,token_hash LIMIT 1))', [v.id]);
       break;
   }
   await auditar(tx, `VISITA_${i.acao.toUpperCase().replace('-', '_')}`, v.id, g.usuarioId, { empresaId: g.empresaId, de: situacao, ...atual });

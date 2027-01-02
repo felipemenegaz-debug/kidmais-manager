@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { carregarComponente, cssFalso, elementos, texto, tique } from '../admin/teste-componente.ts';
+import { carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../admin/teste-componente.ts';
 
 // B2b (26/12/2026): a pessoa responde ao convite dentro do aplicativo, pela sessão (servidor da B1b). Componente real, sem DOM.
 type Resposta = { ok: true; data: unknown } | { ok: false; erro: string; status: number };
@@ -27,7 +27,7 @@ function montar(respostas: Resposta[]) {
   const tocarJunto = async (rotulo: string) => { (botao(rotulo).props.onClick as () => void)(); await esperar(); };
   const sair = () => { if (montado) { c.desmontar(); montado = false; } };
   const abrir = async () => { tela(); c.efeitos(); await new Promise(r => setTimeout(r, 1)); await esperar(); };
-  return { c, pedidos, avisos, envios, falhas, tela, botoes, botao, clicar, tocarJunto, sair, abrir, ler: () => texto(tela()), alerta: () => elementos(tela()).filter(e => e.props.role === 'alert').map(texto) };
+  return { c, pedidos, avisos, envios, falhas, tela, botoes, botao, clicar, tocarJunto, sair, abrir, esperar, ler: () => texto(tela()), alerta: () => elementos(tela()).filter(e => e.props.role === 'alert').map(texto) };
 }
 
 test('abre pedindo "ver" e aceita com os termos recebidos', async () => {
@@ -117,12 +117,12 @@ test('voltar no meio do aceite: a resposta chega depois e o aplicativo relê mes
   assert.deepEqual(m.avisos, ['respondeu']);
 });
 
-test('região viva única, sempre no mesmo lugar, e anuncia o resultado', async () => {
-  const m = montar([aberta(), { ok: true, data: { situacao: 'ACEITA' } }]);
+test('região viva única, sempre no mesmo lugar; o resultado não se repete nela', async () => {
+  const m = montar([aberta(), { ok: true, data: { situacao: 'INDISPONIVEL', mensagem: 'Esta vaga já foi preenchida.' } }]);
   const vivas = () => elementos(m.tela()).filter(e => e.props.role === 'status');
   assert.equal(vivas().length, 1); assert.equal(texto(vivas()[0]), '');
   await m.abrir(); await m.clicar('Aceitar convite');
-  assert.equal(vivas().length, 1); assert.equal(texto(vivas()[0]), 'Convite aceito. Você está na equipe.');
+  assert.equal(vivas().length, 1); assert.equal(texto(vivas()[0]), 'Esta vaga já foi preenchida.');
   const raiz = m.tela() as { props: { children: unknown[] } }; assert.equal((raiz.props.children[1] as { props: { role: string } }).props.role, 'status', 'segundo filho fixo');
 });
 
@@ -210,4 +210,62 @@ test('sem falha a avisar: resposta que deu certo, convite que saiu (404) ou erro
   assert.deepEqual(m.falhas, []);
   m = montar([aberta(), { ok: false, erro: 'Muitas tentativas.', status: 429 }]); await m.abrir(); await m.clicar('Aceitar convite');
   assert.deepEqual(m.falhas, [], 'na tela, o erro aparece nela mesma'); assert.deepEqual(m.alerta(), ['Muitas tentativas.']);
+});
+
+// Teste de fala de 02/01/2027 (Narrador, staging): "Você ficou na lista de espera." e, logo depois, "Você está na lista de espera".
+const tituloDe = (m: ReturnType<typeof montar>) => elementos(m.tela()).find(e => e.type === 'h2')! as Elemento & { key: string | null };
+const cartaoDe = (m: ReturnType<typeof montar>) => elementos(m.tela()).find(e => e.type === 'section')! as Elemento & { key: string | null };
+const viva = (m: ReturnType<typeof montar>) => texto(elementos(m.tela()).find(e => e.props.role === 'status'));
+
+test('leitor de tela (02/01): cada resultado é lido uma vez: o foco lê o título e a área só diz o que o título não diz', async () => {
+  const casos: Array<[object, string, string]> = [
+    [{ situacao: 'ACEITA' }, 'Combinado! Você está na equipe', ''],
+    [{ situacao: 'RECUSADA' }, 'Pronto, você recusou', ''],
+    [{ situacao: 'RECUSADA', saiuDaEspera: true }, 'Você saiu da lista de espera', 'O buffet já vê sua resposta.'],
+    [{ situacao: 'ESPERA', mensagem: 'A vaga já foi preenchida: você ficou na lista de espera.', termos: TERMOS }, 'Você está na lista de espera', ''],
+    [{ situacao: 'INDISPONIVEL', mensagem: 'Esta vaga já foi preenchida.' }, 'Não deu para responder', 'Esta vaga já foi preenchida.'],
+    [{ situacao: 'INDISPONIVEL', mensagem: 'Este turno passa das 22h.', menorNoturno: true }, 'Não dá para aceitar este convite', 'Este turno passa das 22h.'],
+    [{ situacao: 'NAO_CONFIRMADO', mensagem: 'Não foi possível confirmar agora.' }, 'Não deu para responder', 'Não foi possível confirmar agora.'],
+  ];
+  for (const [data, titulo, naArea] of casos) {
+    let soltar!: (r: Resposta) => void;
+    const m = montar([aberta(), new Promise<Resposta>(r => { soltar = r; }) as unknown as Resposta]); await m.abrir();
+    (m.botao('Aceitar convite').props.onClick as () => void)(); await tique(); await tique();
+    soltar({ ok: true, data }); await tique(); await tique();
+    // O título do resultado já está na tela; o foco é dado no efeito seguinte.
+    const h = tituloDe(m); assert.equal(texto(h), titulo); assert.equal(h.props.tabIndex, -1);
+    const alvo = { focou: 0, focus() { this.focou += 1; } }; (h.props.ref as { current: unknown }).current = alvo;
+    await m.esperar();
+    assert.equal(alvo.focou, 1, titulo + ': o foco lê o título uma vez'); assert.equal(viva(m), naArea, titulo);
+  }
+});
+
+test('"Tentar de novo" (02/01): o foco vai ao título do cartão antes de o botão sumir, e o título é o mesmo durante e depois da tentativa', async () => {
+  const FALHA: Resposta = { ok: false, erro: 'Falha de conexão. Tente novamente.', status: 0 };
+  const fins: Array<[Resposta, string[]]> = [[FALHA, ['Tentar de novo']], [aberta(), ['Aceitar convite', 'Não posso']], [{ ok: false, erro: 'x', status: 503 }, []]];
+  for (const [fim, botoes] of fins) {
+    let soltar!: (r: Resposta) => void;
+    const m = montar([FALHA, new Promise<Resposta>(r => { soltar = r; }) as unknown as Resposta]);
+    const alvo = { focou: 0, focus() { this.focou += 1; } };
+    const mesmo = (quando: string) => { const cartao = cartaoDe(m), h = elementos(cartao).find(e => e.type === 'h2')! as Elemento & { key: string | null }; assert.equal(texto(h), 'Para responder', quando); assert.equal(h.props.tabIndex, -1, quando); assert.ok(h.props.ref, quando);
+      // Mesma posição e mesma chave: o React mantém o elemento, e o foco com ele.
+      assert.equal(cartao.key, null, quando); assert.equal(h.key, null, quando); assert.equal(([cartao.props.children].flat() as unknown[])[0], h, quando); return h.props.ref as { current: unknown }; };
+    const ref = mesmo('lendo'); ref.current = alvo;
+    await m.abrir(); assert.equal(mesmo('falhou'), ref); assert.equal(alvo.focou, 0, 'a primeira abertura não mexe no foco');
+    (m.botao('Tentar de novo').props.onClick as () => void)();
+    assert.equal(alvo.focou, 1, 'no toque, antes de a tela trocar'); await m.esperar();
+    assert.match(m.ler(), /Conferindo o convite/); assert.equal(mesmo('tentando'), ref); assert.deepEqual(m.alerta(), [], 'o erro antigo sai');
+    soltar(fim); await m.esperar();
+    assert.equal(mesmo('depois'), ref); assert.deepEqual(m.botoes(), botoes); assert.equal(alvo.focou, 1, 'o foco não é dado de novo');
+    assert.deepEqual(m.alerta(), fim === FALHA ? ['Falha de conexão. Tente novamente.'] : []); assert.equal(viva(m), '');
+  }
+});
+
+test('"Tentar de novo" (02/01): o erro repetido nasce de novo como alerta; resultado que chega na nova tentativa tem título novo, para o foco ser lido', async () => {
+  const FALHA: Resposta = { ok: false, erro: 'Falha de conexão. Tente novamente.', status: 0 };
+  const m = montar([FALHA, { ok: true, data: { situacao: 'ACEITA' } }]); await m.abrir();
+  const chave = (papel: string) => (elementos(m.tela()).find(e => e.props.role === papel) as unknown as { key: string | null }).key;
+  assert.equal(chave('alert'), 'erro', 'o parágrafo "Conferindo o convite…" não vira o alerta');
+  await m.clicar('Tentar de novo');
+  assert.equal(texto(tituloDe(m)), 'Combinado! Você está na equipe'); assert.equal(cartaoDe(m).key, 'resultado-ACEITA');
 });

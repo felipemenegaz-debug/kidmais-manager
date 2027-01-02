@@ -90,7 +90,7 @@ test("o legado abre as telas globais com a base, herda os metadados e recusa sal
         assert.equal(captura.type, "CapturarCliqueMeta");
         assert.deepEqual(captura.props, { empresaId: ID });
         assert.equal(disponibilidade.type, "DisponibilidadePublica");
-        assert.deepEqual(disponibilidade.props, { base: CODIGO });
+        assert.deepEqual(disponibilidade.props, { base: CODIGO, visita: null });
       } else {
         assert.equal(tela.type, "FechamentoWizard");
         assert.deepEqual(tela.props, { base: CODIGO, empresaIdMeta: ID });
