@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { carregarComponente, cssFalso, elementos, texto, tique } from '../admin/teste-componente.ts';
+import { carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../admin/teste-componente.ts';
 import * as mensagem from '../../lib/equipe/convites-mensagem.ts';
 
 /**
@@ -57,7 +57,7 @@ test('abrir a página não chama o servidor; "Ver convite" faz o POST ver e most
   assert.equal(elementos(a).filter(e => e.props['aria-live']).length, 1, 'uma região viva só, fixa');
 });
 
-test('aceitar leva os termos vistos; convite que já não vale mostra a mensagem do servidor na região viva', async () => {
+test('aceitar leva os termos vistos; convite que já não vale mostra a mensagem do servidor', async () => {
   const m = montar([
     { ok: true, data: ABERTA },
     { ok: true, data: { situacao: 'INDISPONIVEL', mensagem: 'Esta vaga já foi preenchida.' } },
@@ -68,7 +68,7 @@ test('aceitar leva os termos vistos; convite que já não vale mostra a mensagem
   assert.deepEqual(m.chamadas[1], { acao: 'aceitar', segredo: 'T'.repeat(43), termos: 'a'.repeat(64) });
   const a = m.render();
   assert.match(texto(a), /Esta vaga já foi preenchida\./);
-  assert.equal(texto(viva(a)), 'Esta vaga já foi preenchida.');
+  assert.equal(texto(viva(a)), '', 'o texto recebe o foco; a região não repete');
   assert.doesNotMatch(texto(a), /Ana|Monitor/, 'detalhes saem da tela');
 });
 
@@ -115,7 +115,7 @@ const falas = (arvore: unknown) => elementos(arvore)
   .filter(e => e.props.role === 'status' || e.props.role === 'alert' || e.props['aria-live'])
   .map(e => texto(e)).filter(Boolean);
 
-test('leitor de tela (02/01): cada resultado é anunciado uma vez só, pela região fixa, e continua visível na tela', async () => {
+test('leitor de tela (02/01): cada resultado é dito uma vez só (pelo foco no texto ou, na espera, pela região fixa) e continua visível na tela', async () => {
   const espera = 'As vagas já foram preenchidas. Você ficou na lista de espera.';
   const casos: Array<{ data: Record<string, unknown>; fala: string }> = [
     { data: { situacao: 'ACEITA' }, fala: 'Pronto! Você aceitou o convite. O buffet já vê sua confirmação.' },
@@ -131,8 +131,9 @@ test('leitor de tela (02/01): cada resultado é anunciado uma vez só, pela regi
     await (botao(m.render(), 'Ver convite')!.props.onClick as () => Promise<void>)();
     await (botao(m.render(), 'Aceitar')!.props.onClick as () => Promise<void>)();
     const a = m.render(), caso = JSON.stringify(data);
-    assert.deepEqual(falas(a), [fala], 'uma fala só: ' + caso);
-    assert.equal(texto(viva(a)), fala, 'quem fala é a região fixa: ' + caso);
+    const noFoco = elementos(a).filter(e => e.type === 'p' && e.props.ref && e.props.tabIndex === -1).map(e => texto(e));
+    assert.deepEqual([...falas(a), ...noFoco], [fala], 'uma fala só: ' + caso);
+    assert.equal(texto(viva(a)), data.situacao === 'ESPERA' ? fala : '', 'a região só fala na espera, em que o foco fica no título: ' + caso);
     assert.ok(elementos(a).some(e => e.type === 'p' && !e.props['aria-live'] && texto(e) === fala), 'a frase também aparece na tela: ' + caso);
   }
 });
@@ -144,4 +145,73 @@ test('leitor de tela (02/01): ao abrir os detalhes só o título em foco fala; e
   assert.deepEqual(falas(m.render()), [], 'o título "Detalhes do convite" recebe o foco e já é lido');
   await (botao(m.render(), 'Aceitar')!.props.onClick as () => Promise<void>)();
   assert.deepEqual(falas(m.render()), ['Sem conexão. Tente de novo.']);
+});
+
+/** Desenha a tela e roda os efeitos com um alvo por elemento com ref; `focos` guarda, em ordem, o que recebeu o foco. */
+function comFoco(respostas: Resposta[]) {
+  const m = montar(respostas), focos: string[] = [];
+  let usadas = new Set<{ current: unknown }>();
+  const tela = () => {
+    const a = m.render(), agora = new Set<{ current: unknown }>();
+    for (const e of elementos(a)) {
+      const ref = e.props.ref as { current: unknown } | undefined;
+      if (!ref) continue;
+      ref.current = { focus: () => { if (!e.props.disabled) focos.push(texto(e)); } }; agora.add(ref);
+    }
+    for (const ref of usadas) if (!agora.has(ref)) ref.current = null;
+    usadas = agora; m.t.efeitos();
+    return a;
+  };
+  const clicar = async (rotulo: string) => {
+    const b: Elemento | undefined = botao(tela(), rotulo); assert.ok(b, 'botão ' + rotulo);
+    focos.length = 0;
+    const envio = (b.props.onClick as () => unknown)();
+    tela(); await envio; await tique();
+    return tela();
+  };
+  return { ...m, tela, clicar, focos };
+}
+
+test('foco (02/01): cada resultado final recebe o foco, que fica num texto focável; a lista de espera segue no título dela', async () => {
+  const casos: Array<[Record<string, unknown>, string]> = [
+    [{ situacao: 'ACEITA' }, 'Pronto! Você aceitou o convite. O buffet já vê sua confirmação.'],
+    [{ situacao: 'INDISPONIVEL', mensagem: 'Esta vaga já foi preenchida.' }, 'Esta vaga já foi preenchida.'],
+    [{ situacao: 'NAO_CONFIRMADO', mensagem: 'Não foi possível confirmar.' }, 'Não foi possível confirmar.'],
+    [{ situacao: 'ESPERA', mensagem: 'Você ficou na lista de espera.', termos: 'a'.repeat(64) }, 'Lista de espera'],
+  ];
+  for (const [data, alvo] of casos) {
+    const m = comFoco([{ ok: true, data: ABERTA }, { ok: true, data }]);
+    await m.clicar('Ver convite');
+    assert.deepEqual(m.focos, ['Detalhes do convite']);
+    const a = await m.clicar('Aceitar');
+    assert.deepEqual(m.focos, [alvo]);
+    assert.ok(elementos(a).some(e => e.props.ref && e.props.tabIndex === -1 && texto(e) === alvo), 'alvo focável: ' + alvo);
+  }
+});
+
+test('foco (02/01): "Recusar" leva à pergunta, "Voltar" devolve ao botão e "Sim, recusar" leva ao resultado', async () => {
+  const m = comFoco([{ ok: true, data: ABERTA }, { ok: true, data: { situacao: 'RECUSADA' } }]);
+  await m.clicar('Ver convite');
+  await m.clicar('Recusar'); assert.deepEqual(m.focos, ['Recusar este convite?']);
+  await m.clicar('Voltar'); assert.deepEqual(m.focos, ['Recusar']);
+  await m.clicar('Recusar'); assert.deepEqual(m.focos, ['Recusar este convite?']);
+  await m.clicar('Sim, recusar'); assert.deepEqual(m.focos, ['Convite recusado. Obrigado por responder.']);
+
+  const e = comFoco([{ ok: true, data: { situacao: 'ESPERA', mensagem: 'Na espera.', termos: 'a'.repeat(64) } }, { ok: true, data: { situacao: 'RECUSADA', saiuDaEspera: true } }]);
+  await e.clicar('Ver convite'); assert.deepEqual(e.focos, ['Lista de espera']);
+  await e.clicar('Sair da lista de espera'); assert.deepEqual(e.focos, ['Sair da lista de espera?']);
+  await e.clicar('Voltar'); assert.deepEqual(e.focos, ['Sair da lista de espera']);
+  await e.clicar('Sair da lista de espera'); await e.clicar('Sim, sair');
+  assert.deepEqual(e.focos, ['Você saiu da lista de espera. Obrigado por avisar.']);
+});
+
+test('foco (02/01): se o envio falha, o foco volta ao botão tocado, também na segunda falha com o mesmo erro', async () => {
+  const falha: Resposta = { ok: false, erro: 'Sem conexão. Tente de novo.', status: 503 };
+  const m = comFoco([falha, falha, { ok: true, data: ABERTA }, falha, falha]);
+  m.tela(); assert.deepEqual(m.focos, [], 'abrir a página não mexe no foco');
+  await m.clicar('Ver convite'); assert.deepEqual(m.focos, ['Ver convite']);
+  await m.clicar('Ver convite'); assert.deepEqual(m.focos, ['Ver convite'], 'segunda falha igual');
+  await m.clicar('Ver convite'); assert.deepEqual(m.focos, ['Detalhes do convite']);
+  await m.clicar('Aceitar'); assert.deepEqual(m.focos, ['Aceitar']);
+  await m.clicar('Recusar'); await m.clicar('Sim, recusar'); assert.deepEqual(m.focos, ['Sim, recusar']);
 });
