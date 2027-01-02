@@ -418,7 +418,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
    * próximo comando com o que o servidor acabou de devolver; o formulário continua aberto até o convite sair. Parou (erro,
    * recarga que falhou, estado diferente do esperado): mostra o motivo no formulário e não envia mais nada.
    */
-  async function seguirChamada(elo: { pedido: PedidoChamada; feitos: AcaoDaChamada[] }) {
+  async function seguirChamada(elo: { pedido: PedidoChamada; feitos: AcaoDaChamada[] }, salvo: string) {
     const vagaId = elo.pedido.vagaId;
     setRecarregando(true);
     let lidas: unknown = null, leu = false;
@@ -431,8 +431,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     } finally { setRecarregando(false); setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n)); }
     const rs = lidas as Array<{ ok: boolean; data?: unknown; erro?: string }>;
     if (leu) aplicar(rs);
-    // A pessoa fechou o formulário enquanto a equipe recarregava: a chamada acabou ali (o que foi salvo aparece no cartão).
-    if (cadeia.current !== elo) return;
+    // A pessoa fechou o formulário enquanto a equipe recarregava: a chamada acabou ali. O que foi salvo aparece no cartão;
+    // se a recarga falhou, o cartão é o de antes: o aviso verde diz o que ficou salvo (e continua se recarregar falhar de novo).
+    if (cadeia.current !== elo) { if (!leu) { setAviso(salvo); setAvisoVaga(vagaId); setErro(MSG_SALVO_SEM_RECARGA); setTelaAntiga(true); } return; }
     // Sem recarga, a tela ficou com a lista antiga: o próximo salvar seria recusado. A saída é "Recarregar a equipe".
     if (!leu) { cadeia.current = null; setTelaAntiga(true); setErro(MSG_CHAMADA_SEM_RECARGA); return; }
     const eq = rs[0].data as Equipe, c = (rs[2].data as Convites).vagas?.find(x => x.vagaId === vagaId);
@@ -468,7 +469,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       const elo = cadeia.current;
       if (elo && e.corpo.vagaId === elo.pedido.vagaId && (e.corpo.acao === 'adicionar_reserva' || e.corpo.acao === 'aprovar_reserva')) {
         setEncadeando(true);
-        try { await seguirChamada(elo); } finally { setEncadeando(false); }
+        try { await seguirChamada(elo, ef.mensagem); } finally { setEncadeando(false); }
         return;
       }
       cadeia.current = null;
