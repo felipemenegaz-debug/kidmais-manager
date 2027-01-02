@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiPublica } from "@/lib/fechamentos/rota-publica";
 import { cpfValido, somenteDigitos } from "@/lib/clientes/utils";
+import { idadeDaFesta, lerNascimento, textoIdadeDaFesta } from "@/lib/clientes/data-nascimento";
+import { hojeBrasilia } from "@/lib/financeiro/calculos";
+import { CamposIdade } from "@/components/fechamento/CamposIdade";
 import { cnpjRaizPlaceholder, cnpjValido, normalizarCnpj } from "@/lib/cadastro/cnpj";
 import { CABECALHO_CONTEXTO_PROPOSTA } from "@/lib/fechamentos/propostas/contexto-identificacao-nome";
 import { textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
@@ -43,7 +46,7 @@ type Estado =
   | { tipo: "CARREGANDO" } | { tipo: "INDISPONIVEL"; mensagem: string } | { tipo: "EXPIRADA" }
   | { tipo: "CONCLUIDA"; protocolo: string | null; opcao: OpcaoConcluida | null } | { tipo: "ABERTA"; vista: VistaAberta };
 type Canal = { canal: "WHATSAPP" | "SMS" | "EMAIL"; destinoMascarado: string };
-type Aniversariante = { id: string; nome: string };
+type Aniversariante = { id: string; nome: string; dataNascimento?: string | null };
 type Etapa = "PROPOSTA" | "IDENTIFICACAO" | "ESCOLHAS" | "CONFERIR";
 type Envio = EnvioCodigoPublico & { validacaoId: string };
 /**
@@ -97,6 +100,8 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
   const [aniversarianteId, setAniversarianteId] = useState("");
   const [aniversarianteNome, setAniversarianteNome] = useState("");
   const [idade, setIdade] = useState("");
+  const [nascimentoTexto, setNascimentoTexto] = useState("");
+  const [erroNascimento, setErroNascimento] = useState<string | null>(null);
   const [tema, setTema] = useState("");
   const [observacoes, setObservacoes] = useState("");
   const [buffetAgora, setBuffetAgora] = useState(false);
@@ -178,7 +183,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
     setEstado({ tipo: "CARREGANDO" }); setEtapa("PROPOSTA"); setAviso(""); setErro(""); setOcupado(false);
     setDocumento(""); setIdentidade({ status: "INICIO" }); setCodigo(""); setCadastro(CADASTRO_VAZIO);
     cepVez.current += 1; cepDono.current = ""; cepMexidos.current.clear(); setAvisoCep("");
-    setAniversarianteId(""); setAniversarianteNome(""); setIdade(""); setTema(""); setObservacoes("");
+    setAniversarianteId(""); setAniversarianteNome(""); setIdade(""); setNascimentoTexto(""); setErroNascimento(null); setTema(""); setObservacoes("");
     setMarcada(null); setBuffetAgora(false); setEscolhas({}); setChaveIntencao(null); setProtocolo(null); setEnviada(null); setAtualizar(null);
     void abrir(false);
   }, [abrir]);
@@ -429,6 +434,12 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
     });
   }
 
+  /** Data guardada no cadastro escolhido, ou a digitada; com ela a idade é calculada e a digitada não conta. */
+  const nascimentoGuardado = verificado?.aniversariantes.find((a) => a.id === aniversarianteId)?.dataNascimento ?? null;
+  const dataDaFesta = (vista ?? (estado.tipo === "ABERTA" ? estado.vista : null))?.data ?? "";
+  const nascimento = nascimentoGuardado ? { iso: null, erro: null } : lerNascimento(nascimentoTexto, dataDaFesta, hojeBrasilia());
+  const idadeCalculada = idadeDaFesta(nascimentoGuardado ?? nascimento.iso, dataDaFesta);
+
   async function concluir() {
     if (!vista || enviando.current) return;
     // A mesma chave vale para os reenvios do MESMO conteúdo (duplo clique, resposta perdida): o servidor devolve o protocolo.
@@ -442,7 +453,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpoDaConclusao({
           token: token.current ?? "", versaoId: vista.versaoId, conteudoHash: vista.conteudoHash, chave, documento, pj, cadastro,
           identidade: verificado ? { tipo: "CLIENTE_EXISTENTE", provaToken: verificado.provaToken, base: verificado.base, atualizar } : { tipo: "NOVO_CLIENTE" },
-          aniversarianteId, aniversarianteNome, idade, tema, observacoes,
+          aniversarianteId, aniversarianteNome, idade: idadeCalculada ? String(idadeCalculada.idade) : idade, nascimento: nascimento.iso, tema, observacoes,
           buffet: buffetAgora ? { modo: "AGORA", escolhas: Object.values(escolhas).flat() } : { modo: "DEPOIS" },
         })),
       });
@@ -631,14 +642,18 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
           <h2 className={styles.subtitulo}>Sobre a festa</h2>
           {identidade.status === "VERIFICADO" && identidade.aniversariantes.length > 0 ? (
             <label className={styles.campo}>Aniversariante
-              <select value={aniversarianteId} onChange={(e) => { setAniversarianteId(e.target.value); setChaveIntencao(null); }}>
+              <select value={aniversarianteId} onChange={(e) => { setAniversarianteId(e.target.value); setIdade(""); setNascimentoTexto(""); setErroNascimento(null); setChaveIntencao(null); }}>
                 <option value="">Outra pessoa (novo cadastro)</option>
                 {identidade.aniversariantes.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}
               </select>
             </label>
           ) : null}
           {!aniversarianteId ? <Campo rotulo="Nome do aniversariante" valor={aniversarianteNome} definir={(x) => { setAniversarianteNome(x); setChaveIntencao(null); }} /> : null}
-          <Campo rotulo="Idade na festa (opcional)" tipo="number" valor={idade} definir={(x) => { setIdade(x.replace(/\D/g, "").slice(0, 3)); setChaveIntencao(null); }} />
+          <CamposIdade key={aniversarianteId} id="proposta-nascimento" rotuloIdade="Idade na festa (opcional)" guardada={Boolean(nascimentoGuardado)}
+            texto={nascimentoTexto} erroData={nascimento.erro} erroExterno={erroNascimento} calculada={idadeCalculada} idade={idade === "" ? "" : Number(idade)}
+            aoMudarData={(x) => { setNascimentoTexto(x); setErroNascimento(null); setChaveIntencao(null); }}
+            aoMudarIdade={(x) => { setIdade(String(x)); setChaveIntencao(null); }}
+            classes={{ campo: styles.campo, erro: styles.erroCampo, idade: styles.idadeCalculada }} />
           <Campo rotulo="Tema (opcional)" valor={tema} definir={(x) => { setTema(x); setChaveIntencao(null); }} />
           {v.pacoteComposicao.buffet.length > 0 ? (
             <fieldset className={styles.grupo}>
@@ -662,7 +677,10 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
           </label>
           <div className={styles.acoes}>
             <button type="button" className={styles.secundario} onClick={() => setEtapa("IDENTIFICACAO")}>Voltar</button>
-            <button type="button" className={styles.primario} disabled={!aniversarianteOk || !escolhasValidas(v)} onClick={() => setEtapa("CONFERIR")}>Conferir</button>
+            <button type="button" className={styles.primario} disabled={!aniversarianteOk || !escolhasValidas(v)} onClick={() => {
+              setErroNascimento(nascimento.erro);
+              if (nascimento.erro) document.getElementById("proposta-nascimento")?.focus(); else setEtapa("CONFERIR");
+            }}>Conferir</button>
           </div>
         </section>
       ) : null}
@@ -681,7 +699,7 @@ export default function PropostaCliente({ empresa }: { empresa: string }) {
             <div><dt>Contratante</dt><dd>{cadastro.nomeCompleto}</dd></div>
             {pj && identidade.status === "NOVO" && cadastro.representanteNome.trim() ? <div><dt>Representante</dt><dd>{cadastro.representanteNome}</dd></div> : null}
             {alterado ? <div><dt>Cadastro</dt><dd>{atualizar ? "Será atualizado com estes dados" : "Fica como está"}</dd></div> : null}
-            <div><dt>Aniversariante</dt><dd>{aniversarianteId && identidade.status === "VERIFICADO" ? identidade.aniversariantes.find((a) => a.id === aniversarianteId)?.nome : aniversarianteNome}{idade ? `, ${idade} anos` : ""}</dd></div>
+            <div><dt>Aniversariante</dt><dd>{aniversarianteId && identidade.status === "VERIFICADO" ? identidade.aniversariantes.find((a) => a.id === aniversarianteId)?.nome : aniversarianteNome}{idadeCalculada ? `, ${textoIdadeDaFesta(idadeCalculada)}` : idade ? `, ${textoIdadeDaFesta({ idade: Number(idade), fazEm: null })}` : ""}</dd></div>
             {tema ? <div><dt>Tema</dt><dd>{tema}</dd></div> : null}
             <div><dt>Cardápio</dt><dd>{buffetAgora ? "Escolhido agora" : "Escolher depois"}</dd></div>
           </dl>

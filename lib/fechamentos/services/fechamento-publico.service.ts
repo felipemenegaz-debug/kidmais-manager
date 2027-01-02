@@ -2,6 +2,7 @@ import type { DbExecutor } from "../../db/contracts";
 import { isUniqueViolation } from "../../db/errors";
 import { withTransaction } from "../../db/postgres";
 import {
+  atualizarAniversariante,
   atualizarCliente,
   bloquearNomeAniversariante,
   buscarAniversarianteAtivoPorNome,
@@ -19,6 +20,7 @@ import {
   registrarAuditoria,
   registrarEventoHistorico,
   registrarPossivelDuplicidade,
+  type AniversarianteRecord,
   type ClienteRecord,
 } from "../../clientes/repositories";
 import {
@@ -31,6 +33,8 @@ import {
   pessoaJuridicaDisponivel,
   validarCadastroBasicoCliente,
 } from "../../clientes/services";
+import { erroNascimento, idadeDaFesta } from "../../clientes/data-nascimento";
+import { diaBrasiliaIso } from "../../contratos/documento/datas-brasilia";
 import { normalizarCnpj } from "../../cadastro/cnpj";
 import { exigirModeloCompativelNoFechamento } from "./modelo-pj";
 import { criarIdentityServiceComAmbiente } from "../../identidade/services";
@@ -78,6 +82,10 @@ export type AniversarianteFechamentoPublico = {
   aniversarianteIdExistente?: string | null;
   nome: string;
   temaPadrao?: string | null;
+  /** Opcional. Só entra em cadastro novo ou ainda sem data: a que já existe nunca é trocada pela contratação. */
+  dataNascimento?: string | null;
+  /** Idade digitada: vale só quando não há data de nascimento para calcular. */
+  idadeInformada?: number | null;
 };
 
 export type IdentidadeFechamentoPublico =
@@ -558,12 +566,24 @@ export async function atualizarClienteConfirmado(
   return { cliente: atualizado, atualizado: diff.camposAlterados.length > 0 };
 }
 
+/** Cadastro do aniversariante e a idade da festa: calculada pela data de nascimento; sem ela, a informada. */
 export async function resolverAniversariante(
   cliente: ClienteRecord,
   dados: AniversarianteFechamentoPublico,
+  dataFesta: string,
+  contexto: ContextoCadastroPublico,
   tx: DbExecutor,
 ) {
+  const erroData = dados.dataNascimento ? erroNascimento(dados.dataNascimento, dataFesta, diaBrasiliaIso(new Date())) : null;
+  if (erroData) throw new FechamentoServiceError("DADOS_INVALIDOS", erroData, 400);
+  const comIdade = (aniversariante: AniversarianteRecord, novo: boolean) => ({
+    aniversariante, novo, idade: idadeDaFesta(aniversariante.dataNascimento, dataFesta)?.idade ?? dados.idadeInformada ?? null,
+  });
+
   if (dados.aniversarianteIdExistente) {
+    // A trava vem antes da leitura: a data só é gravada se o cadastro continua sem ela.
+    if (dados.dataNascimento)
+      await tx.query("SELECT 1 FROM aniversariantes WHERE id = $1::uuid AND cliente_id = $2::uuid FOR NO KEY UPDATE", [dados.aniversarianteIdExistente, cliente.id]);
     const existente = await buscarAniversariantePorId(
       dados.aniversarianteIdExistente,
       tx,
@@ -577,7 +597,8 @@ export async function resolverAniversariante(
       );
     }
 
-    return { aniversariante: existente, novo: false };
+    if (!dados.dataNascimento || existente.dataNascimento) return comIdade(existente, false);
+    return comIdade(await completarNascimento(cliente, existente, dados.dataNascimento, contexto, tx), false);
   }
 
   if (dados.nome.trim().length < 1) {
@@ -604,6 +625,7 @@ export async function resolverAniversariante(
       clienteId: cliente.id,
       nome: dados.nome,
       temaPadrao: dados.temaPadrao,
+      dataNascimento: dados.dataNascimento,
       usuarioId: null,
     },
     tx,
@@ -622,7 +644,51 @@ export async function resolverAniversariante(
     tx,
   );
 
-  return { aniversariante: criado, novo: true };
+  return comIdade(criado, true);
+}
+
+/** Data de nascimento informada pela família num cadastro que ainda não tinha. Não autoriza lembrete (a 160 pede autorização própria). */
+async function completarNascimento(
+  cliente: ClienteRecord,
+  antes: AniversarianteRecord,
+  dataNascimento: string,
+  contexto: ContextoCadastroPublico,
+  tx: DbExecutor,
+) {
+  const depois = await atualizarAniversariante(antes.id, { dataNascimento, usuarioId: null }, tx);
+  if (!depois) throw new FechamentoServiceError("ANIVERSARIANTE_INVALIDO", "O aniversariante selecionado não está mais disponível.", 409);
+
+  await registrarEventoHistorico(
+    {
+      clienteId: cliente.id,
+      clienteOrigemId: cliente.id,
+      tipoEvento: "ANIVERSARIANTE_ATUALIZADO",
+      origem: "FECHAMENTO_PUBLICO",
+      entidadeTipo: "ANIVERSARIANTE",
+      entidadeId: antes.id,
+      detalhe: "Data de nascimento informada durante Fechamento público.",
+    },
+    tx,
+  );
+
+  await registrarAuditoria(
+    {
+      clienteId: cliente.id,
+      atorTipo: "CLIENTE",
+      acao: "ANIVERSARIANTE_ATUALIZADO",
+      entidadeTipo: "ANIVERSARIANTE",
+      entidadeId: antes.id,
+      dadosAntes: { dataNascimento: null },
+      dadosDepois: { dataNascimento },
+      origem: "FECHAMENTO_PUBLICO",
+      requestId: contexto.requestId ?? null,
+      ip: contexto.ip ?? null,
+      userAgent: contexto.userAgent ?? null,
+    },
+    tx,
+  );
+
+  return depois;
 }
 
 export async function resolverResponsavelAdicional(
@@ -833,7 +899,9 @@ export async function criarFechamentoPublicoComIdentidade(
 
     const aniversariante = await resolverAniversariante(
       cliente,
-      input.aniversariante,
+      { ...input.aniversariante, idadeInformada: input.idadeAniversarianteEvento },
+      input.dataEvento,
+      input,
       tx,
     );
 
@@ -863,7 +931,7 @@ export async function criarFechamentoPublicoComIdentidade(
         iniciadoPorUsuarioId: null,
         usuarioResponsavelId: null,
         responsavelAdicionalId: responsavelAdicional?.id ?? null,
-        idadeAniversarianteEvento: input.idadeAniversarianteEvento,
+        idadeAniversarianteEvento: aniversariante.idade,
         temaFesta: input.temaFesta,
         formaPagamentoPretendida: input.formaPagamentoPretendida,
         condicaoPixPretendida: input.condicaoPixPretendida,

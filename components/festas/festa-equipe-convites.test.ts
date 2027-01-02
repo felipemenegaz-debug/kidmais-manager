@@ -795,9 +795,9 @@ function servidor(reservas: ReservaFalsa[], gestao = true) {
 }
 type Resposta = () => Promise<{ status: number; json: () => Promise<unknown> }>;
 /** Monta a tela sobre o servidor de mentira; `especiais` troca a resposta do POST de índice n (falha, aviso, rede). */
-function comServidor(srv: ReturnType<typeof servidor>, eq: unknown = equipe, especiais: Record<number, Resposta> = {}) {
+function comServidor(srv: ReturnType<typeof servidor>, eq: unknown = equipe, especiais: Record<number, Resposta> = {}, recusa?: (url: string) => boolean) {
   const fila: Resposta[] = [];
-  const m = montar(srv.ler, fila, eq, cadastro);
+  const m = montar(srv.ler, fila, eq, cadastro, recusa);
   for (let i = 0; i < 10; i++) fila.push(async () => { const n = m.posts.length - 1; return especiais[n] ? especiais[n]() : ok(srv.executar(m.posts[n].corpo))(); });
   return m;
 }
@@ -1910,6 +1910,37 @@ test('leitor de tela (31/12): na chamada com três comandos o "Enviando…" não
     assert.equal(anuncioDe(await clicar(m, 'Cancelar')), '', 'a chamada acabou ali: nada mais está sendo enviado');
     segurar = false; soltar();
     assert.equal(anuncioDe(await assentar(m)), ''); assert.deepEqual(acoes(m), ['adicionar_reserva']);
+  }, CAMPOS);
+});
+
+test('cancelar a chamada enquanto a equipe recarrega: se a recarga falha, a tela diz o que ficou salvo e oferece "Recarregar a equipe"; se lê, não há erro', async () => {
+  for (const [feitos, salvo] of [[1, 'Bia Lima entrou na lista de reservas.'], [2, 'Valor de Bia Lima aprovado.']] as const) for (const falha of ['rede', 'recusa', null] as const) await comJanela(async () => {
+    // A releitura depois do comando `feitos` fica presa; quando solta, falha na rede, traz os convites recusados ou lê tudo.
+    let prender = false, cair = false, leituras = 0, soltar: () => void = () => undefined;
+    const eq = () => { if (cair) throw new Error('rede'); if (!prender || m.posts.length !== feitos) return equipe; leituras++; return new Promise((sim, nao) => { soltar = () => (falha === 'rede' ? nao(new Error('rede')) : sim(equipe)); }); };
+    const m = comServidor(servidor([]), eq, {}, url => prender && falha === 'recusa' && m.posts.length === feitos && /\/convites$/.test(url));
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    prender = true;
+    await salvar(m); for (let i = 0; i < 40; i++) await tique();
+    assert.equal(m.posts.length, feitos); assert.equal(leituras, 1, 'parada na recarga');
+    assert.equal(alertasDe(await clicar(m, 'Cancelar')).length, 0);
+    soltar();
+    let a = await assentar(m);
+    assert.equal(leituras, 1, 'cancelada: não tenta ler de novo sozinha');
+    assert.equal(m.posts.length, feitos, 'cancelada: nenhum outro comando sai');
+    assert.equal(editorDe(a), undefined);
+    if (falha === null) { assert.equal(alertasDe(a).length, 0); assert.equal(anuncioDe(a), ''); assert.match(texto(a), /Reservas em ordem \(1\)/); return; }
+    const alerta = alertasDe(a)[0]; assert.ok(alerta, falha + ': a tela avisa');
+    assert.equal(anuncioDe(a), salvo); assert.match(texto(alerta), /O comando foi salvo, mas não foi possível recarregar a equipe: a tela ainda mostra os dados de antes/);
+    assert.ok(botao(alerta, 'Recarregar a equipe'));
+    // Recarregar que falha de novo: a tela continua dizendo o que ficou salvo e o botão continua à mão.
+    cair = true;
+    await clicar(m, 'Recarregar a equipe'); a = await assentar(m);
+    assert.equal(anuncioDe(a), salvo); assert.ok(botao(alertasDe(a)[0], 'Recarregar a equipe'));
+    prender = false; cair = false;
+    await clicar(m, 'Recarregar a equipe'); a = await assentar(m);
+    assert.equal(alertasDe(a).length, 0); assert.equal(anuncioDe(a), ''); assert.match(texto(a), /Reservas em ordem \(1\)/);
   }, CAMPOS);
 });
 

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as dados from "./proposta-cliente-dados.ts";
 import * as cep from "../../lib/equipe-app/cep.ts";
+import * as nascimento from "../../lib/clientes/data-nascimento.ts";
+import * as dataDigitada from "../../lib/equipe-app/data-digitada.ts";
 import { carregarComponente, cssFalso, elementos, texto, type Elemento } from "../admin/teste-componente.ts";
 
 /**
@@ -32,7 +34,7 @@ function montar(abertura: () => unknown, consultaCep: (cep: string) => Promise<R
       key: (i: number) => [...guardado.keys()][i] ?? null, get length() { return guardado.size; } },
     addEventListener() {}, removeEventListener() {}, setInterval: (f: () => unknown) => { conferir = f; return 1; }, clearInterval() {},
   };
-  const documento = { visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
+  const documento = { visibilityState: "visible", getElementById: () => null, addEventListener() {}, removeEventListener() {} };
   const buscar = async (url: string, init?: { body?: string }) => {
     if (url.includes("/abrir")) return Response.json(abertura());
     if (url.includes("/concluir")) { enviados.push(JSON.parse(String(init?.body))); return resposta(); }
@@ -42,7 +44,10 @@ function montar(abertura: () => unknown, consultaCep: (cep: string) => Promise<R
   const g = globalThis as unknown as Record<string, unknown>;
   const antes = { window: g.window, document: g.document, fetch: g.fetch };
   Object.assign(g, { window: janela, document: documento, fetch: buscar });
+  const idade = carregarComponente("components/fechamento/CamposIdade.tsx", { "@/lib/equipe-app/data-digitada": dataDigitada, "@/lib/clientes/data-nascimento": nascimento });
   const tela = carregarComponente("components/proposta/PropostaCliente.tsx", {
+    "@/lib/clientes/data-nascimento": nascimento, "@/lib/financeiro/calculos": { hojeBrasilia: () => "2027-01-02" },
+    "@/components/fechamento/CamposIdade": { CamposIdade: (p: Record<string, unknown>) => idade.render("CamposIdade", p) },
     "@/lib/fechamentos/rota-publica": { apiPublica: (c: string) => `${c}?empresa=x` },
     "@/lib/clientes/utils": { cpfValido: () => true, somenteDigitos: (v: string) => v.replace(/\D/g, "") },
     "@/lib/cadastro/cnpj": { cnpjRaizPlaceholder: () => false, cnpjValido: () => false, normalizarCnpj: (v: string) => v.replace(/\W/g, "") },
@@ -114,6 +119,34 @@ test("186: abre com a recomendada marcada, compara os pacotes, troca de opção 
     assert.deepEqual(t.enviados.map((e) => e.buffet), [{ modo: "AGORA", escolhas: ["s1"] }, { modo: "DEPOIS" }], "o cardápio da outra opção não vai junto");
     assert.notEqual(t.enviados[0].chaveIntencao, t.enviados[1].chaveIntencao);
     assert.equal(JSON.stringify(t.enviados).includes("Centavos"), false, "nenhum valor sai do navegador");
+  } finally { t.fim(); }
+});
+
+test("nascimento na proposta: calcula a idade e manda a data em ISO; data errada não deixa conferir; sem data vale a idade informada", async () => {
+  const t = montar(() => ({ ...vista(1), contextoIdentificacao: null }));
+  const campoData = (a: unknown) => elementos(a).find((e) => e.type === "input" && e.props.id === "proposta-nascimento")!;
+  const colar = async (valor: string) => {
+    (campoData(await t.desenhar()).props.onChange as (e: unknown) => void)({ target: { value: valor }, nativeEvent: { inputType: "insertFromPaste" } });
+    return t.desenhar();
+  };
+  const campoIdade = (a: unknown) => elementos(a).find((e) => e.type === "input" && e.props.id === "proposta-nascimento-idade");
+  try {
+    clicar(await t.desenhar(), "Conferi, quero continuar");
+    let a = await ateAFesta(t);
+    (campoIdade(a)!.props.onChange as (e: unknown) => void)({ target: { value: "9" } });
+    a = await colar("31/02/2021");
+    assert.match(texto(a), /Essa data não existe\. Confira o dia e o mês\./);
+    assert.ok(campoIdade(a), "sem data válida a idade continua sendo perguntada");
+    clicar(a, "Conferir");
+    assert.ok(campoData(await t.desenhar()), "não saiu da etapa");
+    assert.match(texto(await colar("03/01/2027")), /não pode ser no futuro/);
+    a = await colar("20/03/2021");
+    assert.match(texto(a), /Idade na festa6 anos, que faz em 20\/03/);
+    assert.equal(campoIdade(a), undefined);
+    clicar(a, "Conferir");
+    assert.match(texto(await t.desenhar()), /Lia, 6 anos, que faz em 20\/03/);
+    await clicar(await t.desenhar(), "Enviar pedido");
+    assert.deepEqual(t.enviados[0].aniversariante, { aniversarianteIdExistente: null, nome: "Lia", idade: 6, dataNascimento: "2021-03-20" });
   } finally { t.fim(); }
 });
 
