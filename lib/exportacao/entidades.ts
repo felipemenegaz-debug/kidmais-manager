@@ -81,6 +81,7 @@ const EXCLUSOES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     visita_configuracoes: { codigo_convite: 'código do link da degustação' },
     visitas: { chave_hash: TECNICO, pedido_hash: 'identificador técnico de repetição do envio' },
     festa_chegadas: { pedido_hash: 'identificador técnico de repetição do envio' },
+    festa_conferencias: { pedido_hash: 'identificador técnico de repetição do envio' },
     // Dados de segurança da sessão de quem operou (não são prova do contrato; a prova do aceite do cliente fica em
     // contrato_assinaturas, com IP e navegador, por ser a evidência do contrato da própria empresa).
     aceites_documentos_legais: { ip: 'dado de segurança da sessão', user_agent: 'dado de segurança da sessão' },
@@ -310,6 +311,7 @@ const BASE: readonly Entidade[] = [
     // Porta da festa (187): só quantidades; o único nome é o de um adulto que chegou sem convite.
     { arquivo: 'festas/chegadas', tabela: 'festa_chegadas', grupo: 'Festas', descricao: 'Chegadas marcadas na porta, com as desfeitas.', onde: EMP, migracao: '187' },
     { arquivo: 'festas/porta_regra', tabela: 'festa_porta_regras', grupo: 'Festas', descricao: 'Quem não paga em cada festa (regra que valeu na porta).', onde: EMP, migracao: '187' },
+    { arquivo: 'festas/conferencias', tabela: 'festa_conferencias', grupo: 'Festas', descricao: 'Contagem conferida depois da festa e a decisão sobre os convidados a mais, com as canceladas.', onde: EMP, migracao: '190' },
     { arquivo: 'catalogo/porta_regra', tabela: 'porta_regras_empresa', grupo: 'Catálogo', descricao: 'Regra do buffet sobre quem não paga na contagem de convidados, uma linha por versão.', onde: EMP, migracao: '187' },
     // Lembretes (188): só ids, datas e quem decidiu.
     { arquivo: 'financeiro/lembretes_pausados', tabela: 'lembrete_pausas', grupo: 'Financeiro', descricao: 'Lembretes que a equipe pediu para não enviar, com os que voltaram.', onde: EMP, migracao: '188' },

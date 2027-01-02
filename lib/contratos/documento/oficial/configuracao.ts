@@ -15,3 +15,13 @@ export function configuracaoModeloOficial(codigo: string) {
     ? MODELOS_OFICIAIS[codigo as keyof typeof MODELOS_OFICIAIS]
     : null;
 }
+
+/**
+ * Valor por pessoa excedente da cláusula 3, pelo código do documento gerado (FESTA_COMPLETA_V2 em diante: a cláusula é a mesma da V2). Modelo sem
+ * esse valor, contrato do próprio buffet ou importado: null. Só a Completa existiu na V1, com o valor escrito em festa-completa-v1.ts.
+ */
+export function valorPorPessoaDoContrato(modeloCodigo: string) {
+  if (modeloCodigo === 'FESTA_COMPLETA_V1') return 12000;
+  const m = /^(.+)_V([2-9]|[1-9]\d+)$/.exec(modeloCodigo);
+  return m ? Object.values(MODELOS_OFICIAIS).find(p => p.modeloCodigo === `${m[1]}_V2`)?.excedenteCentavos ?? null : null;
+}

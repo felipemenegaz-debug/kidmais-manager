@@ -13,8 +13,10 @@ const espera = async () => { for (let i = 0; i < 30; i++) await new Promise(r =>
 function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['regra']['situacao'], desvio = 0 }: { regra?: Partial<Regra>; situacaoRegra?: DadosDaPorta['regra']['situacao']; desvio?: number } = {}) {
   let agora = Date.parse('2027-01-16T18:00:00Z'), proximo = 1;
   const abre = new Date(agora - 60 * MIN).toISOString(), fecha = new Date(agora + 600 * MIN).toISOString();
-  const s = { rede: 'ok' as 'ok' | 'caida' | 'perde-resposta', usuario: 'u1' as string | null, recusas: [] as Array<{ codigo: string; erro: string }>, recusaLeitura: null as { codigo: string; erro: string } | null, postFora: false, sessaoRecusada: false, leituraCai: false, leituras: 0, seguraLeitura: null as Promise<void> | null, noEnvio: null as (() => void) | null, gravadas: [] as Array<Marcacao & { id: string; chave: string | null; nome: string | null; aparelho: string; em: number }>,
+  const s = { rede: 'ok' as 'ok' | 'caida' | 'perde-resposta', usuario: 'u1' as string | null, recusas: [] as Array<{ codigo: string; erro: string }>, recusaLeitura: null as { codigo: string; erro: string } | null, postFora: false, sessaoRecusada: false, leituraCai: false, leituras: 0, seguraLeitura: null as Promise<void> | null, noEnvio: null as (() => void) | null, seguraEnvio: null as Promise<void> | null, gravadas: [] as Array<Marcacao & { id: string; chave: string | null; nome: string | null; aparelho: string; em: number }>,
     desfeitas: new Map<string, string | null>(), pedidos: [] as Array<Record<string, unknown>>, situacaoRegra, regra: { ...REGRA_SUGERIDA, ...regra }, guardaFalha: false };
+  /** Como em pedidos.ts: toda leitura e escrita leva a sessão confirmada por último, e o servidor recusa se o login já é outro. */
+  let daPagina: string | null = null;
   const guardado = new Map<string, string>();
   const guarda: Guarda = { chaves: () => [...guardado.keys()], ler: k => guardado.get(k) ?? null, gravar: (k, v) => { if (s.guardaFalha) return false; guardado.set(k, v); return true; }, apagar: k => { guardado.delete(k); } };
   const dados = (): DadosDaPorta => {
@@ -24,11 +26,11 @@ function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['reg
       contagem: contar(validas, s.regra, 30), itens: [{ chave: `f:${FAMILIA}`, nome: 'Família Castro', situacao: 'CONFIRMADA', adultos: 2, criancas: 2 }],
       chegadas: s.gravadas.map(({ em, ...g }) => ({ ...g, marcadoEm: new Date(em).toISOString(), desfeita: s.desfeitas.has(g.id) ? { em: new Date(agora).toISOString(), motivo: s.desfeitas.get(g.id)! } : null })), repetidas: [] };
   };
-  const rede = <T,>(fazer: () => Resposta<T>): Resposta<T> => { if (s.rede === 'caida') return { tipo: 'rede' }; const r = s.usuario ? fazer() : { tipo: 'sessao' as const }; return s.rede === 'perde-resposta' ? { tipo: 'rede' } : r; };
+  const rede = <T,>(fazer: () => Resposta<T>): Resposta<T> => { if (s.rede === 'caida') return { tipo: 'rede' }; const r = s.usuario && s.usuario === daPagina ? fazer() : { tipo: 'sessao' as const }; return s.rede === 'perde-resposta' ? { tipo: 'rede' } : r; };
   const pedidos: Pedidos = {
-    sessao: async () => s.sessaoRecusada ? { tipo: 'sessao' } : s.rede === 'caida' ? { tipo: 'rede' } : s.usuario ? { tipo: 'ok', data: { usuarioId: s.usuario } } : { tipo: 'sessao' },
+    sessao: async () => s.sessaoRecusada ? { tipo: 'sessao' } : s.rede === 'caida' ? { tipo: 'rede' } : s.usuario ? { tipo: 'ok', data: { usuarioId: daPagina = s.usuario } } : { tipo: 'sessao' },
     ler: async () => { s.leituras++; if (s.leituraCai) return { tipo: 'rede' }; const r = rede(() => s.recusaLeitura ? { tipo: 'recusa', ...s.recusaLeitura } : { tipo: 'ok', data: structuredClone(dados()) }); await s.seguraLeitura; return r; },
-    comandar: async corpo => { s.noEnvio?.(); return s.postFora ? { tipo: 'fora' } : rede(() => {
+    comandar: async corpo => { s.noEnvio?.(); const segura = s.seguraEnvio, r: Resposta<unknown> = s.postFora ? { tipo: 'fora' } : rede(() => {
       s.pedidos.push(corpo);
       const recusa = s.recusaLeitura ?? s.recusas.shift();
       if (recusa) return { tipo: 'recusa', ...recusa };
@@ -37,7 +39,7 @@ function cenario({ regra = {}, situacaoRegra = 'CONFIRMADA' as DadosDaPorta['reg
       if (!s.gravadas.some(g => g.id === c.id)) s.gravadas.push({ tipo: c.tipo, adultos: c.adultos, criancas: c.criancas, criancasGratis: 'criancasGratis' in c ? c.criancasGratis : 0, babas: 'babas' in c ? c.babas : 0,
         aniversariantes: c.tipo === 'CASA' ? c.aniversariantes : 0, id: c.id, aparelho: c.aparelho, chave: c.tipo === 'FAMILIA' ? `f:${c.familiaId}` : null, nome: c.tipo === 'SEM_CONVITE' ? c.nome : null, em: agora + desvio - c.haSegundos * 1000 });
       return { tipo: 'ok', data: null };
-    }); },
+    }); await segura; return r; },
   };
   const abrir = (festaId = FESTA) => criarMotor({ festaId, pedidos, guarda, agora: () => agora, uuid: () => id(proximo++) });
   return { s, guardado, guarda, abrir, passar: (ms: number) => { agora += ms; }, agora: () => agora,
@@ -315,7 +317,7 @@ test('navegador que falhou em guardar uma marcação ainda respeita o que a outr
   c.s.guardaFalha = true; const y = b.marcar(familia()); await espera(); c.s.guardaFalha = false;
   assert.deepEqual([b.estado().semGuarda, perdeAoSair(b.estado()), b.estado().soNaMemoria.has(y)], [true, 1, true]);
   a.corrigir(x, familia({ criancaGratisMeses: 59, criancasGratis: 0 })); await espera();
-  b.descartar(x); assert.ok(c.guardado.has(chaveDaFila(FESTA, 'u1', x))); assert.equal(b.estado().fila.find(i => i.id === x)?.situacao, 'ESPERA');
+  b.descartar(x); assert.ok(c.guardado.has(chaveDaFila(FESTA, 'u1', x, 1))); assert.equal(b.estado().fila.find(i => i.id === x)?.situacao, 'ESPERA');
   // A que só está na memória continua podendo ser cancelada, e enviada não se perde mais ao sair.
   c.s.rede = 'ok'; await b.atualizar(); await espera(); assert.deepEqual([perdeAoSair(b.estado()), c.s.gravadas.length], [0, 2]);
   const d = cenario(), e = d.abrir(); await e.atualizar(); d.s.rede = 'caida'; d.s.guardaFalha = true; const z = e.marcar(familia()); await espera(); e.desfazer(z, null);
@@ -343,22 +345,46 @@ test('outra pessoa entrou no mesmo navegador: a tela fechada não reabre com o l
   await m.confirmarRegra(REGRA_SUGERIDA, 1); await espera(); await m.atualizar(); await espera();
   assert.deepEqual([m.estado().dados, m.estado().rede], [null, 'sessao']);
   c.s.usuario = 'u1'; await m.atualizar(); assert.ok(m.estado().dados, 'volta para quem a abriu');
+  // O login muda entre a confirmação da sessão e a leitura: o servidor recusa, e nada de u2 aparece.
+  const d = cenario(), n = d.abrir(); await n.atualizar(); d.s.usuario = null; await n.atualizar(); assert.equal(n.estado().dados, null);
+  d.s.usuario = 'u1'; const volta = n.atualizar(); d.s.usuario = 'u2'; await volta; await espera();
+  assert.deepEqual([n.estado().dados, n.estado().rede], [null, 'sessao']);
 });
 
-test('tirada da lista no mesmo instante em que a outra aba corrige: a correção volta para o aparelho', async () => {
+test('tirada da lista no mesmo instante em que a outra aba corrige: a correção tem chave própria e fica', async () => {
   const c = cenario(), a = c.abrir(); await a.atualizar(); c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const x = a.marcar(familia()); await espera();
-  const b = c.abrir(), chave = chaveDaFila(FESTA, 'u1', x); await b.atualizar(); c.s.rede = 'caida';
+  const b = c.abrir(), chave = chaveDaFila(FESTA, 'u1', x), corrigida = chaveDaFila(FESTA, 'u1', x, 1); await b.atualizar(); c.s.rede = 'caida';
   // A corrige entre a leitura e a exclusão de B.
   const apagar = c.guarda.apagar; c.guarda.apagar = k => { c.guarda.apagar = apagar; a.corrigir(x, familia({ criancaGratisMeses: 59, criancasGratis: 0 })); apagar(k); };
-  b.descartar(x); assert.equal(c.guardado.has(chave), false); a.outraAba(chave, null); await espera();
-  assert.equal(c.guardado.has(chave), true); assert.equal(c.ver(a).aEnviar, 1);
-  // Reaberta, a marcação continua lá e entra uma vez.
-  c.s.rede = 'ok'; const d = c.abrir(); await d.atualizar(); await a.atualizar(); await espera(); assert.equal(c.s.gravadas.length, 1);
+  b.descartar(x); assert.deepEqual([c.guardado.has(chave), c.guardado.has(corrigida)], [false, true]);
+  // A fecha antes de receber qualquer aviso: reaberta, a marcação continua lá.
+  const f = c.abrir(); c.s.rede = 'ok'; c.s.postFora = true; await f.atualizar(); assert.equal(c.ver(f).aEnviar, 1); c.s.postFora = false; c.s.rede = 'caida';
+  a.outraAba(chave, null); b.outraAba(corrigida, c.guardado.get(corrigida)!); await espera(); assert.deepEqual([c.ver(a).aEnviar, c.ver(b).aEnviar], [1, 1]);
+  // Entra uma vez, com o que foi corrigido.
+  c.s.rede = 'ok'; const d = c.abrir(); await d.atualizar(); await a.atualizar(); await b.atualizar(); await espera();
+  assert.deepEqual([c.s.gravadas.length, c.s.gravadas[0].criancasGratis, c.filaGuardada().length], [1, 0, 0]);
   // Cancelada de propósito na outra aba depois de corrigida: não volta.
   c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const y = a.marcar(familia()); await espera(); c.s.rede = 'caida'; a.corrigir(y, familia({ criancasGratis: 0 })); await espera();
   const e = c.abrir(); c.s.rede = 'ok'; c.s.postFora = true; await e.atualizar(); c.s.rede = 'caida';
-  c.guarda.gravar(chaveDaCancelada(FESTA, 'u1', y), String(c.agora())); c.guarda.apagar(chaveDaFila(FESTA, 'u1', y)); a.outraAba(chaveDaFila(FESTA, 'u1', y), null);
-  assert.equal(c.guardado.has(chaveDaFila(FESTA, 'u1', y)), false);
+  c.guarda.gravar(chaveDaCancelada(FESTA, 'u1', y), String(c.agora())); c.guarda.apagar(chaveDaFila(FESTA, 'u1', y, 1)); a.outraAba(chaveDaFila(FESTA, 'u1', y, 1), null);
+  assert.equal(c.filaGuardada().length, 0);
+});
+
+test('o navegador não guarda a correção e a outra aba tira a pendência: a chegada continua e entra quando a rede volta', async () => {
+  const c = cenario(), a = c.abrir(); await a.atualizar(); c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const x = a.marcar(familia()); await espera();
+  const b = c.abrir(), chave = chaveDaFila(FESTA, 'u1', x), velho = c.guardado.get(chave)!; await b.atualizar();
+  c.s.rede = 'caida'; c.s.guardaFalha = true; a.corrigir(x, familia({ criancasGratis: 0 })); await espera();
+  b.descartar(x); a.outraAba(chave, velho); a.outraAba(chave, null); a.outraAba(chave, null); await espera();
+  assert.deepEqual([c.filaGuardada().length, c.ver(a).aEnviar, perdeAoSair(a.estado())], [0, 1, 1]);
+  c.s.guardaFalha = false; a.outraAba(chave, null); assert.deepEqual([c.filaGuardada().length, perdeAoSair(a.estado())], [1, 0], 'guarda assim que o navegador deixa');
+  await espera(); c.s.rede = 'ok'; await a.atualizar(); await espera(); assert.deepEqual([c.s.gravadas.length, c.s.gravadas[0].criancasGratis, c.filaGuardada().length], [1, 0, 0]);
+});
+
+test('a página fecha entre guardar a versão corrigida e apagar a antiga: reabre com a corrigida, uma vez só', async () => {
+  const c = cenario(), a = c.abrir(); await a.atualizar(); c.s.recusas.push({ codigo: 'IDADE_MUDOU', erro: 'x' }); const x = a.marcar(familia()); await espera();
+  const chave = chaveDaFila(FESTA, 'u1', x), velho = c.guardado.get(chave)!; c.s.rede = 'caida'; a.corrigir(x, familia({ criancasGratis: 0 })); await espera(); c.guardado.set(chave, velho);
+  assert.equal(lerFila(c.guarda, FESTA, 'u1', c.agora()).itens.length, 1); assert.equal(lerFila(c.guarda, FESTA, 'u2', c.agora()).deOutraPessoa, 1);
+  c.s.rede = 'ok'; const b = c.abrir(); await b.atualizar(); await espera(); assert.deepEqual([c.s.gravadas.length, c.s.gravadas[0].criancasGratis, c.filaGuardada().length], [1, 0, 0]);
 });
 
 test('aviso atrasado da outra aba não desfaz a correção que só está na memória', async () => {
@@ -379,4 +405,27 @@ test('duas abas criam o desfazer da mesma marca ao mesmo tempo: mesmo pedido, e 
   assert.deepEqual([c.filaGuardada().length, a.estado().fila[0].id, new Set([...a.estado().fila, ...b.estado().fila].map(i => i.id)).size], [1, b.estado().fila[0].id, 1]);
   assert.match(a.estado().fila[0].id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   a.descartar(a.estado().fila[0].id); assert.equal(c.filaGuardada().length, 0); b.outraAba(chaveDaFila(FESTA, 'u1', b.estado().fila[0].id), null); assert.equal(b.estado().fila.length, 0);
+});
+
+test('resposta de envio que chega depois da troca de login não reabre a tela com os dados da outra pessoa', async () => {
+  const c = cenario(), m = c.abrir(); await m.atualizar();
+  let soltar = () => {}; c.s.seguraEnvio = new Promise(r => { soltar = r; });
+  m.marcar(familia()); await espera(); assert.equal(c.s.gravadas.length, 1, 'gravou, e a resposta ainda não voltou');
+  c.s.usuario = 'u2'; await m.confirmarRegra(REGRA_SUGERIDA, 1); assert.deepEqual([m.estado().dados, m.estado().rede], [null, 'sessao']);
+  soltar(); await espera(); assert.deepEqual([m.estado().dados, m.estado().rede, c.filaGuardada().length], [null, 'sessao', 0]);
+  await m.atualizar(); assert.equal(m.estado().dados, null);
+  c.s.usuario = 'u1'; await m.atualizar(); assert.equal(c.ver(m).contagem.pagantes, 3, 'quem abriu volta e vê a chegada uma vez');
+});
+
+test('recusa de idade atrasada não derruba a chegada que a outra aba já corrigiu', async () => {
+  const c = cenario(), a = c.abrir(), b = c.abrir(); await a.atualizar(); await b.atualizar();
+  c.s.rede = 'caida'; const x = a.marcar(familia()); await espera(); const chave = chaveDaFila(FESTA, 'u1', x);
+  b.outraAba(chave, c.guardado.get(chave)!); await espera(); c.s.rede = 'ok';
+  const idade = { codigo: 'IDADE_MUDOU', erro: 'A idade mudou.' }; c.s.recusas.push(idade, idade);
+  let soltar = () => {}; c.s.seguraEnvio = new Promise(r => { soltar = r; }); const volta = a.atualizar(); await espera(); c.s.seguraEnvio = null;
+  await b.atualizar(); assert.equal(b.estado().fila[0].situacao, 'IDADE');
+  c.s.rede = 'caida'; b.corrigir(x, familia({ criancasGratis: 0 })); await espera();
+  const nova = chaveDaFila(FESTA, 'u1', x, 1); a.outraAba(nova, c.guardado.get(nova)!); a.outraAba(chave, null);
+  soltar(); await volta; await espera(); assert.equal(a.estado().fila[0].situacao, 'ESPERA');
+  c.s.rede = 'ok'; const depois = c.abrir(); await depois.atualizar(); assert.deepEqual([c.s.gravadas.length, c.ver(depois).contagem.pagantes, c.filaGuardada().length], [1, 4, 0]);
 });

@@ -51,6 +51,7 @@ type Leitor = {
   vigente?: AberturaVigente | null;
   movimentos?: MovimentoCaixa[];
   conferidos?: Map<string, string>;
+  cancelada?: boolean;
 };
 
 function carregar(leitor: Leitor = {}) {
@@ -67,6 +68,7 @@ function carregar(leitor: Leitor = {}) {
       esquemaP2: async () => leitor.esquema ?? { movimentos: true, abertura: true },
       aberturaVigente: async () => leitor.vigente ?? null,
       conferidosDaAbertura: async () => leitor.conferidos ?? new Map(),
+      avulsaCancelada: async () => leitor.cancelada === true,
       movimentosCaixa: async (_tx: unknown, _e: string, de: string, ate: string) =>
         (leitor.movimentos ?? []).filter((m) => (!de || m.data >= de) && (!ate || m.data <= ate)),
     },
@@ -177,6 +179,8 @@ test('liquidação: recusa data futura de Brasília, taxa acima do valor, saldo 
   await recusa(mod.liquidarEntradaManual(bancoLiquidacao().tx, EMPRESA, ATOR, HOJE, { ...PEDIDO_LIQ, taxa: 100.01 }), 'DADOS_INVALIDOS');
   await recusa(mod.liquidarEntradaManual(bancoLiquidacao({ recebido: '250.00' }).tx, EMPRESA, ATOR, HOJE, PEDIDO_LIQ), 'VALOR_EXCEDE_SALDO');
   await recusa(mod.liquidarEntradaManual(bancoLiquidacao({ entrada: { valor: '300.00', recebido_em: '2026-10-01', descricao: 'x' } }).tx, EMPRESA, ATOR, HOJE, PEDIDO_LIQ), 'JA_RECEBIDA');
+  // 190: a cobrança dos convidados a mais cancelada não aceita recebimento.
+  await recusa(carregar({ cancelada: true }).liquidarEntradaManual(bancoLiquidacao({ entrada: { valor: '300.00', recebido_em: null, descricao: 'x' } }).tx, EMPRESA, ATOR, HOJE, PEDIDO_LIQ), 'CANCELADA');
   // Exatamente o saldo passa (total).
   const total = bancoLiquidacao({ recebido: '200.00' });
   assert.equal((await mod.liquidarEntradaManual(total.tx, EMPRESA, ATOR, HOJE, PEDIDO_LIQ)).reutilizado, false);

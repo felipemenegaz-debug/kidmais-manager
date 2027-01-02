@@ -1,0 +1,23 @@
+{
+  "festa_conferencias": [
+    "id",
+    "empresa_id",
+    "festa_id",
+    "decisao",
+    "contagem",
+    "pagantes",
+    "contratados",
+    "marcacoes",
+    "quantidade",
+    "valor_unitario_centavos",
+    "valor_contrato_centavos",
+    "vencimento",
+    "entrada_id",
+    "motivo",
+    "criada_por",
+    "criada_em",
+    "cancelada_por",
+    "cancelada_em",
+    "cancelada_motivo"
+  ]
+}

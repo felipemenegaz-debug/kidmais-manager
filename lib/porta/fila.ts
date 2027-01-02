@@ -28,6 +28,8 @@ export type ItemDaFila = {
   /** Já saiu ao menos uma vez: o servidor pode ter gravado mesmo sem a resposta ter chegado. */
   tentada: boolean;
   erro: string | null;
+  /** Sobe a cada correção da idade. Cada versão tem a própria chave: a aba que tira da lista a versão antiga não apaga a corrigida. */
+  versao: number;
 };
 
 /** O mínimo do localStorage; `gravar` devolve false quando o navegador não guarda. */
@@ -39,7 +41,22 @@ export const CHAVE_DO_APARELHO = 'kidmais-porta-aparelho';
 const ESQUECER_MS = 7 * 24 * 3600 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export const chaveDaFila = (festaId: string, usuarioId: string, id: string) => `${PREFIXO}${festaId}:${usuarioId}:${id}`;
+export const chaveDaFila = (festaId: string, usuarioId: string, id: string, versao = 0) => `${PREFIXO}${festaId}:${usuarioId}:${id}${versao ? `:${versao}` : ''}`;
+
+/** As versões guardadas de uma marcação, da mais nova para a mais antiga. */
+function versoes(guarda: Guarda, festaId: string, usuarioId: string, id: string) {
+  const base = chaveDaFila(festaId, usuarioId, id);
+  return guarda.chaves().filter(c => c === base || c.startsWith(`${base}:`)).map(chave => ({ chave, versao: Number(chave.slice(base.length + 1)) || 0 })).sort((a, b) => b.versao - a.versao);
+}
+/** O que está guardado agora, na versão mais nova. */
+export function lerGuardado(guarda: Guarda, festaId: string, usuarioId: string, id: string) {
+  const v = versoes(guarda, festaId, usuarioId, id)[0], texto = v ? guarda.ler(v.chave) : null;
+  return { texto, item: interpretarItem(texto) };
+}
+/** Apaga até a versão que esta aba conhece; a mais nova é de quem corrigiu. */
+export function apagarAte(guarda: Guarda, festaId: string, usuarioId: string, id: string, versao: number) {
+  for (const v of versoes(guarda, festaId, usuarioId, id)) if (v.versao <= versao) guarda.apagar(v.chave);
+}
 
 /** Marca de cancelamento: outra aba pode já ter começado a enviar a mesma marcação, e apagar só o item não a avisaria. Guarda a hora. */
 export const chaveDaCancelada = (festaId: string, usuarioId: string, id: string) => `${CANCELADA}${festaId}:${usuarioId}:${id}`;
@@ -60,7 +77,9 @@ export const idDoCancelamento = (chegadaId: string) => `${chegadaId.slice(0, 14)
 
 export function gravarItem(guarda: Guarda, festaId: string, usuarioId: string, i: ItemDaFila) {
   const comando = 'nome' in i.comando ? { ...i.comando, nome: null } : i.comando;
-  return guarda.gravar(chaveDaFila(festaId, usuarioId, i.id), JSON.stringify({ ...i, comando }));
+  const gravou = guarda.gravar(chaveDaFila(festaId, usuarioId, i.id, i.versao), JSON.stringify({ ...i, comando }));
+  if (gravou && i.versao) apagarAte(guarda, festaId, usuarioId, i.id, i.versao - 1);
+  return gravou;
 }
 
 export function interpretarItem(texto: string | null): ItemDaFila | null {
@@ -70,23 +89,23 @@ export function interpretarItem(texto: string | null): ItemDaFila | null {
     const comandoValido = (c.acao === 'marcar' && (['FAMILIA', 'LINK_GERAL', 'SEM_CONVITE', 'CASA'] satisfies TipoChegada[]).includes(c.tipo as TipoChegada)) || (c.acao === 'desfazer' && UUID.test(String(c.chegadaId)));
     if (!UUID.test(i.id) || !UUID.test(i.aparelho) || !Number.isFinite(i.em) || !comandoValido) return null;
     return { id: i.id, aparelho: i.aparelho, em: i.em, comando: i.comando, situacao: ['IDADE', 'MOTIVO', 'RECUSADA'].includes(i.situacao) ? i.situacao : 'ESPERA',
-      tentada: i.tentada === true, erro: typeof i.erro === 'string' ? i.erro : null };
+      tentada: i.tentada === true, erro: typeof i.erro === 'string' ? i.erro : null, versao: Number.isInteger(i.versao) && i.versao > 0 ? i.versao : 0 };
   } catch { return null; }
 }
 
 /** A fila desta pessoa nesta festa, e quantas marcações outra pessoa deixou aqui: só o login dela envia. */
 export function lerFila(guarda: Guarda, festaId: string, usuarioId: string, agora: number) {
-  const itens: ItemDaFila[] = [];
-  let deOutraPessoa = 0;
+  const minhas = new Map<string, ItemDaFila>(), deOutra = new Set<string>();
   for (const chave of guarda.chaves()) {
     if (chave.startsWith(CANCELADA) && !(agora - Number(guarda.ler(chave)) <= ESQUECER_MS)) guarda.apagar(chave);
     if (!chave.startsWith(PREFIXO)) continue;
     const i = interpretarItem(guarda.ler(chave)), minha = chave.startsWith(`${PREFIXO}${festaId}:${usuarioId}:`);
     if (!i || (!minha && agora - i.em > ESQUECER_MS)) { guarda.apagar(chave); continue; }
-    if (minha) itens.push(i);
-    else if (chave.startsWith(`${PREFIXO}${festaId}:`) && i.situacao !== 'RECUSADA') deOutraPessoa++;
+    // A página pode fechar entre gravar a versão corrigida e apagar a antiga: vale a mais nova.
+    if (minha) { if (i.versao >= (minhas.get(i.id)?.versao ?? 0)) minhas.set(i.id, i); }
+    else if (chave.startsWith(`${PREFIXO}${festaId}:`) && i.situacao !== 'RECUSADA') deOutra.add(i.id);
   }
-  return { itens: itens.sort((a, b) => a.em - b.em || (a.comando.acao === b.comando.acao ? 0 : a.comando.acao === 'marcar' ? -1 : 1)), deOutraPessoa };
+  return { itens: [...minhas.values()].sort((a, b) => a.em - b.em || (a.comando.acao === b.comando.acao ? 0 : a.comando.acao === 'marcar' ? -1 : 1)), deOutraPessoa: deOutra.size };
 }
 
 /** Identificador deste aparelho (aleatório, sem dado da pessoa): é o que separa "este aparelho" de "outro aparelho". */

@@ -26,6 +26,7 @@ import {
   type Arvore,
 } from "./testes-afetados.ts";
 import { execucoesDeclaradas, formatar, resultadoDe, suitesDaSelecaoBase } from "./testes-afetados-cli.ts";
+import { PORTA_PADRAO } from "../comercial/alvo-descartavel.ts";
 
 /**
  * Seletor dos testes com banco da PR (docs/CI_POSTGRES.md, seção 14). As travas sobre a árvore real garantem que nenhum
@@ -376,7 +377,11 @@ test("workflow: a PR passa pela seleção; a rodada completa é semanal ou manua
     "KIDMAIS_POSTGRES_PARTE: ${{ matrix.parte }}/${{ needs.selecao.outputs.total }}",
     "KIDMAIS_POSTGRES_SOMENTE: ${{ needs.selecao.outputs.somente }}",
     "    name: postgres-pr\n",
+    // O PC só entra na PR do próprio repositório e com a variável preenchida; fora disso, a máquina do GitHub.
+    "    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_RUNNER_BANCO || 'ubuntu-24.04' }}\n",
+    `github-hosted:*:${PORTA_PADRAO}|self-hosted:ci-r1:55598|self-hosted:ci-r2:55599|self-hosted:ci-r3:55600) ;;`,
   ]) assert.ok(yml.includes(trecho), trecho);
+  assert.equal(yml.match(/CI_RUNNER_BANCO \|\|/g)?.length, 1, "só as partes com banco podem ir para o PC");
   // Um agendamento só, e nenhum push: a rodada completa usa cerca de 150 min de runner (2 CPUs, medido em 30/12/2026).
   assert.deepEqual(chavesDoWorkflow(yml), CHAVES_DO_WORKFLOW);
   // A volta do push ou um segundo agendamento, escritos de qualquer jeito que o YAML aceite, tem de mudar a lista.
