@@ -31,12 +31,12 @@ test('calendário: horário de Brasília em UTC, texto escapado, linhas curtas e
 });
 
 function tela(arquivo: string, fragmento: string, responder: (rota: string, corpo: Record<string, unknown>) => unknown) {
-  const idas: Array<[string, Record<string, unknown>]> = [], Escolha = () => null, atual = { fragmento };
+  const idas: Array<[string, Record<string, unknown>]> = [], Escolha = () => null, atual = { fragmento, voltou: () => {} };
   const c = carregarComponente(`components/visitas/familia/${arquivo}.tsx`, { '@/lib/fechamentos/rota-publica': rotas, '../textos': textos, './textos-familia': familia, './familia.module.css': cssFalso, './EscolhaDeHorario': { EscolhaDeHorario: Escolha },
-    './api': { ErroDaVisita, useFragmento: () => atual.fragmento, textoDoErro: (e: unknown, sem: string) => (e instanceof ErroDaVisita ? e.message : sem),
+    './api': { ErroDaVisita, useFragmento: () => atual.fragmento, useVoltouPeloNavegador: (f: () => void) => { atual.voltou = f; }, textoDoErro: (e: unknown, sem: string) => (e instanceof ErroDaVisita ? e.message : sem),
       chamar: async (rota: string, _e: string, corpo: Record<string, unknown>) => { idas.push([rota, JSON.parse(JSON.stringify(corpo))]); const r = responder(rota, corpo); if (r instanceof Error) throw r; return r; } } });
-  const p = { empresa: 'buffet-x', whatsapp: 'https://wa.me/5500000000000' }, desenhar = () => (arquivo === 'PedirVisita' ? c.render('PedirPeloEndereco', { ...p, fragmento: atual.fragmento }) : c.render('default', p));
-  return { idas, Escolha, atual, desenhar, pagina: () => c.render('default', p) as unknown as { key: string | null; type: unknown; props: Record<string, unknown> }, efeitos: () => c.efeitos(), abrir: async () => { desenhar(); c.efeitos(); await tique(); await tique(); return desenhar(); } };
+  const p = { empresa: 'buffet-x', whatsapp: 'https://wa.me/5500000000000' }, desenhar = () => (arquivo === 'PedirVisita' ? c.render('PedirPeloEndereco', { ...p, fragmento: atual.fragmento }) : c.render('PedidoPeloLink', { ...p, token: atual.fragmento }));
+  return { idas, Escolha, atual, desenhar, sair: () => c.desmontar(), pagina: () => c.render('default', p) as unknown as { key: string | null; type: unknown; props: Record<string, unknown> }, efeitos: () => c.efeitos(), abrir: async () => { desenhar(); c.efeitos(); await tique(); await tique(); return desenhar(); } };
 }
 const clicar = async (arvore: unknown, rotulo: string) => { (achar(arvore, 'button', rotulo).props.onClick as () => void)(); await tique(); await tique(); };
 
@@ -85,6 +85,53 @@ test('escolher: trocar de unidade tira os horários da outra da tela até os nov
 test('escolher: cada endereço é uma página nova, então a escolha não passa de um para outro nem volta pelo histórico', () => {
   const j = tela('PedirVisita', '', () => ({})), a = j.pagina(); j.atual.fragmento = `convite=${'y'.repeat(22)}`; const b = j.pagina();
   assert.deepEqual([a.key, b.key], ['', j.atual.fragmento]); assert.equal(a.type, b.type); assert.equal(b.props.fragmento, j.atual.fragmento);
+});
+
+test('pedido: cada link é uma página nova; voltar pelo navegador fecha a troca e relê a situação', async () => {
+  const j = tela('PedidoDaVisita', 'T1', (_r, corpo) => (corpo.horarios ? { horarios: { horarios: [NOVO], duracaoMin: 45 } } : { pedido: pedido() })), a = j.pagina(); j.atual.fragmento = 'T2'; assert.deepEqual([a.key, j.pagina().key], ['T1', 'T2']); j.atual.fragmento = 'T1';
+  const t = tela('PedidoDaVisita', 'T1', (_r, corpo) => (corpo.horarios ? { horarios: { horarios: [NOVO], duracaoMin: 45 } } : { pedido: pedido() })); await t.abrir(); await clicar(t.desenhar(), 'Pedir outro horário');
+  const escolha = () => elementos(t.desenhar()).find((e) => e.type === t.Escolha); assert.ok(escolha()); (escolha()!.props.aoEscolher as (h: unknown) => void)(NOVO); t.atual.voltou();
+  assert.equal(escolha(), undefined); t.efeitos(); await tique(); await tique(); assert.deepEqual(t.idas.at(-1), ['pedido', { token: 'T1' }]);
+});
+
+const UNIDADES = [{ id: 'a', nome: 'Unidade A' }, { id: 'b', nome: 'Unidade B' }];
+/** Tela de pedir em que cada lista de horários chega quando o teste manda. */
+function comEspera(pedir: () => unknown = () => ({ token: 'NOVO' })) {
+  const fila: Array<{ unidade: unknown; chegar: (horarios: unknown[]) => Promise<void> }> = [];
+  const j = tela('PedirVisita', '', (rota, corpo) => (rota === 'pedir' ? pedir() : new Promise((r) => { const unidadeId = corpo.unidadeId ?? 'b'; fila.push({ unidade: unidadeId, chegar: async (horarios) => { r({ unidades: UNIDADES, unidadeId, hoje: '2027-01-11', duracaoMin: 45, horarios }); await tique(); await tique(); } }); })));
+  const escolha = () => elementos(j.desenhar()).find((e) => e.type === j.Escolha), ler = async () => { j.desenhar(); j.efeitos(); await tique(); }, marcar = (h: unknown) => (escolha()!.props.aoEscolher as (x: unknown) => void)(h);
+  const tocar = async (nome: string) => { (achar(j.desenhar(), 'button', nome).props.onClick as () => void)(); await ler(); };
+  const enviar = () => { const form = () => achar(escolha()!.props.children, 'form'), campo = (nome: string, value: string) => (elementos(form()).find((e) => e.props.name === nome)!.props.onChange as (e: unknown) => void)({ target: { value } }); campo('nome', 'Família Exemplo'); campo('tel', '(00) 90000-0000'); (form().props.onSubmit as (e: unknown) => void)({ preventDefault() {} }); };
+  return { j, fila, escolha, ler, marcar, tocar, enviar };
+}
+
+test('escolher: B → A → B com a resposta atrasada espera a lista nova, e o horário retirado não pode ser enviado', async () => {
+  const { j, fila, escolha, ler, marcar, tocar } = comEspera(); await ler(); await fila[0].chegar([H, NOVO]); marcar(H); assert.deepEqual(escolha()!.props.escolhido, H);
+  await tocar('Unidade A'); assert.equal(escolha(), undefined); await tocar('Unidade B'); assert.deepEqual(fila.map((x) => x.unidade), ['b', 'a', 'b']);
+  assert.equal(escolha()!.props.relendo, true); assert.equal(escolha()!.props.escolhido, null); marcar(H); assert.equal(escolha()!.props.escolhido, null);
+  await fila[1].chegar([H]); assert.equal(escolha()!.props.relendo, true, 'a resposta de A não vale'); await fila[2].chegar([NOVO]);
+  assert.deepEqual([escolha()!.props.relendo, escolha()!.props.escolhido, escolha()!.props.horarios], [false, null, [NOVO]]); assert.ok(!j.idas.some(([rota]) => rota === 'pedir'));
+});
+
+test('escolher: voltar pelo navegador desfaz a escolha, libera o envio e relê os horários', async () => {
+  const { j, fila, escolha, ler, marcar, enviar } = comEspera(() => new Promise(() => {})); await ler(); await fila[0].chegar([H]); marcar(H); enviar(); await tique(); assert.equal(achar(j.desenhar(), 'button', 'Unidade A').props.disabled, true);
+  j.atual.voltou(); await ler(); assert.equal(escolha()!.props.escolhido, null); assert.equal(escolha()!.props.relendo, true); assert.equal(fila.length, 2); assert.equal(achar(j.desenhar(), 'button', 'Unidade A').props.disabled, false);
+  await fila[1].chegar([H]); assert.equal(escolha()!.props.escolhido, null);
+});
+
+test('escolher: o envio que termina depois de abrir outro convite não tira a família da página nova', async () => {
+  const destinos: string[] = []; (globalThis as Record<string, unknown>).window = { location: { assign: (u: string) => destinos.push(u) } };
+  for (const sair of [true, false]) {
+    let gravou = () => {}; const { j, fila, ler, marcar, enviar } = comEspera(() => new Promise((r) => { gravou = () => r({ token: 'NOVO' }); })); await ler(); await fila[0].chegar([H]); marcar(H); enviar(); await tique();
+    if (sair) j.sair(); gravou(); await tique(); await tique(); assert.equal(destinos.length, sair ? 0 : 1);
+  }
+  delete (globalThis as Record<string, unknown>).window;
+});
+
+test('escolher: o aviso de horário ocupado atravessa a troca de unidade e sai na nova escolha', async () => {
+  const { j, fila, ler, marcar, tocar, enviar } = comEspera(() => new ErroDaVisita('Este horário não está mais livre. Escolha outro.', 'HORARIO_OCUPADO')), aviso = () => /não está mais livre/.test(texto(j.desenhar()));
+  await ler(); await fila[0].chegar([H]); marcar(H); enviar(); await tique(); await tique(); assert.ok(aviso()); await ler(); await tocar('Unidade A'); assert.ok(aviso());
+  await fila.at(-1)!.chegar([NOVO]); assert.ok(aviso()); marcar(NOVO); assert.ok(!aviso());
 });
 
 test('escolher: horário ocupado desfaz a escolha; o calendário relido fica na tela e espera a lista nova', async () => {

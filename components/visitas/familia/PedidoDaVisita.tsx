@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Horario } from '@/lib/visitas/regras';
 import { paginaPublica } from '@/lib/fechamentos/rota-publica';
 import { diaBr, horaCurta, semana } from '../textos';
-import { chamar, ErroDaVisita, textoDoErro, useFragmento } from './api';
+import { chamar, ErroDaVisita, textoDoErro, useFragmento, useVoltouPeloNavegador } from './api';
 import { EscolhaDeHorario } from './EscolhaDeHorario';
 import { calendario, NOME, situacaoDoPedido, type Pedido } from './textos-familia';
 import styles from './familia.module.css';
@@ -13,16 +13,21 @@ type Troca = { horarios: Horario[]; duracaoMin: number };
 const SEM_REDE = 'Não foi possível confirmar se foi salvo. Confira a conexão e veja a situação do pedido antes de repetir.';
 
 /** A família acompanha, aceita, troca ou cancela pelo link (189, fatia 3). Abrir a página só lê. */
-export default function PedidoDaVisita({ empresa, whatsapp }: { empresa: string; whatsapp: string | null }) {
+export default function PedidoDaVisita(p: { empresa: string; whatsapp: string | null }) {
   const token = useFragmento();
+  // Uma página por link: abrir outro pedido na mesma aba não mostra nem responde com os dados do anterior.
+  return token === null ? <p className={styles.carregando} role="status">Abrindo o seu pedido…</p> : <PedidoPeloLink key={token} token={token} {...p} />;
+}
+
+export function PedidoPeloLink({ empresa, whatsapp, token }: { empresa: string; whatsapp: string | null; token: string }) {
   const [versao, setVersao] = useState(0), [lido, setLido] = useState<{ de: string; pedido: Pedido | null; erro: { texto: string; invalido: boolean } | null } | null>(null);
   const [troca, setTroca] = useState<Troca | null>(null), [novo, setNovo] = useState<Horario | null>(null);
   const [ocupado, setOcupado] = useState(false), [erro, setErro] = useState(''), [feito, setFeito] = useState('');
   const confirma = useRef<HTMLDialogElement>(null), titulo = useRef<HTMLHeadingElement>(null);
-  const consulta = token === null ? null : `${versao}:${token}`;
+  const consulta = `${versao}:${token}`;
 
+  useVoltouPeloNavegador(() => { setTroca(null); setNovo(null); setErro(''); setFeito(''); setOcupado(false); confirma.current?.close(); setVersao((v) => v + 1); });
   useEffect(() => {
-    if (consulta === null) return;
     let ativo = true;
     chamar<{ pedido: Pedido }>('pedido', empresa, { token }).then(({ pedido }) => { if (ativo) setLido({ de: consulta, pedido, erro: null }); })
       .catch((e: unknown) => { if (ativo) setLido({ de: consulta, pedido: null, erro: { texto: textoDoErro(e, 'Confira a conexão e tente de novo.'), invalido: e instanceof ErroDaVisita && ['VISITA_LINK_INVALIDO', 'VISITA_INDISPONIVEL'].includes(e.codigo ?? '') } }); });
