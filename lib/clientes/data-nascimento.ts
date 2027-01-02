@@ -20,12 +20,12 @@ function existe(iso: string) {
   return DATA.test(iso) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;
 }
 
-/** Recusa da data, ou null quando serve: a data aceita sempre dá uma idade de até 120 anos. `dataFesta` vazia usa o dia de hoje. */
+/** Recusa da data, ou null quando serve: quem já passou do dia dos 120 anos na festa é recusado. `dataFesta` vazia usa o dia de hoje. */
 export function erroNascimento(iso: string, dataFesta: string, hoje: string): string | null {
   if (!DATA.test(iso)) return ERRO_NASCIMENTO.incompleta;
   if (!existe(iso)) return ERRO_NASCIMENTO.inexistente;
   if (iso > hoje || (dataFesta && iso > dataFesta)) return ERRO_NASCIMENTO.futura;
-  return idadeDaFesta(iso, dataFesta || hoje) ? null : ERRO_NASCIMENTO.antiga;
+  return aniversarioEm(iso, Number(iso.slice(0, 4)) + IDADE_MAXIMA) < (dataFesta || hoje) ? ERRO_NASCIMENTO.antiga : null;
 }
 
 /** Há data de calendário no pedido? Com ela a idade digitada não conta, e por isso também não pode recusar o pedido. */

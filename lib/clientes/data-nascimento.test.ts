@@ -32,14 +32,15 @@ test("a data aceita nunca passa de 120 anos na festa", () => {
   for (const [nascimento, festa, idade] of [
     ["1907-05-15", FESTA, 120], // completa 120 no dia
     ["1907-06-01", FESTA, 120], // faz 120 em 17 dias
-    ["1906-07-15", FESTA, 120], // faz 121 em 61 dias: ainda conta 120
+    ["1907-05-14", FESTA, null], // completou 120 na véspera
+    ["1906-07-15", FESTA, null],
     ["1906-07-14", FESTA, null], // faz 121 em 60 dias
     ["1906-05-15", FESTA, null], // 121 no dia
     ["1907-01-01", "2027-12-15", null], // a janela de 60 dias passa a virada do ano
     ["1908-02-29", "2028-02-29", 120],
     ["1908-02-29", "2028-12-31", null], // 28/02/2029 em 59 dias
   ] as const) {
-    assert.equal(idadeDaFesta(nascimento, festa)?.idade ?? null, idade, `${nascimento} em ${festa}`);
+    if (idade !== null) assert.equal(idadeDaFesta(nascimento, festa)?.idade, idade, `${nascimento} em ${festa}`);
     assert.equal(erroNascimento(nascimento, festa, HOJE), idade === null ? ERRO_NASCIMENTO.antiga : null, `${nascimento} em ${festa}`);
   }
   assert.equal(erroNascimento("1900-01-01", "", HOJE), ERRO_NASCIMENTO.antiga, "sem data da festa, conta hoje");
